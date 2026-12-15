@@ -114,6 +114,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     AutomationCoordinator.updatePreferences(powerLevelPercent = percent)
   }
 
+  fun setFastDetectionBoost(enabled: Boolean) {
+    AutomationCoordinator.updatePreferences(fastDetectionBoost = enabled)
+  }
+
   fun adjustMaxLoops(delta: Int) {
     val next = (state.value.maxLoopsPerCycle + delta).coerceIn(5, 100)
     AutomationCoordinator.updatePreferences(maxLoopsPerCycle = next)

@@ -30,7 +30,7 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next beta build number (b1, b2, b3, ...)
+      - name: Compute next beta build number (b4+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -52,7 +52,7 @@ jobs:
               for field in (r.get("tagName") or "", r.get("name") or ""):
                   for m in re.finditer(r"(?:^|[^a-zA-Z0-9])b(\d+)(?=$|[^a-zA-Z0-9])", field):
                       max_b = max(max_b, int(m.group(1)))
-          print(max_b + 1)
+          print(max(4, max_b + 1))
           PY
           )
           BETA_TAG="b${NEXT_NUM}"
@@ -119,10 +119,10 @@ jobs:
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
           ### Nouveautés & Correctifs inclus
-          - **ML Kit OCR en build Release & ciblage exact** : règles ProGuard ML Kit + initialisation explicite \`MlKitContext\` (fin du crash \`NullPointerException\`) et exclusion du compteur de tâches en arrière-plan lors de l'extraction du \`@handle\` cible.
-          - **Abonnement Instagram Lite & Web (Brave/Chrome)** : clic direct sur \`S'abonner\` / \`S’abonner\` sur Instagram Lite et Instagram Web, gestion complète de \`Suivre\` / \`Follow\` et détection de confirmation \`Suivi(e)\` / \`Followed\` / \`Following\`.
-          - **J'aime sur Instagram Web (sans double-tap)** : suppression du double-tap sur navigateur Web, défilement automatique pour révéler le cœur \`♡\`, clic direct sur le cœur et vérification par cœur rouge ♥ / \`Je n'aime plus\` / \`Unlike\` / \`Liked\`.
-          - **Stabilité & OSD** : \`KeepAliveForegroundService\`, panneau OSD unique, attente calibrée sur « Un peu trop vite » → « Revérifier » et reprise via « Tâche en cours → Continuer ».
+          - **Reprise « Tâche en cours → Continuer »** : détection prioritaire du bandeau en haut de \`pr.social/tasks\`, clic automatique sur \`Continuer\`, réinitialisation propre et réouverture du lien \`www.instagram.com\` pour exécuter la tâche normalement.
+          - **Retour propre depuis Instagram Web (Brave/Chrome)** : fermeture de l'onglet enfant Instagram Web via Retour (avec repli vers \`pr.social/tasks\`) pour éliminer la boucle « Retour sur le navigateur ↔ Stabilisation », tout en conservant intact le retour Récents/Back du mode **Instagram Lite**.
+          - **Option « Boost détection (+20%) »** : vitesse de détection de base légèrement améliorée et nouveau bouton dédié dans la carte Puissance pour accélérer de 20 % le scan, l'OCR et les transitions.
+          - **Instagram Lite & Web complets** : \`S'abonner\` / \`Suivre\` / \`Follow\` → \`Suivi(e)\` / \`Followed\` / \`Following\`, défilement J'aime sur Web + double-tap natif conservé sur Instagram Lite, ML Kit Release et stabilité OSD.
           EOF
 
           gh release create "${RELEASE_TAG}" "${APK_NAME}" \

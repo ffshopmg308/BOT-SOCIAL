@@ -474,25 +474,35 @@ class OcrScreenRecognizer {
     var y = startY
     while (y < endY) {
       var leftHits = 0
+      var leftChecked = 0
       var midRightHits = 0
+      var midRightChecked = 0
       var farRightHits = 0
+      var farRightChecked = 0
       for (x in leftXs) {
         val cx = x.coerceIn(0, w - 1)
         if (ignoreRect?.contains(cx, y) == true) continue
+        leftChecked++
         if (isInstagramBlue(bitmap.getPixel(cx, y))) leftHits++
       }
       for (x in midRightXs) {
         val cx = x.coerceIn(0, w - 1)
         if (ignoreRect?.contains(cx, y) == true) continue
+        midRightChecked++
         if (isInstagramBlue(bitmap.getPixel(cx, y))) midRightHits++
       }
       for (x in farRightXs) {
         val cx = x.coerceIn(0, w - 1)
         if (ignoreRect?.contains(cx, y) == true) continue
+        farRightChecked++
         if (isInstagramBlue(bitmap.getPixel(cx, y))) farRightHits++
       }
 
-      val isFullWidthRow = (leftHits >= 2 && farRightHits >= 2) || (leftHits >= 2 && midRightHits >= 2 && farRightHits >= 1)
+      val isFullWidthRow =
+        (leftHits >= 2 && farRightHits >= 2) ||
+          (leftHits >= 2 && midRightHits >= 2 && farRightHits >= 1) ||
+          (leftChecked == 0 && midRightHits >= 2 && farRightHits >= 2) ||
+          (leftChecked == 0 && midRightChecked == 0 && farRightChecked >= 2 && farRightHits >= 2)
       val isHalfWidthRow = leftHits >= 1 && midRightHits >= 1 && (leftHits + midRightHits) >= 3
 
       if (isFullWidthRow || isHalfWidthRow) {
@@ -789,7 +799,7 @@ class OcrScreenRecognizer {
             abs(it.bounds.centerY - textDecision.tapY) <= (screenHeight * 0.032f).toInt()
         }
       val exactFollowWord =
-        NodeCalibrator.normalize(textDecision.node.text).let { txt ->
+        NodeCalibrator.normalize(textDecision.node.text ?: textDecision.node.contentDescription).let { txt ->
           txt == "suivre" ||
             txt == "follow" ||
             NodeCalibrator.isSabonnerFollowText(txt) ||
@@ -1179,11 +1189,22 @@ class OcrScreenRecognizer {
           }
           .minOfOrNull { it.bounds.top } ?: (screenHeight * 0.80f).toInt()
 
-      val singularStatWithCountRegex = Regex("""^\d[\d\s.,]*\s*(?:publication|post|abonné|abonne|abonnement|suivi)\b""")
-      val statsNodes =
+      val msgPreNodes =
+        ocrNodes.filter {
+          val l = NodeCalibrator.normalize(it.text)
+          (l == "envoyer un message" || l == "contacter" || l == "message") &&
+            it.bounds.top in (screenHeight * 0.16f).toInt()..minOf(suggestionsTop - (screenHeight * 0.004f).toInt(), (screenHeight * 0.86f).toInt())
+        }
+      val msgPreTol = (screenHeight * 0.025f).toInt()
+      fun onOcrMessageActionRow(node: UiNodeSnapshot): Boolean =
+        msgPreNodes.any { msg -> abs(node.bounds.centerY - msg.bounds.centerY) <= msgPreTol }
+
+      val singularStatWithCountRegex = Regex("""^\d[\d\s.,]*\s*(?:publication|post|abonné|abonne|abonnement|suivi|following)\b""")
+      val primaryStatsNodes =
         ocrNodes.filter {
           val t = NodeCalibrator.normalize(it.text)
-          it.bounds.top in (screenHeight * 0.08f).toInt()..(screenHeight * 0.44f).toInt() &&
+          !onOcrMessageActionRow(it) &&
+            it.bounds.top in (screenHeight * 0.08f).toInt()..(screenHeight * 0.44f).toInt() &&
             (t == "publications" ||
               t.endsWith("publications") ||
               t == "publication" ||
@@ -1191,7 +1212,6 @@ class OcrScreenRecognizer {
               t.endsWith(" posts") ||
               t == "followers" ||
               t.endsWith("followers") ||
-              t == "following" ||
               t.endsWith(" following") ||
               t == "suivi(e)s" ||
               t.endsWith("suivi(e)s") ||
@@ -1206,6 +1226,19 @@ class OcrScreenRecognizer {
               t == "abonnement" ||
               singularStatWithCountRegex.containsMatchIn(t))
         }
+      val statsNodes =
+        if (primaryStatsNodes.isEmpty()) {
+          emptyList()
+        } else {
+          val statRowTol = (screenHeight * 0.030f).toInt()
+          ocrNodes.filter { node ->
+            if (node in primaryStatsNodes) return@filter true
+            if (onOcrMessageActionRow(node)) return@filter false
+            val t = NodeCalibrator.normalize(node.text)
+            (t == "following" || t == "suivi(e)" || t == "suivi") &&
+              primaryStatsNodes.any { stat -> abs(node.bounds.centerY - stat.bounds.centerY) <= statRowTol }
+          }
+        }
 
       val hasRealStats = statsNodes.isNotEmpty()
       val statsBottom =
@@ -1213,18 +1246,18 @@ class OcrScreenRecognizer {
 
       val minFollowY =
         if (hasRealStats) {
-          maxOf(statsBottom + (screenHeight * 0.010f).toInt(), (screenHeight * 0.20f).toInt())
+          maxOf(statsBottom + (screenHeight * 0.010f).toInt(), (screenHeight * 0.17f).toInt())
         } else {
-          (screenHeight * 0.20f).toInt()
+          (screenHeight * 0.17f).toInt()
         }
       val rowTolerance = (screenHeight * 0.032f).toInt()
-      val preMsgMaxY = minOf(suggestionsTop - (screenHeight * 0.004f).toInt(), (screenHeight * 0.80f).toInt())
+      val preMsgMaxY = minOf(suggestionsTop - (screenHeight * 0.004f).toInt(), (screenHeight * 0.86f).toInt())
 
       val msgNode =
         ocrNodes.firstOrNull {
           val l = NodeCalibrator.normalize(it.text)
           (l == "envoyer un message" || l == "contacter" || l == "message") &&
-            it.bounds.top in (screenHeight * 0.18f).toInt()..preMsgMaxY
+            it.bounds.top in (screenHeight * 0.16f).toInt()..preMsgMaxY
         }
 
       val hasProfileHints =

@@ -2588,6 +2588,143 @@ class NodeCalibratorTest {
       assertTrue("Expected LikeVerified for '$likedDesc'", likedDecision is ScreenDecision.LikeVerified)
     }
   }
+
+  @Test
+  fun `Brave Tache en cours banner with hidden visibility still selects Continuer over J aime rows below`() {
+    val nodes =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200, visible = true),
+        node(2, text = "Tâche en cours", left = 190, top = 430, right = 540, bottom = 490, clickable = false, visible = false),
+        node(3, text = "Abonnement sur Instagram · @s...", left = 190, top = 495, right = 690, bottom = 550, clickable = false, visible = false),
+        node(4, text = "Continuer", left = 780, top = 445, right = 1015, bottom = 560, clickable = true, visible = false),
+        node(5, text = "J'aime sur Instagram", left = 210, top = 1520, right = 720, bottom = 1590, clickable = true, visible = true),
+        node(6, text = "places : 803", left = 210, top = 1600, right = 500, bottom = 1650, clickable = false, visible = true),
+      )
+
+    val selectDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = nodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+
+    assertTrue("Expected TapResumeActiveTask, got $selectDecision", selectDecision is ScreenDecision.TapResumeActiveTask)
+    assertEquals(4, (selectDecision as ScreenDecision.TapResumeActiveTask).node.id)
+
+    val startFallbackDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = nodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+        expectedStage = TaskEventStage.START_TASK,
+      )
+
+    assertTrue("Expected TapResumeActiveTask from START_TASK fallback, got $startFallbackDecision", startFallbackDecision is ScreenDecision.TapResumeActiveTask)
+    assertEquals(4, (startFallbackDecision as ScreenDecision.TapResumeActiveTask).node.id)
+  }
+
+  @Test
+  fun `Instagram Lite supports S abonner, Suivre, and Follow and confirms on Abonne, Suivi(e), Followed, and Following`() {
+    for (followLabel in listOf("S\u2019abonner", "Suivre", "Follow")) {
+      val nodes =
+        listOf(
+          node(1, text = "120 publications", left = 260, top = 420, right = 500, bottom = 465, clickable = false),
+          node(2, text = "540 followers", left = 520, top = 420, right = 760, bottom = 465, clickable = false),
+          node(3, text = "80 following", left = 780, top = 420, right = 990, bottom = 465, clickable = false),
+          node(4, text = followLabel, left = 45, top = 660, right = 480, bottom = 750),
+          node(5, text = "Message", left = 500, top = 660, right = 940, bottom = 750),
+        )
+      val decision =
+        NodeCalibrator.analyzeScreen(
+          packageName = AutomationConfig.INSTAGRAM_LITE_PACKAGE,
+          nodes = nodes,
+          screenWidth = w,
+          screenHeight = h,
+          hasFollowedCurrentTask = false,
+        )
+      assertTrue("Expected TapFollowButton on Instagram Lite for '$followLabel', got $decision", decision is ScreenDecision.TapFollowButton)
+      assertEquals(4, (decision as ScreenDecision.TapFollowButton).node.id)
+    }
+
+    for (confirmedLabel in listOf("Abonné(e)", "Suivi(e)", "Followed", "Following")) {
+      val nodes =
+        listOf(
+          node(1, text = "120 publications", left = 260, top = 420, right = 500, bottom = 465, clickable = false),
+          node(2, text = "540 followers", left = 520, top = 420, right = 760, bottom = 465, clickable = false),
+          node(3, text = "80 following", left = 780, top = 420, right = 990, bottom = 465, clickable = false),
+          node(4, text = confirmedLabel, left = 45, top = 660, right = 480, bottom = 750),
+          node(5, text = "Message", left = 500, top = 660, right = 940, bottom = 750),
+        )
+      val decision =
+        NodeCalibrator.analyzeScreen(
+          packageName = AutomationConfig.INSTAGRAM_LITE_PACKAGE,
+          nodes = nodes,
+          screenWidth = w,
+          screenHeight = h,
+          hasFollowedCurrentTask = false,
+        )
+      assertTrue("Expected FollowVerified on Instagram Lite for '$confirmedLabel', got $decision", decision is ScreenDecision.FollowVerified)
+    }
+  }
+
+  @Test
+  fun `detects full-width and long-bio repositioned Follow and Followed buttons without Message button`() {
+    val fullWidthFollowNodes =
+      listOf(
+        node(1, text = "45 publications", left = 260, top = 420, right = 500, bottom = 465, clickable = false),
+        node(2, text = "310 abonnés", left = 520, top = 420, right = 760, bottom = 465, clickable = false),
+        node(3, text = "120 suivi(e)s", left = 780, top = 420, right = 990, bottom = 465, clickable = false),
+        node(4, text = "Suivre", left = 40, top = 1920, right = 1040, bottom = 2015, clickable = true),
+      )
+
+    val followDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.INSTAGRAM_LITE_PACKAGE,
+        nodes = fullWidthFollowNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Expected TapFollowButton for full-width low Suivre, got $followDecision", followDecision is ScreenDecision.TapFollowButton)
+    val tap = followDecision as ScreenDecision.TapFollowButton
+    assertEquals(4, tap.node.id)
+    assertEquals(540, tap.tapX)
+    assertEquals(1967, tap.tapY)
+
+    val nonClickableLeafFollowed =
+      listOf(
+        node(1, text = "45 posts", left = 260, top = 420, right = 500, bottom = 465, clickable = false),
+        node(2, text = "310 followers", left = 520, top = 420, right = 760, bottom = 465, clickable = false),
+        node(3, text = "120 following", left = 780, top = 420, right = 990, bottom = 465, clickable = false),
+        UiNodeSnapshot(
+          id = 4,
+          parentId = null,
+          viewIdResourceName = null,
+          className = "android.widget.TextView",
+          text = "Following",
+          contentDescription = null,
+          bounds = NodeBounds(430, 1945, 650, 1995),
+          isClickable = false,
+          isVisibleToUser = true,
+          isEnabled = true,
+          depth = 5,
+        ),
+      )
+
+    val followedDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = nonClickableLeafFollowed,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Expected FollowVerified for full-width non-clickable Following leaf, got $followedDecision", followedDecision is ScreenDecision.FollowVerified)
+  }
 }
 
 

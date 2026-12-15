@@ -96,6 +96,7 @@ data class AutomationState(
   val ocrEnabled: Boolean = AutomationConfig.isOcrSupportedOnDevice(),
   val humanModeEnabled: Boolean = true,
   val powerLevelPercent: Int = PerformanceEngine.DEFAULT_POWER_PERCENT,
+  val fastDetectionBoost: Boolean = false,
   val cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
   val totalRamGb: Double = 0.0,
   val isLowRamDevice: Boolean = false,
@@ -123,7 +124,7 @@ data class AutomationState(
     get() = isOcrSupportedOnDevice && ocrEnabled
 
   val performanceProfile: PerformanceProfile
-    get() = PerformanceEngine.computeProfile(powerLevelPercent, cpuCores)
+    get() = PerformanceEngine.computeProfile(powerLevelPercent, cpuCores, fastDetectionBoost)
 
   val formattedHardwareSummary: String
     get() =

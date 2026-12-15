@@ -179,7 +179,9 @@ object NodeCalibrator {
             isRetryStartLabel(l) ||
             l.contains("tâche suivante") ||
             l.contains("tache suivante") ||
-            l.contains("continuer") ||
+            l.contains("tâche en cours") ||
+            l.contains("tache en cours") ||
+            isContinueButtonLabel(l) ||
             lClean == "suivre" ||
             lClean == "follow" ||
             isSabonnerFollowText(lClean) ||
@@ -188,8 +190,19 @@ object NodeCalibrator {
             isLikedButtonLabel(lClean))
       }
 
+    val hasHiddenResumeBannerInViewport =
+      isBrowserPackageOrUnknown &&
+        nodes.any { node ->
+          !node.isVisibleToUser &&
+            node.bounds.isValid() &&
+            node.bounds.top in (screenHeight * 0.04f).toInt()..(screenHeight * 0.44f).toInt() &&
+            node.normalizedLabel().let { l ->
+              l.contains("tâche en cours") || l.contains("tache en cours") || isContinueButtonLabel(l)
+            }
+        }
+
     val visibleNodes =
-      if (isBrowserPackageOrUnknown && !hasViewportBodyContentInStrict) {
+      if (isBrowserPackageOrUnknown && (!hasViewportBodyContentInStrict || hasHiddenResumeBannerInViewport)) {
         val inViewportFallback =
           nodes.filter {
             !it.isVisibleToUser &&
@@ -266,7 +279,7 @@ object NodeCalibrator {
             isFollowedButtonLabel(t) ||
             isFollowedButtonLabel(d)
         isFollowOrFollowed &&
-          it.bounds.top in (screenHeight * 0.18f).toInt()..(screenHeight * 0.80f).toInt()
+          it.bounds.top in (screenHeight * 0.16f).toInt()..(screenHeight * 0.86f).toInt()
       }
 
     val looksLikeInstagramProfile =
@@ -810,11 +823,25 @@ object NodeCalibrator {
         }
         .minOfOrNull { it.bounds.top } ?: Int.MAX_VALUE
 
-    val singularStatWithCountRegex = Regex("""^\d[\d\s.,]*\s*(?:publication|post|abonné|abonne|abonnement|suivi)\b""")
+    val messageRowPreFilter =
+      nodes.filter {
+        val label = it.normalizedLabel()
+        (label == "envoyer un message" ||
+          label == "message" ||
+          label == "contacter" ||
+          label == "e-mail") &&
+          it.bounds.top in (screenHeight * 0.16f).toInt()..minOf((screenHeight * 0.86f).toInt(), suggestionsTop)
+      }
+    val msgRowTol = (screenHeight * 0.025f).toInt()
+    fun onMessageActionRow(node: UiNodeSnapshot): Boolean =
+      messageRowPreFilter.any { msg -> abs(node.bounds.centerY - msg.bounds.centerY) <= msgRowTol }
+
+    val singularStatWithCountRegex = Regex("""^\d[\d\s.,]*\s*(?:publication|post|abonné|abonne|abonnement|suivi|following)\b""")
     val primaryStatsNodes =
       nodes.filter {
         val t = it.normalizedText()
-        it.bounds.top in (screenHeight * 0.08f).toInt()..(screenHeight * 0.44f).toInt() &&
+        !onMessageActionRow(it) &&
+          it.bounds.top in (screenHeight * 0.08f).toInt()..(screenHeight * 0.44f).toInt() &&
           (t == "publications" ||
             t.endsWith("publications") ||
             t == "publication" ||
@@ -822,7 +849,6 @@ object NodeCalibrator {
             t.endsWith("followers") ||
             t == "posts" ||
             t.endsWith(" posts") ||
-            t == "following" ||
             t.endsWith(" following") ||
             t == "suivi(e)s" ||
             t.endsWith("suivi(e)s") ||
@@ -839,7 +865,7 @@ object NodeCalibrator {
             singularStatWithCountRegex.containsMatchIn(t))
       }
 
-    // Include OCR-truncated or singular stats labels like "suivi(e)" or "abonné" ONLY if horizontally aligned with real stats columns.
+    // Include OCR-truncated or singular stats labels like "suivi(e)", "following", or "abonné" ONLY if horizontally aligned with real stats columns.
     val statsRowNodes =
       if (primaryStatsNodes.isEmpty()) {
         emptyList()
@@ -847,9 +873,11 @@ object NodeCalibrator {
         val statRowTol = (screenHeight * 0.030f).toInt()
         nodes.filter { node ->
           if (node in primaryStatsNodes) return@filter true
+          if (onMessageActionRow(node)) return@filter false
           val t = node.normalizedText()
           val truncatedStat =
-            t == "suivi(e)" ||
+            t == "following" ||
+              t == "suivi(e)" ||
               t == "suivi (e)" ||
               t == "suivi" ||
               t == "abonné" ||
@@ -869,21 +897,16 @@ object NodeCalibrator {
 
     val minFollowTop =
       if (statsRowNodes.isNotEmpty()) {
-        (statsBottom + (screenHeight * 0.004f).toInt()).coerceAtLeast((screenHeight * 0.17f).toInt())
+        (statsBottom + (screenHeight * 0.004f).toInt()).coerceAtLeast((screenHeight * 0.16f).toInt())
       } else {
-        (screenHeight * 0.17f).toInt()
+        (screenHeight * 0.16f).toInt()
       }
-    val preMsgMaxBottom = minOf((screenHeight * 0.80f).toInt(), suggestionsTop)
+    val preMsgMaxBottom = minOf((screenHeight * 0.86f).toInt(), suggestionsTop)
     val minBtnHeight = (screenHeight * 0.010f).toInt().coerceAtLeast(14)
 
     val messageRowNodes =
-      nodes.filter {
-        val label = it.normalizedLabel()
-        (label == "envoyer un message" ||
-          label == "message" ||
-          label == "contacter" ||
-          label == "e-mail") &&
-          it.bounds.top >= minFollowTop &&
+      messageRowPreFilter.filter {
+        it.bounds.top >= minFollowTop &&
           it.bounds.bottom <= preMsgMaxBottom
       }
 
@@ -1024,7 +1047,9 @@ object NodeCalibrator {
             val isExplicitButton =
               candidate.isClickable ||
                 candidate.className?.contains("Button", ignoreCase = true) == true
-            alignedWithMsg || (isExplicitButton && (hasProfileLayout || candidate.bounds.width >= (screenWidth * 0.22f).toInt()))
+            alignedWithMsg ||
+              (hasProfileLayout && clearBelowStats) ||
+              (isExplicitButton && (hasProfileLayout || candidate.bounds.width >= (screenWidth * 0.22f).toInt()))
           }
         }
 
@@ -1836,8 +1861,24 @@ object NodeCalibrator {
               )
             disabledStartButton != null ->
               ScreenDecision.WaitingForScreen("« Commencer » gris — chargement du lien…")
-            else ->
+            else -> {
+              if (!hasPrSocialModalMarkers(nodes)) {
+                val activeBanner = inspectActiveTaskBanner(nodes, screenHeight)
+                if (activeBanner.hasBanner && !activeBanner.isNonInstagram) {
+                  val resumeBtn = findResumeActiveTaskButton(nodes, screenWidth, screenHeight)
+                  if (resumeBtn != null) {
+                    return ScreenDecision.TapResumeActiveTask(
+                      node = resumeBtn,
+                      tapX = resumeBtn.bounds.centerX,
+                      tapY = resumeBtn.bounds.centerY,
+                      taskType = activeBanner.taskType,
+                    )
+                  }
+                  return ScreenDecision.WaitingForScreen("Bandeau « Tâche en cours » détecté — recherche de « Continuer »…")
+                }
+              }
               ScreenDecision.WaitingForScreen("Attente du bouton « Commencer »…")
+            }
           }
         }
 
@@ -2268,8 +2309,8 @@ object NodeCalibrator {
     nodes: List<UiNodeSnapshot>,
     screenHeight: Int,
   ): ActiveTaskBannerState {
-    val bannerMinTop = (screenHeight * 0.06f).toInt()
-    val bannerMaxBottom = (screenHeight * 0.38f).toInt()
+    val bannerMinTop = (screenHeight * 0.04f).toInt()
+    val bannerMaxBottom = (screenHeight * 0.44f).toInt()
     val bannerNode =
       nodes
         .filter { node ->
@@ -2280,8 +2321,8 @@ object NodeCalibrator {
         .minByOrNull { it.bounds.top }
         ?: return ActiveTaskBannerState(hasBanner = false, isNonInstagram = false, bannerBottom = null)
 
-    val rowBandTop = maxOf(bannerMinTop, bannerNode.bounds.top - (screenHeight * 0.03f).toInt())
-    val rowBandBottom = minOf(bannerMaxBottom, bannerNode.bounds.bottom + (screenHeight * 0.09f).toInt())
+    val rowBandTop = maxOf(bannerMinTop, bannerNode.bounds.top - (screenHeight * 0.05f).toInt())
+    val rowBandBottom = minOf(bannerMaxBottom, bannerNode.bounds.bottom + (screenHeight * 0.10f).toInt())
     val isNonIg =
       nodes.any { node ->
         val l = node.normalizedLabel()
@@ -2317,8 +2358,8 @@ object NodeCalibrator {
     val banner = inspectActiveTaskBanner(nodes, screenHeight)
     if (!banner.hasBanner || banner.isNonInstagram) return null
 
-    val bannerMinTop = (screenHeight * 0.06f).toInt()
-    val bannerMaxBottom = banner.bannerBottom ?: (screenHeight * 0.38f).toInt()
+    val bannerMinTop = (screenHeight * 0.04f).toInt()
+    val bannerMaxBottom = banner.bannerBottom ?: (screenHeight * 0.44f).toInt()
     val nodeMap = nodes.associateBy { it.id }
 
     return nodes
@@ -2326,7 +2367,7 @@ object NodeCalibrator {
         val l = node.normalizedLabel()
         isContinueButtonLabel(l) &&
           node.bounds.top in bannerMinTop..bannerMaxBottom &&
-          node.bounds.left >= (screenWidth * 0.45f).toInt() &&
+          node.bounds.left >= (screenWidth * 0.40f).toInt() &&
           node.bounds.height >= (screenHeight * 0.010f).toInt().coerceAtLeast(12)
       }
       .map { matched ->
@@ -2337,7 +2378,7 @@ object NodeCalibrator {
           val parent = nodeMap[parentId] ?: break
           if (
             parent.isClickable &&
-              parent.bounds.left >= (screenWidth * 0.45f).toInt() &&
+              parent.bounds.left >= (screenWidth * 0.40f).toInt() &&
               parent.bounds.top >= bannerMinTop &&
               parent.bounds.bottom <= bannerMaxBottom &&
               parent.bounds.width >= (screenWidth * 0.12f).toInt() &&

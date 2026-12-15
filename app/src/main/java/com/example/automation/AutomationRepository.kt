@@ -28,6 +28,7 @@ data class PersistedSettings(
   val useInstagramLiteIfAvailable: Boolean = true,
   val navigationReturnMode: NavigationReturnMode = NavigationReturnMode.THREE_BUTTON_RECENTS,
   val powerLevelPercent: Int = PerformanceEngine.DEFAULT_POWER_PERCENT,
+  val fastDetectionBoost: Boolean = false,
 )
 
 class AutomationRepository(private val context: Context) {
@@ -46,6 +47,7 @@ class AutomationRepository(private val context: Context) {
     val USE_INSTAGRAM_LITE = booleanPreferencesKey("use_instagram_lite")
     val NAVIGATION_RETURN_MODE = stringPreferencesKey("navigation_return_mode")
     val POWER_LEVEL_PERCENT = intPreferencesKey("power_level_percent")
+    val FAST_DETECTION_BOOST = booleanPreferencesKey("fast_detection_boost")
   }
 
   val settingsFlow: Flow<PersistedSettings> =
@@ -72,6 +74,7 @@ class AutomationRepository(private val context: Context) {
         powerLevelPercent =
           (prefs[Keys.POWER_LEVEL_PERCENT] ?: PerformanceEngine.DEFAULT_POWER_PERCENT)
             .coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT),
+        fastDetectionBoost = prefs[Keys.FAST_DETECTION_BOOST] ?: false,
       )
     }
 
@@ -100,6 +103,7 @@ class AutomationRepository(private val context: Context) {
     useInstagramLiteIfAvailable: Boolean,
     navigationReturnMode: NavigationReturnMode,
     powerLevelPercent: Int,
+    fastDetectionBoost: Boolean,
   ) {
     context.dataStore.edit { prefs ->
       prefs[Keys.MAX_LOOPS_PER_CYCLE] = maxLoopsPerCycle.coerceIn(1, 200)
@@ -111,6 +115,7 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.NAVIGATION_RETURN_MODE] = navigationReturnMode.name
       prefs[Keys.POWER_LEVEL_PERCENT] =
         powerLevelPercent.coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT)
+      prefs[Keys.FAST_DETECTION_BOOST] = fastDetectionBoost
     }
   }
 

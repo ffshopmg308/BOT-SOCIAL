@@ -49,4 +49,19 @@ class PerformanceEngineTest {
     assertEquals(PerformanceEngine.MAX_POWER_PERCENT, high.powerPercent)
     assertTrue(high.workerThreads <= 2)
   }
+
+  @Test
+  fun `fastDetectionBoost speeds up polling, ocr, debounce, and return settlement by ~20 percent`() {
+    val normal = PerformanceEngine.computeProfile(rawPowerPercent = 70, cpuCores = 8, fastDetectionBoost = false)
+    val boosted = PerformanceEngine.computeProfile(rawPowerPercent = 70, cpuCores = 8, fastDetectionBoost = true)
+
+    assertTrue(boosted.fastDetectionBoost)
+    assertTrue(boosted.stepPollIntervalMs < normal.stepPollIntervalMs)
+    assertTrue(boosted.ocrThrottleMs < normal.ocrThrottleMs)
+    assertTrue(boosted.sameActionDebounceMs < normal.sameActionDebounceMs)
+    assertTrue(boosted.returnSettlementMs < normal.returnSettlementMs)
+    assertEquals(2, boosted.pixelScanStridePx)
+    assertTrue(boosted.useUrgentThreadPriority)
+    assertTrue(boosted.modeLabel.contains("+20%"))
+  }
 }

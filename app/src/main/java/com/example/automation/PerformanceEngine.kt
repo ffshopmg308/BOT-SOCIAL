@@ -34,6 +34,7 @@ data class PerformanceProfile(
   val pixelScanStridePx: Int,
   val workerThreads: Int,
   val useUrgentThreadPriority: Boolean,
+  val fastDetectionBoost: Boolean = false,
 ) {
   val estimatedClickReactionMs: Long
     get() = if (stepTransitionDelayMs == 0L && loopFloorDelayMs <= 10L) 7L else (stepTransitionDelayMs + loopFloorDelayMs)
@@ -67,35 +68,46 @@ object PerformanceEngine {
   fun computeProfile(
     rawPowerPercent: Int,
     cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+    fastDetectionBoost: Boolean = false,
   ): PerformanceProfile {
     val p = rawPowerPercent.coerceIn(MIN_POWER_PERCENT, MAX_POWER_PERCENT)
     // Normalized 0f (at 10%) -> 1f (at 100%)
     val t = (p - MIN_POWER_PERCENT).toFloat() / (MAX_POWER_PERCENT - MIN_POWER_PERCENT).toFloat()
 
-    val modeLabel =
+    val baseModeLabel =
       when {
         p >= 90 -> "Instantané (~7 ms)"
         p >= 70 -> "Turbo"
         p >= 45 -> "Équilibré"
         else -> "Éco Batterie"
       }
+    val modeLabel = if (fastDetectionBoost) "$baseModeLabel • +20%" else baseModeLabel
 
     // Smooth non-linear curve so 95-100% unlocks ultra-low ~7ms dispatch latency
     val fastCurve = t * t
+    val boostFactor = if (fastDetectionBoost) 0.80f else 1.0f
 
     val loopFloorDelayMs = lerpLong(150L, 7L, t)
-    val stepPollIntervalMs = lerpLong(750L, 75L, t)
-    val sameActionDebounceMs = lerpLong(1_050L, 320L, t)
-    val stepTransitionDelayMs =
+    val stepPollIntervalMs =
+      (lerpLong(680L, 68L, t) * boostFactor).roundToLong().coerceAtLeast(52L)
+    val sameActionDebounceMs =
+      (lerpLong(1_020L, 310L, t) * boostFactor).roundToLong().coerceAtLeast(240L)
+    val baseTransition =
       if (p >= 95) 0L
-      else lerpLong(580L, 12L, fastCurve)
-    val ocrThrottleMs = lerpLong(1_100L, 190L, t)
+      else lerpLong(560L, 12L, fastCurve)
+    val stepTransitionDelayMs =
+      if (baseTransition == 0L) 0L else (baseTransition * boostFactor).roundToLong().coerceAtLeast(0L)
+    val ocrThrottleMs =
+      (lerpLong(980L, 175L, t) * boostFactor).roundToLong().coerceAtLeast(140L)
     val tapGestureDurationMs = lerpLong(60L, 12L, t)
-    val recentsPollMs = lerpLong(340L, 70L, t)
-    val returnSettlementMs = lerpLong(420L, 95L, t)
-    val postVerifyFollowDelayMs = lerpLong(160L, 20L, t)
-    val humanJitterMaxMs = lerpLong(350L, 18L, t)
-    val pixelScanStridePx = if (p >= 70) 2 else 3
+    val recentsPollMs =
+      (lerpLong(320L, 65L, t) * boostFactor).roundToLong().coerceAtLeast(50L)
+    val returnSettlementMs =
+      (lerpLong(390L, 90L, t) * boostFactor).roundToLong().coerceAtLeast(70L)
+    val postVerifyFollowDelayMs =
+      (lerpLong(155L, 20L, t) * boostFactor).roundToLong().coerceAtLeast(16L)
+    val humanJitterMaxMs = lerpLong(330L, 18L, t)
+    val pixelScanStridePx = if (p >= 70 || fastDetectionBoost) 2 else 3
 
     val maxWorkers = (cpuCores / 2).coerceIn(2, 4)
     val workerThreads =
@@ -120,7 +132,8 @@ object PerformanceEngine {
       humanJitterMaxMs = humanJitterMaxMs,
       pixelScanStridePx = pixelScanStridePx,
       workerThreads = workerThreads,
-      useUrgentThreadPriority = p >= 80,
+      useUrgentThreadPriority = p >= 80 || fastDetectionBoost,
+      fastDetectionBoost = fastDetectionBoost,
     )
   }
 

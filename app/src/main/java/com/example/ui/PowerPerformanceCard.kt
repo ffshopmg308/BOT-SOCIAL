@@ -20,13 +20,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +61,7 @@ import kotlin.math.roundToInt
 fun PowerPerformanceCard(
   state: AutomationState,
   onPowerLevelChange: (Int) -> Unit,
+  onFastDetectionBoostChange: (Boolean) -> Unit,
 ) {
   val perf = state.performanceProfile
   val accentColor by
@@ -283,12 +288,67 @@ fun PowerPerformanceCard(
           )
         }
 
+        HorizontalDivider(color = SlateBorder)
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(32.dp)
+                  .clip(RoundedCornerShape(9.dp))
+                  .background(
+                    if (state.fastDetectionBoost) TelemetryGreen.copy(alpha = 0.18f)
+                    else SlateSurfaceElevated,
+                  ),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Speed,
+                contentDescription = null,
+                tint = if (state.fastDetectionBoost) TelemetryGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            Column(modifier = Modifier.padding(end = 8.dp)) {
+              Text(
+                text = "Boost détection (+20%)",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "Accélère de 20% le scan d'écran, l'OCR et les transitions",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+          Switch(
+            checked = state.fastDetectionBoost,
+            onCheckedChange = onFastDetectionBoostChange,
+            colors =
+              SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = TelemetryGreen,
+              ),
+            modifier = Modifier.testTag("fast_detection_boost_switch"),
+          )
+        }
+
         Text(
           text =
             if (perf.powerPercent >= 90) {
               "Priorité thread maximale (${perf.workerThreads} threads) • clic immédiat dès détection. L'attente serveur PR Social (4,5 s) reste préservée."
             } else {
-              "Augmentez la puissance pour accélérer la détection, le scan couleur et la réactivité des clics jusqu'à ~7 ms."
+              "Augmentez la puissance ou activez le Boost +20% pour accélérer la détection jusqu'à ~7 ms."
             },
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

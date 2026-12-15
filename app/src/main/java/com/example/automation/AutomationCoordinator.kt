@@ -66,6 +66,7 @@ object AutomationCoordinator {
           useInstagramLiteIfAvailable = saved.useInstagramLiteIfAvailable,
           navigationReturnMode = saved.navigationReturnMode,
           powerLevelPercent = saved.powerLevelPercent,
+          fastDetectionBoost = saved.fastDetectionBoost,
         )
       }
     }
@@ -412,6 +413,7 @@ object AutomationCoordinator {
     useInstagramLiteIfAvailable: Boolean = _state.value.useInstagramLiteIfAvailable,
     navigationReturnMode: NavigationReturnMode = _state.value.navigationReturnMode,
     powerLevelPercent: Int = _state.value.powerLevelPercent,
+    fastDetectionBoost: Boolean = _state.value.fastDetectionBoost,
   ) {
     val clampedPower =
       powerLevelPercent.coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT)
@@ -426,6 +428,7 @@ object AutomationCoordinator {
         useInstagramLiteIfAvailable = useInstagramLiteIfAvailable,
         navigationReturnMode = navigationReturnMode,
         powerLevelPercent = clampedPower,
+        fastDetectionBoost = fastDetectionBoost,
       )
     }
     persistPreferences()
@@ -512,6 +515,7 @@ object AutomationCoordinator {
         useInstagramLiteIfAvailable = s.useInstagramLiteIfAvailable,
         navigationReturnMode = s.navigationReturnMode,
         powerLevelPercent = s.powerLevelPercent,
+        fastDetectionBoost = s.fastDetectionBoost,
       )
     }
   }

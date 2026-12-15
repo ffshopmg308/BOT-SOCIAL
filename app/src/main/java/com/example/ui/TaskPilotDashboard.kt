@@ -362,6 +362,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
               PowerPerformanceCard(
                 state = state,
                 onPowerLevelChange = { viewModel.setPowerLevelPercent(it) },
+                onFastDetectionBoostChange = { viewModel.setFastDetectionBoost(it) },
               )
             }
 
