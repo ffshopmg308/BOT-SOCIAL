@@ -2401,6 +2401,193 @@ class NodeCalibratorTest {
     assertTrue(followDecision is ScreenDecision.TapFollowButton)
     assertEquals(4, (followDecision as ScreenDecision.TapFollowButton).node.id)
   }
+
+  @Test
+  fun `extractTargetHandle ignores background 190 taches joh_nah_308 row above modal and extracts real target`() {
+    val nodes =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+        node(2, text = "190 tâches · @joh_nah_308", left = 40, top = 540, right = 700, bottom = 600, clickable = false),
+        node(3, text = "Abonnement sur Instagram", left = 90, top = 740, right = 880, bottom = 810, clickable = false),
+        node(4, text = "@offbeatlook", left = 180, top = 820, right = 620, bottom = 880, clickable = false),
+        node(5, text = "COMPTE", left = 120, top = 980, right = 340, bottom = 1020, clickable = false),
+        node(6, text = "@joh_nah_308", left = 120, top = 1030, right = 420, bottom = 1085, clickable = false),
+        node(7, text = "www.instagram.com/offbeatlook", left = 80, top = 1320, right = 900, bottom = 1410),
+        node(8, text = "Vérifier mon abonnement", top = 1850, bottom = 1980),
+      )
+
+    assertEquals("@offbeatlook", NodeCalibrator.extractTargetHandle(nodes, h))
+  }
+
+  @Test
+  fun `Instagram Lite curly apostrophe S abonner with Envoyer un message and occluded stats returns TapFollowButton`() {
+    val nodes =
+      listOf(
+        node(1, text = "ak3779262", left = 120, top = 130, right = 450, bottom = 200, clickable = false),
+        node(2, text = "S\u2019abonner", left = 52, top = 690, right = 475, bottom = 795),
+        node(3, text = "Envoyer un message", left = 495, top = 690, right = 915, bottom = 795),
+        node(4, text = "Highlights", left = 70, top = 1040, right = 230, bottom = 1090, clickable = false),
+      )
+
+    val decision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.INSTAGRAM_LITE_PACKAGE,
+        nodes = nodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+
+    assertTrue(decision is ScreenDecision.TapFollowButton)
+    assertEquals(2, (decision as ScreenDecision.TapFollowButton).node.id)
+  }
+
+  @Test
+  fun `Brave Web offbeatlook with non-visible DOM Suivre inside viewport and visible suivi(e)s stat returns TapFollowButton`() {
+    val nodes =
+      listOf(
+        node(1, text = "instagram.com/offbeatlook", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200, visible = true),
+        node(2, text = "264 publications", left = 340, top = 530, right = 540, bottom = 580, clickable = false, visible = true),
+        node(3, text = "24,5 k followers", left = 560, top = 530, right = 750, bottom = 580, clickable = false, visible = true),
+        node(4, text = "239 suivi(e)s", left = 780, top = 530, right = 970, bottom = 580, clickable = false, visible = true),
+        node(5, text = "Suivre", left = 45, top = 1110, right = 480, bottom = 1195, clickable = true, visible = false),
+        node(6, text = "Contacter", left = 500, top = 1110, right = 935, bottom = 1195, clickable = true, visible = false),
+      )
+
+    val decision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = nodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+
+    assertTrue(decision is ScreenDecision.TapFollowButton)
+    assertEquals(5, (decision as ScreenDecision.TapFollowButton).node.id)
+  }
+
+  @Test
+  fun `Brave Web Follow and S abonner buttons work and confirm on Followed, Following, and Suivi(e)`() {
+    val webFollowNodes =
+      listOf(
+        node(1, text = "instagram.com/offbeatlook", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+        node(2, text = "264 posts", left = 340, top = 530, right = 540, bottom = 580, clickable = false),
+        node(3, text = "Follow", left = 45, top = 1110, right = 480, bottom = 1195),
+        node(4, text = "Message", left = 500, top = 1110, right = 935, bottom = 1195),
+      )
+    val followDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = webFollowNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue(followDecision is ScreenDecision.TapFollowButton)
+    assertEquals(3, (followDecision as ScreenDecision.TapFollowButton).node.id)
+
+    val webSabonnerNodes =
+      listOf(
+        node(1, text = "instagram.com/offbeatlook", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+        node(2, text = "264 publications", left = 340, top = 530, right = 540, bottom = 580, clickable = false),
+        node(3, text = "S\u2019abonner", left = 45, top = 1110, right = 480, bottom = 1195),
+        node(4, text = "Contacter", left = 500, top = 1110, right = 935, bottom = 1195),
+      )
+    val sabonnerDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = webSabonnerNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue(sabonnerDecision is ScreenDecision.TapFollowButton)
+    assertEquals(3, (sabonnerDecision as ScreenDecision.TapFollowButton).node.id)
+
+    for (confirmedLabel in listOf("Followed", "Following", "Suivi(e)")) {
+      val confirmedNodes =
+        listOf(
+          node(1, text = "instagram.com/offbeatlook", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+          node(2, text = "264 posts", left = 340, top = 530, right = 540, bottom = 580, clickable = false),
+          node(3, text = confirmedLabel, left = 45, top = 1110, right = 480, bottom = 1195),
+          node(4, text = "Message", left = 500, top = 1110, right = 935, bottom = 1195),
+        )
+      val confirmedDecision =
+        NodeCalibrator.analyzeScreen(
+          packageName = AutomationConfig.BRAVE_PACKAGE,
+          nodes = confirmedNodes,
+          screenWidth = w,
+          screenHeight = h,
+          hasFollowedCurrentTask = false,
+        )
+      assertTrue("Expected FollowVerified for '$confirmedLabel'", confirmedDecision is ScreenDecision.FollowVerified)
+    }
+  }
+
+  @Test
+  fun `Brave Web Like post scrolls when heart not visible, taps SVG or nested heart without double-tap, and verifies Unlike or Liked`() {
+    // 1. Initial Web post above the fold without heart -> must request scroll, NEVER double-tap
+    val initialWebPost =
+      listOf(
+        node(1, text = "instagram.com/p/C9xyz123", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+        node(2, text = "offbeatlook", left = 140, top = 280, right = 420, bottom = 335, clickable = false),
+        node(3, text = "Suivre", left = 720, top = 275, right = 960, bottom = 345),
+        node(4, text = null, desc = "Plus d'options", left = 965, top = 275, right = 1045, bottom = 345),
+      )
+    val scrollDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = initialWebPost,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+        taskType = InstagramTaskType.LIKE_POST,
+      )
+    assertTrue("Expected ScrollToFindLikeHeart on Web when heart is not visible, got $scrollDecision", scrollDecision is ScreenDecision.ScrollToFindLikeHeart)
+
+    // 2. After scrolling, Web React SVG heart appears (non-clickable leaf or 4-hop ancestor) -> single tap heart, NEVER double-tap
+    val webPostHeartSvg =
+      listOf(
+        node(1, text = "instagram.com/p/C9xyz123", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+        node(2, text = null, desc = "J\u2019aime", left = 36, top = 1540, right = 112, bottom = 1616, clickable = false),
+        node(3, text = null, desc = "Commenter", left = 140, top = 1540, right = 216, bottom = 1616, clickable = true),
+        node(4, text = null, desc = "Partager", left = 244, top = 1540, right = 320, bottom = 1616, clickable = true),
+      )
+    val tapHeartDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = webPostHeartSvg,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+        taskType = InstagramTaskType.LIKE_POST,
+      )
+    assertTrue(tapHeartDecision is ScreenDecision.TapLikeButton)
+    val heartTap = tapHeartDecision as ScreenDecision.TapLikeButton
+    assertTrue("Web heart tap must never use double-tap", !heartTap.useDoubleTap)
+    assertEquals(2, heartTap.node.id)
+
+    // 3. Verified via Unlike / Liked / Je n'aime plus
+    for (likedDesc in listOf("Unlike", "Liked", "Je n\u2019aime plus")) {
+      val webLikedNodes =
+        listOf(
+          node(1, text = "instagram.com/p/C9xyz123", viewId = "com.brave.browser:id/url_bar", top = 110, bottom = 200),
+          node(2, text = null, desc = likedDesc, left = 36, top = 1540, right = 112, bottom = 1616, clickable = false),
+          node(3, text = null, desc = "Commenter", left = 140, top = 1540, right = 216, bottom = 1616, clickable = true),
+        )
+      val likedDecision =
+        NodeCalibrator.analyzeScreen(
+          packageName = AutomationConfig.BRAVE_PACKAGE,
+          nodes = webLikedNodes,
+          screenWidth = w,
+          screenHeight = h,
+          hasFollowedCurrentTask = false,
+          taskType = InstagramTaskType.LIKE_POST,
+        )
+      assertTrue("Expected LikeVerified for '$likedDesc'", likedDecision is ScreenDecision.LikeVerified)
+    }
+  }
 }
 
 

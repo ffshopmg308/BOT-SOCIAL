@@ -98,16 +98,11 @@ jobs:
           name: PR-BOT-${{ env.BETA_TAG }}
           path: ${{ env.APK_NAME }}
 
-      - name: Delete old pre-releases (keep stable releases) and publish single beta pre-release
+      - name: Publish new beta pre-release (preserve b2 and existing releases)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Supprime uniquement les anciennes pré-releases (isPrerelease == true) sans jamais toucher aux releases stables
-          gh release list --limit 200 --json tagName,isPrerelease -q '.[] | select(.isPrerelease == true) | .tagName' | while IFS= read -r old_tag; do
-            [ -z "$old_tag" ] && continue
-            echo "Suppression de l'ancienne pré-release : $old_tag"
-            gh release delete "$old_tag" --yes --cleanup-tag || gh release delete "$old_tag" --yes || true
-          done
+          # Conserve toutes les pré-releases existantes (dont pr-bot-beta-b2) et publie la nouvelle pré-release (${RELEASE_TAG})
 
           COMMIT_SHORT=$(git rev-parse --short HEAD)
           COMMIT_MSG=$(git log -1 --pretty=%s)
@@ -116,7 +111,7 @@ jobs:
           ## ${RELEASE_TITLE}
 
           Version **Bêta Test (${BETA_TAG})** de l'application Android **PR BOT ${BETA_TAG}** — APK prêt à installer : \`${APK_NAME}\`.
-          Les anciennes pré-releases ont été nettoyées automatiquement ; seules les **Releases stables** et cette unique pré-release restent publiées.
+          Les pré-releases précédentes (dont \`pr-bot-beta-b2\`) sont conservées sans suppression.
 
           ### Informations du build bêta
           - **Build bêta** : \`${BETA_TAG}\` (nom affiché sur le téléphone : \`PR BOT ${BETA_TAG}\`)
@@ -124,10 +119,10 @@ jobs:
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
           ### Nouveautés & Correctifs inclus
-          - **Abonnement sur Instagram (IG, IG Lite & Web)** : fusion Arbre + OCR pour détecter le \`@handle\` et le profil même sous l'OSD, gestion des variantes OCR (\`S'abonner\` / \`Sabonner\` / bleu et indigo), promotion immédiate dès l'ouverture d'Instagram (fin des retours en boucle sans s'abonner) et réessais multi-points.
-          - **Tâches « J'aime sur Instagram »** : sélection prioritaire d'« Abonnement sur Instagram » avec repli automatique sur « J'aime sur Instagram », clic sur le cœur ou double-tap calibré sur publications/carrousels/Reels (sans jamais cliquer sur « S'abonner » d'un Reel), vérification cœur rouge / « Je n'aime plus » et clic sur « Vérifier mon J'aime ».
-          - **Erreur « Impossible de commencer la tâche » → « Réessayer »** : clic automatique sur « Réessayer » (jusqu'à 3 fois) puis fermeture propre si le serveur bloque encore.
-          - **Stabilité & OSD** : \`KeepAliveForegroundService\`, panneau OSD unique avec maintien d'écran allumé, attente calibrée sur « Un peu trop vite » → « Revérifier », reprise via « Tâche en cours → Continuer » et compatibilité Android 7.1 à 16.
+          - **ML Kit OCR en build Release & ciblage exact** : règles ProGuard ML Kit + initialisation explicite \`MlKitContext\` (fin du crash \`NullPointerException\`) et exclusion du compteur de tâches en arrière-plan lors de l'extraction du \`@handle\` cible.
+          - **Abonnement Instagram Lite & Web (Brave/Chrome)** : clic direct sur \`S'abonner\` / \`S’abonner\` sur Instagram Lite et Instagram Web, gestion complète de \`Suivre\` / \`Follow\` et détection de confirmation \`Suivi(e)\` / \`Followed\` / \`Following\`.
+          - **J'aime sur Instagram Web (sans double-tap)** : suppression du double-tap sur navigateur Web, défilement automatique pour révéler le cœur \`♡\`, clic direct sur le cœur et vérification par cœur rouge ♥ / \`Je n'aime plus\` / \`Unlike\` / \`Liked\`.
+          - **Stabilité & OSD** : \`KeepAliveForegroundService\`, panneau OSD unique, attente calibrée sur « Un peu trop vite » → « Revérifier » et reprise via « Tâche en cours → Continuer ».
           EOF
 
           gh release create "${RELEASE_TAG}" "${APK_NAME}" \

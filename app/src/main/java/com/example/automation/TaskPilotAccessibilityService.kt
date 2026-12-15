@@ -95,6 +95,10 @@ class TaskPilotAccessibilityService :
   private var startErrorRetryCount = 0
   private var likeTapAttempts = 0
   private var lastLikeTapTimeMs = 0L
+  private var lastLikeTapX = -1
+  private var lastLikeTapY = -1
+  private var likeScrollAttempts = 0
+  private var lastLikeScrollTimeMs = 0L
   private var lastCompletedTargetHandle: String? = null
   private var latestOcrNodes: List<UiNodeSnapshot> = emptyList()
   private var lastTickHeartbeatMs = 0L
@@ -179,7 +183,7 @@ class TaskPilotAccessibilityService :
     }
 
     serviceScope.launch(Dispatchers.Default) {
-      runCatching { ocrRecognizer.warmUp() }
+      runCatching { ocrRecognizer.warmUp(applicationContext) }
     }
 
     AutomationCoordinator.attachService(this)
@@ -456,6 +460,10 @@ class TaskPilotAccessibilityService :
     startErrorRetryCount = 0
     likeTapAttempts = 0
     lastLikeTapTimeMs = 0L
+    lastLikeTapX = -1
+    lastLikeTapY = -1
+    likeScrollAttempts = 0
+    lastLikeScrollTimeMs = 0L
     latestOcrNodes = emptyList()
     currentEventStage = TaskEventStage.SELECT_TASK
     lastStageProgressMs = System.currentTimeMillis()
@@ -550,6 +558,7 @@ class TaskPilotAccessibilityService :
       decision is ScreenDecision.TapFollowButton ||
       decision is ScreenDecision.FollowVerified ||
       decision is ScreenDecision.TapLikeButton ||
+      decision is ScreenDecision.ScrollToFindLikeHeart ||
       decision is ScreenDecision.LikeVerified ||
       decision is ScreenDecision.TapRecentsBrowserCard ||
       decision is ScreenDecision.TapVerifySubscription ||
@@ -580,6 +589,7 @@ class TaskPilotAccessibilityService :
       is ScreenDecision.TapFollowButton -> "follow"
       is ScreenDecision.FollowVerified -> "followed"
       is ScreenDecision.TapLikeButton -> "like"
+      is ScreenDecision.ScrollToFindLikeHeart -> "scroll_like"
       is ScreenDecision.LikeVerified -> "liked"
       is ScreenDecision.TapRecentsBrowserCard -> "recents"
       is ScreenDecision.TapVerifySubscription -> "verify"
@@ -903,6 +913,8 @@ class TaskPilotAccessibilityService :
                 recentlyTappedFollow = recentlyTappedFollow,
                 lastFollowTapY = lastFollowTapY,
                 recentlyTappedLike = recentlyTappedLike,
+                lastLikeTapX = lastLikeTapX,
+                lastLikeTapY = lastLikeTapY,
                 taskType = state.activeTaskType,
                 isBrowserOnInstagramHint = isBrowserOnIg,
                 isOnPrSocialHint = isOnPrSocial,
@@ -1180,6 +1192,7 @@ class TaskPilotAccessibilityService :
           "start", "retry" -> maxOf(1_500L, perf.sameActionDebounceMs)
           "verify" -> maxOf(2_600L, perf.sameActionDebounceMs)
           "like" -> maxOf(1_300L, perf.sameActionDebounceMs)
+          "scroll_like" -> maxOf(1_250L, perf.sameActionDebounceMs)
           "sub", "resume", "wait_next", "skip_next" -> maxOf(1_400L, perf.sameActionDebounceMs)
           "keep", "dismiss" -> maxOf(1_200L, perf.sameActionDebounceMs)
           else -> perf.sameActionDebounceMs
@@ -1487,6 +1500,7 @@ class TaskPilotAccessibilityService :
 
         val hasProfileStructure =
           finalDecision.node.className == "color.InstagramFollow" ||
+            (pkg in AutomationConfig.INSTAGRAM_PACKAGES && finalDecision.confidence >= 300) ||
             NodeCalibrator.hasInstagramProfileStructure(igInspectionNodes, screenH) ||
             expectedHandleVisible ||
             isBrowserOnIg
@@ -1683,6 +1697,63 @@ class TaskPilotAccessibilityService :
         lastActionTimeMs = System.currentTimeMillis()
       }
 
+      is ScreenDecision.ScrollToFindLikeHeart -> {
+        if (isOnPrSocial && pkg !in AutomationConfig.INSTAGRAM_PACKAGES) {
+          AutomationCoordinator.updateTelemetry("Attente ouverture publication Instagram…")
+          return
+        }
+        waitingReasonCount = 0
+        awaitingInstagramUntilMs = 0L
+        hasEnteredInstagramForTask = true
+        if (firstEnteredInstagramMs == 0L) {
+          firstEnteredInstagramMs = now
+        }
+        awaitingProfileLinkAfterStart = false
+
+        val elapsedInIg = now - firstEnteredInstagramMs
+        if (elapsedInIg < 1_100L) {
+          AutomationCoordinator.updateTelemetry("Chargement de la publication Instagram…")
+          return
+        }
+        val minScrollWait = maxOf(1_250L, perf.sameActionDebounceMs * 2L)
+        if (lastLikeScrollTimeMs > 0L && now - lastLikeScrollTimeMs < minScrollWait) {
+          AutomationCoordinator.updateTelemetry(finalDecision.reason)
+          return
+        }
+        if (likeScrollAttempts >= 7) {
+          if (followLinkReopenCount < 1) {
+            followLinkReopenCount++
+            likeScrollAttempts = 0
+            hasEnteredInstagramForTask = false
+            firstEnteredInstagramMs = 0L
+            instagramMediaReadyAtMs = 0L
+            AutomationCoordinator.log(LogLevel.WARNING, "⚠ Cœur « J'aime » introuvable après défilement — réouverture du lien…")
+            advanceEventStage(TaskEventStage.OPEN_PROFILE_LINK)
+            bringBrowserToFront(state.preferredBrowserPackage)
+            return
+          }
+          AutomationCoordinator.updateTelemetry("Recherche du cœur « J'aime » sur la page…")
+          return
+        }
+
+        AutomationCoordinator.updatePhase(AutomationPhase.FOLLOWING_PROFILE)
+        if (likeScrollAttempts < 5) {
+          performSwipeUp(screenW, screenH, startRatio = 0.62f, endRatio = 0.36f, durationMs = 280L)
+        } else {
+          performSwipeDown(screenW, screenH, startRatio = 0.38f, endRatio = 0.64f, durationMs = 280L)
+        }
+        likeScrollAttempts++
+        val scrolledAt = System.currentTimeMillis()
+        lastLikeScrollTimeMs = scrolledAt
+        lastStageProgressMs = scrolledAt
+        lastDecisionKind = currentKind
+        lastActionTimeMs = scrolledAt
+        AutomationCoordinator.log(
+          LogLevel.INFO,
+          "↓ Défilement Web pour trouver le cœur « J'aime » (#$likeScrollAttempts)",
+        )
+      }
+
       is ScreenDecision.TapLikeButton -> {
         if (isOnPrSocial && pkg !in AutomationConfig.INSTAGRAM_PACKAGES) {
           AutomationCoordinator.updateTelemetry("Attente ouverture publication Instagram…")
@@ -1714,8 +1785,10 @@ class TaskPilotAccessibilityService :
         val minLikeWait = maxOf(1_300L, perf.sameActionDebounceMs * 2L)
         if (lastLikeTapTimeMs > 0L && now - lastLikeTapTimeMs < minLikeWait) return
 
-        // If double-tap already ran twice cleanly on a View/WebView where Instagram didn't expose red pixels/Unlike text, confirm & return!
-        if (finalDecision.useDoubleTap && likeTapAttempts >= 2 && lastLikeTapTimeMs > 0L) {
+        val isNativeIgApp = pkg in AutomationConfig.INSTAGRAM_PACKAGES
+
+        // Only native Instagram / IG Lite supports double-tap confirmation fallback; Web always verifies explicit heart/red heart!
+        if (isNativeIgApp && finalDecision.useDoubleTap && likeTapAttempts >= 2 && lastLikeTapTimeMs > 0L) {
           waitingReasonCount = 0
           followReturnAttempts = 0
           AutomationCoordinator.setHasFollowedCurrentTask(true)
@@ -1731,37 +1804,58 @@ class TaskPilotAccessibilityService :
         }
 
         if (!finalDecision.useDoubleTap && likeTapAttempts >= 3) {
-          // Explicit Heart button didn't flip to Liked -> fallback to double-tap media center!
-          val dtX = (screenW * 0.45f).toInt()
-          val dtY = (screenH * 0.40f).toInt()
-          AutomationCoordinator.updatePhase(AutomationPhase.FOLLOWING_PROFILE)
-          if (performDoubleTap(dtX, dtY, screenW, screenH)) {
-            likeTapAttempts++
-            lastLikeTapTimeMs = System.currentTimeMillis()
-            lastDecisionKind = currentKind
-            lastActionTimeMs = lastLikeTapTimeMs
-            lastStageProgressMs = lastLikeTapTimeMs
-            AutomationCoordinator.log(LogLevel.INFO, "→ Double-tap « J'aime » (repli)")
+          if (isNativeIgApp) {
+            // Explicit Heart button in IG app didn't flip to Liked -> fallback to double-tap media center
+            val dtX = (screenW * 0.45f).toInt()
+            val dtY = (screenH * 0.40f).toInt()
+            AutomationCoordinator.updatePhase(AutomationPhase.FOLLOWING_PROFILE)
+            if (performDoubleTap(dtX, dtY, screenW, screenH)) {
+              likeTapAttempts++
+              lastLikeTapTimeMs = System.currentTimeMillis()
+              lastDecisionKind = currentKind
+              lastActionTimeMs = lastLikeTapTimeMs
+              lastStageProgressMs = lastLikeTapTimeMs
+              AutomationCoordinator.log(LogLevel.INFO, "→ Double-tap « J'aime » (repli)")
+            }
+          } else {
+            // Web version: double-tap does NOT work -> nudge scroll slightly and retry explicit Heart tap cleanly
+            performSwipeUp(screenW, screenH, startRatio = 0.56f, endRatio = 0.44f, durationMs = 240L)
+            likeTapAttempts = 0
+            lastActionTimeMs = System.currentTimeMillis()
+            lastStageProgressMs = lastActionTimeMs
+            AutomationCoordinator.log(LogLevel.INFO, "↓ Ajustement Web pour cliquer le cœur « J'aime »")
           }
           return
         }
 
         AutomationCoordinator.updatePhase(AutomationPhase.FOLLOWING_PROFILE)
+        val effectiveTapX =
+          if (finalDecision.useDoubleTap && isNativeIgApp) {
+            if (likeTapAttempts == 0) finalDecision.tapX else (screenW * 0.48f).toInt()
+          } else {
+            finalDecision.tapX
+          }
+        val effectiveTapY =
+          if (finalDecision.useDoubleTap && isNativeIgApp) {
+            if (likeTapAttempts == 0) finalDecision.tapY else (screenH * 0.34f).toInt()
+          } else {
+            finalDecision.tapY
+          }
         val tapped =
-          if (finalDecision.useDoubleTap) {
-            val tapX = if (likeTapAttempts == 0) finalDecision.tapX else (screenW * 0.48f).toInt()
-            val tapY = if (likeTapAttempts == 0) finalDecision.tapY else (screenH * 0.34f).toInt()
-            performDoubleTap(tapX, tapY, screenW, screenH)
+          if (finalDecision.useDoubleTap && isNativeIgApp) {
+            performDoubleTap(effectiveTapX, effectiveTapY, screenW, screenH)
           } else {
             if (likeTapAttempts >= 1) {
               performRawNodeClick(captured.rawNodes[finalDecision.node.id]) ||
-                executeActionClick(finalDecision.node, finalDecision.tapX, finalDecision.tapY)
+                executeActionClick(finalDecision.node, effectiveTapX, effectiveTapY)
             } else {
-              executeActionClick(finalDecision.node, finalDecision.tapX, finalDecision.tapY)
+              executeActionClick(finalDecision.node, effectiveTapX, effectiveTapY)
             }
           }
         if (tapped) {
           likeTapAttempts++
+          lastLikeTapX = effectiveTapX
+          lastLikeTapY = effectiveTapY
           lastLikeTapTimeMs = System.currentTimeMillis()
           lastStageProgressMs = lastLikeTapTimeMs
           lastDecisionKind = currentKind
@@ -1769,7 +1863,7 @@ class TaskPilotAccessibilityService :
           refreshNextActionJitter(state.humanModeEnabled, perf)
           AutomationCoordinator.log(
             LogLevel.INFO,
-            if (finalDecision.useDoubleTap) "→ Double-tap « J'aime » (#$likeTapAttempts)"
+            if (finalDecision.useDoubleTap && isNativeIgApp) "→ Double-tap « J'aime » (#$likeTapAttempts)"
             else "→ Clic sur cœur « J'aime » (#$likeTapAttempts)",
           )
         }
@@ -2858,24 +2952,36 @@ class TaskPilotAccessibilityService :
     return runCatching { dispatchGesture(gesture, callback, null) }.getOrDefault(false)
   }
 
-  private fun performSwipeUp(screenW: Int, screenH: Int) {
+  private fun performSwipeUp(
+    screenW: Int,
+    screenH: Int,
+    startRatio: Float = 0.68f,
+    endRatio: Float = 0.34f,
+    durationMs: Long = 260L,
+  ) {
     val path =
       Path().apply {
-        moveTo(screenW * 0.5f, screenH * 0.68f)
-        lineTo(screenW * 0.5f, screenH * 0.34f)
+        moveTo(screenW * 0.5f, screenH * startRatio)
+        lineTo(screenW * 0.5f, screenH * endRatio)
       }
-    val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
+    val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
     val gesture = GestureDescription.Builder().addStroke(stroke).build()
     runCatching { dispatchGesture(gesture, null, null) }
   }
 
-  private fun performSwipeDown(screenW: Int, screenH: Int) {
+  private fun performSwipeDown(
+    screenW: Int,
+    screenH: Int,
+    startRatio: Float = 0.34f,
+    endRatio: Float = 0.70f,
+    durationMs: Long = 260L,
+  ) {
     val path =
       Path().apply {
-        moveTo(screenW * 0.5f, screenH * 0.34f)
-        lineTo(screenW * 0.5f, screenH * 0.70f)
+        moveTo(screenW * 0.5f, screenH * startRatio)
+        lineTo(screenW * 0.5f, screenH * endRatio)
       }
-    val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
+    val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
     val gesture = GestureDescription.Builder().addStroke(stroke).build()
     runCatching { dispatchGesture(gesture, null, null) }
   }
@@ -2893,9 +2999,9 @@ class TaskPilotAccessibilityService :
     val rawMap = mutableMapOf<Int, AccessibilityNodeInfo>()
     val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
     var counter = 0
-    val maxNodes = 1_600
-    val maxDepth = 30
-    val maxDepthVisibilityBypass = 24
+    val maxNodes = 2_600
+    val maxDepth = 55
+    val maxDepthVisibilityBypass = 45
 
     fun traverse(node: AccessibilityNodeInfo, parentId: Int?, depth: Int) {
       if (counter >= maxNodes || depth > maxDepth) return
@@ -2934,7 +3040,7 @@ class TaskPilotAccessibilityService :
             ),
           )
           rawMap[id] = node
-          val childCount = node.childCount.coerceAtMost(120)
+          val childCount = node.childCount.coerceAtMost(200)
           for (i in 0 until childCount) {
             if (counter >= maxNodes) break
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue

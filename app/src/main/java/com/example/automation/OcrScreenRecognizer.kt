@@ -1,12 +1,14 @@
 package com.example.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.view.Display
 import androidx.annotation.RequiresApi
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -29,11 +31,17 @@ class OcrScreenRecognizer {
   @Volatile
   private var cachedRecognizer: TextRecognizer? = null
 
-  private fun getOrCreateRecognizer(onOcrError: ((String) -> Unit)? = null): TextRecognizer? {
+  private fun getOrCreateRecognizer(
+    context: Context? = null,
+    onOcrError: ((String) -> Unit)? = null,
+  ): TextRecognizer? {
     cachedRecognizer?.let { return it }
     return synchronized(this) {
       cachedRecognizer
         ?: runCatching {
+          context?.applicationContext?.let { appCtx ->
+            runCatching { MlKitContext.initializeIfNeeded(appCtx) }
+          }
           TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         }.onFailure { throwable ->
           runCatching {
@@ -43,8 +51,8 @@ class OcrScreenRecognizer {
     }
   }
 
-  fun warmUp() {
-    getOrCreateRecognizer()
+  fun warmUp(context: Context? = null) {
+    getOrCreateRecognizer(context = context)
   }
 
   private val screenshotExecutor =
@@ -64,6 +72,8 @@ class OcrScreenRecognizer {
     recentlyTappedFollow: Boolean = false,
     lastFollowTapY: Int = -1,
     recentlyTappedLike: Boolean = false,
+    lastLikeTapX: Int = -1,
+    lastLikeTapY: Int = -1,
     taskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
     isBrowserOnInstagramHint: Boolean = false,
     isOnPrSocialHint: Boolean = false,
@@ -82,12 +92,12 @@ class OcrScreenRecognizer {
       val (ocrBitmap, scaleX, scaleY) = createOcrBitmapIfNeeded(bitmap)
       val visionText =
         try {
-          recognizeText(ocrBitmap, onOcrError)
+          recognizeText(ocrBitmap, context = service.applicationContext, onOcrError = onOcrError)
         } finally {
           if (ocrBitmap !== bitmap && !ocrBitmap.isRecycled) {
             ocrBitmap.recycle()
           }
-        } ?: return null
+        }
 
       val pad = (actualW * 0.010f).toInt().coerceAtLeast(6)
       val paddedIgnore =
@@ -95,14 +105,21 @@ class OcrScreenRecognizer {
           Rect(it.left - pad, it.top - pad, it.right + pad, it.bottom + pad)
         }
       val ocrNodes =
-        extractUiNodesFromOcr(
-          visionText = visionText,
-          screenWidth = actualW,
-          screenHeight = actualH,
-          ignoreRect = paddedIgnore,
-          scaleX = scaleX,
-          scaleY = scaleY,
-        )
+        if (visionText != null) {
+          extractUiNodesFromOcr(
+            visionText = visionText,
+            screenWidth = actualW,
+            screenHeight = actualH,
+            ignoreRect = paddedIgnore,
+            scaleX = scaleX,
+            scaleY = scaleY,
+          )
+        } else {
+          if (!isBrowserOnInstagramHint && !isOnPrSocialHint && packageName !in AutomationConfig.INSTAGRAM_PACKAGES) {
+            return null
+          }
+          emptyList()
+        }
 
       if (isReturningViaRecents) {
         val recentsHit =
@@ -135,6 +152,8 @@ class OcrScreenRecognizer {
           recentlyTappedFollow = recentlyTappedFollow,
           lastFollowTapY = lastFollowTapY,
           recentlyTappedLike = recentlyTappedLike,
+          lastLikeTapX = lastLikeTapX,
+          lastLikeTapY = lastLikeTapY,
           taskType = taskType,
           isBrowserOnInstagramHint = isBrowserOnInstagramHint,
           isOnPrSocialHint = isOnPrSocialHint,
@@ -246,9 +265,10 @@ class OcrScreenRecognizer {
 
   private suspend fun recognizeText(
     bitmap: Bitmap,
+    context: Context? = null,
     onOcrError: ((String) -> Unit)? = null,
   ): Text? {
-    val client = getOrCreateRecognizer(onOcrError) ?: return null
+    val client = getOrCreateRecognizer(context = context, onOcrError = onOcrError) ?: return null
     if (bitmap.isRecycled) return null
     var callbackReceived = false
     val result =
@@ -599,35 +619,57 @@ class OcrScreenRecognizer {
     ignoreRect: Rect?,
     stridePx: Int,
     checkLeftPostZone: Boolean,
+    lastLikeTapX: Int = -1,
+    lastLikeTapY: Int = -1,
   ): Boolean {
     val w = bitmap.width
     val h = bitmap.height
     val stepX = (stridePx * 2).coerceIn(4, 10)
     val stepY = (stridePx * 2).coerceIn(4, 10)
 
-    // Reels right action column (heart sits at x ~ 90..97%, y ~ 36..72%)
+    // 1. Exact vicinity of the recently tapped heart button (works at any scroll height on Web & IG)
+    if (checkLeftPostZone && lastLikeTapX > 0 && lastLikeTapY > 0) {
+      val radX = (w * 0.09f).toInt()
+      val radY = (h * 0.06f).toInt()
+      if (
+        hasCompactRedHeartInRegion(
+          bitmap = bitmap,
+          ignoreRect = ignoreRect,
+          minX = (lastLikeTapX - radX).coerceIn(0, w - 1),
+          maxX = (lastLikeTapX + radX).coerceIn(0, w - 1),
+          minY = (lastLikeTapY - radY).coerceIn(0, h - 1),
+          maxY = (lastLikeTapY + radY).coerceIn(0, h - 1),
+          stepX = 4,
+          stepY = 4,
+        )
+      ) {
+        return true
+      }
+    }
+
+    // 2. Reels right action column (heart sits at x ~ 84..98.5%, y ~ 32..78%)
     val inReelRightColumn =
       hasCompactRedHeartInRegion(
         bitmap = bitmap,
         ignoreRect = ignoreRect,
-        minX = (w * 0.85f).toInt(),
+        minX = (w * 0.84f).toInt(),
         maxX = (w * 0.985f).toInt(),
-        minY = (h * 0.34f).toInt(),
-        maxY = (h * 0.76f).toInt(),
+        minY = (h * 0.32f).toInt(),
+        maxY = (h * 0.78f).toInt(),
         stepX = stepX,
         stepY = stepY,
       )
     if (inReelRightColumn) return true
 
-    // Standard Post / Web IG action row below media (only checked right after a Like tap/double-tap)
+    // 3. Standard Post / Web IG action row below media after scrolling or tapping Like
     if (checkLeftPostZone) {
       return hasCompactRedHeartInRegion(
         bitmap = bitmap,
         ignoreRect = ignoreRect,
         minX = (w * 0.02f).toInt(),
-        maxX = (w * 0.22f).toInt(),
-        minY = (h * 0.48f).toInt(),
-        maxY = (h * 0.88f).toInt(),
+        maxX = (w * 0.28f).toInt(),
+        minY = (h * 0.18f).toInt(),
+        maxY = (h * 0.90f).toInt(),
         stepX = stepX,
         stepY = stepY,
       )
@@ -646,6 +688,8 @@ class OcrScreenRecognizer {
     recentlyTappedFollow: Boolean,
     lastFollowTapY: Int,
     recentlyTappedLike: Boolean,
+    lastLikeTapX: Int,
+    lastLikeTapY: Int,
     taskType: InstagramTaskType,
     isBrowserOnInstagramHint: Boolean,
     isOnPrSocialHint: Boolean,
@@ -720,6 +764,13 @@ class OcrScreenRecognizer {
           l.contains("abonnes :") ||
           l.contains("suivi par") ||
           l.contains("followed by") ||
+          l.contains("personnes suivent") ||
+          l.contains("other followers") ||
+          l == "highlights" ||
+          l == "à la une" ||
+          l == "a la une" ||
+          l == "suivi(e)s" ||
+          l.endsWith("suivi(e)s") ||
           l.contains("ce compte est privé") ||
           l.contains("compte privé") ||
           l.contains("compte prive") ||
@@ -801,11 +852,13 @@ class OcrScreenRecognizer {
           ignoreRect = ignoreRect,
           stridePx = pixelScanStridePx,
           checkLeftPostZone = recentlyTappedLike,
+          lastLikeTapX = lastLikeTapX,
+          lastLikeTapY = lastLikeTapY,
         )
       if (redHeartDetected && (recentlyTappedLike || packageName in AutomationConfig.INSTAGRAM_PACKAGES)) {
         return ScreenDecision.LikeVerified("Cœur rouge ♥") to null
       }
-      if (textDecision is ScreenDecision.TapLikeButton) {
+      if (textDecision is ScreenDecision.TapLikeButton || textDecision is ScreenDecision.ScrollToFindLikeHeart) {
         return textDecision to null
       }
     }
@@ -1101,6 +1154,8 @@ class OcrScreenRecognizer {
             ignoreRect = ignoreRect,
             stridePx = pixelScanStridePx,
             checkLeftPostZone = recentlyTappedLike,
+            lastLikeTapX = lastLikeTapX,
+            lastLikeTapY = lastLikeTapY,
           )
         if (redHeartDetected && (recentlyTappedLike || packageName in AutomationConfig.INSTAGRAM_PACKAGES)) {
           return ScreenDecision.LikeVerified("Cœur rouge ♥") to orangeBand?.centerY
@@ -1122,7 +1177,7 @@ class OcrScreenRecognizer {
               t == "see all" ||
               t.startsWith("suggested")
           }
-          .minOfOrNull { it.bounds.top } ?: (screenHeight * 0.74f).toInt()
+          .minOfOrNull { it.bounds.top } ?: (screenHeight * 0.80f).toInt()
 
       val singularStatWithCountRegex = Regex("""^\d[\d\s.,]*\s*(?:publication|post|abonné|abonne|abonnement|suivi)\b""")
       val statsNodes =
@@ -1154,16 +1209,16 @@ class OcrScreenRecognizer {
 
       val hasRealStats = statsNodes.isNotEmpty()
       val statsBottom =
-        statsNodes.maxOfOrNull { it.bounds.bottom } ?: (screenHeight * 0.24f).toInt()
+        statsNodes.maxOfOrNull { it.bounds.bottom } ?: (screenHeight * 0.22f).toInt()
 
       val minFollowY =
         if (hasRealStats) {
-          maxOf(statsBottom + (screenHeight * 0.012f).toInt(), (screenHeight * 0.20f).toInt())
+          maxOf(statsBottom + (screenHeight * 0.010f).toInt(), (screenHeight * 0.20f).toInt())
         } else {
           (screenHeight * 0.20f).toInt()
         }
       val rowTolerance = (screenHeight * 0.032f).toInt()
-      val preMsgMaxY = minOf(suggestionsTop - (screenHeight * 0.004f).toInt(), (screenHeight * 0.74f).toInt())
+      val preMsgMaxY = minOf(suggestionsTop - (screenHeight * 0.004f).toInt(), (screenHeight * 0.80f).toInt())
 
       val msgNode =
         ocrNodes.firstOrNull {
@@ -1182,7 +1237,11 @@ class OcrScreenRecognizer {
             l.contains("ce compte est privé") ||
             l.contains("compte privé") ||
             l.contains("compte prive") ||
-            l.contains("private account")
+            l.contains("private account") ||
+            l.contains("personnes suivent") ||
+            l.contains("other followers") ||
+            l == "highlights" ||
+            l == "à la une"
         }
 
       val hasProfileStructureLoaded = hasRealStats || msgNode != null || hasProfileHints
@@ -1195,12 +1254,14 @@ class OcrScreenRecognizer {
           preMsgMaxY
         }
 
-      // 3a. Scan for an unclicked blue/indigo "Suivre" / "S'abonner" pill ONLY once real profile structure is loaded!
+      // 3a. Scan for an unclicked blue/indigo "Suivre" / "S'abonner" / "Follow" pill once profile structure or IG hint is loaded!
       val blueSearchMinY =
         if (msgNode != null) maxOf(minFollowY, msgNode.bounds.top - (screenHeight * 0.025f).toInt())
         else minFollowY
       val allowBlueFollowFallback =
-        hasProfileStructureLoaded || (packageName in AutomationConfig.INSTAGRAM_PACKAGES && !allText.contains("reels"))
+        hasProfileStructureLoaded ||
+          isBrowserOnInstagramHint ||
+          (packageName in AutomationConfig.INSTAGRAM_PACKAGES && !allText.contains("reels"))
       val blueBand =
         if (allowBlueFollowFallback) {
           findInstagramBlueFollowButtonBand(

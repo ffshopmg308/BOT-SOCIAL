@@ -27,5 +27,15 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+-keep class com.example.AutomationState { *; }
 -keep class com.example.automation.AutomationState { *; }
 -keep class com.example.automation.ScreenDecision** { *; }
+
+# Keep ML Kit OCR registrars, discovery services, and bundled models intact under R8
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keepnames class com.google.mlkit.**
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+

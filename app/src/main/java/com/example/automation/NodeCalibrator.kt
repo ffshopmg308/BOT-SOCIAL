@@ -64,6 +64,8 @@ sealed class ScreenDecision {
     val useDoubleTap: Boolean,
   ) : ScreenDecision()
 
+  data class ScrollToFindLikeHeart(val reason: String) : ScreenDecision()
+
   data class LikeVerified(val matchedLabel: String) : ScreenDecision()
 
   data class TapRecentsBrowserCard(
@@ -118,6 +120,9 @@ object NodeCalibrator {
     return raw
       .replace('\u00A0', ' ')
       .replace('\u202F', ' ')
+      .replace('\u2019', '\'')
+      .replace('\u2018', '\'')
+      .replace('\u02BC', '\'')
       .replace("\u200B", "")
       .replace(Regex("\\s+"), " ")
       .trim()
@@ -164,21 +169,23 @@ object NodeCalibrator {
     val hasViewportBodyContentInStrict =
       strictVisible.any { node ->
         val l = node.normalizedLabel()
+        val lClean = l.replace(trailingChevronRegex, "").trim()
         node.bounds.top >= (screenHeight * 0.22f).toInt() &&
           l.isNotEmpty() &&
           (l.contains("abonnement sur instagram") ||
             l.contains("j'aime sur instagram") ||
-            l.contains("j’aime sur instagram") ||
             isStartActionLabel(l) ||
             isVerifyActionLabel(l) ||
             isRetryStartLabel(l) ||
             l.contains("tâche suivante") ||
             l.contains("tache suivante") ||
             l.contains("continuer") ||
-            l.contains("suivre") ||
-            l.contains("follow") ||
-            l.contains("abonné") ||
-            l.contains("suivi"))
+            lClean == "suivre" ||
+            lClean == "follow" ||
+            isSabonnerFollowText(lClean) ||
+            isFollowedButtonLabel(lClean) ||
+            lClean == "j'aime" ||
+            isLikedButtonLabel(lClean))
       }
 
     val visibleNodes =
@@ -247,8 +254,8 @@ object NodeCalibrator {
       }
     val hasHeaderFollowOrFollowed =
       visibleNodes.any {
-        val t = it.normalizedText()
-        val d = it.normalizedDesc()
+        val t = it.normalizedText().replace(trailingChevronRegex, "").trim()
+        val d = it.normalizedDesc().replace(trailingChevronRegex, "").trim()
         val isFollowOrFollowed =
           t == "suivre" ||
             t == "follow" ||
@@ -259,7 +266,7 @@ object NodeCalibrator {
             isFollowedButtonLabel(t) ||
             isFollowedButtonLabel(d)
         isFollowOrFollowed &&
-          it.bounds.top in (screenHeight * 0.22f).toInt()..(screenHeight * 0.72f).toInt()
+          it.bounds.top in (screenHeight * 0.18f).toInt()..(screenHeight * 0.80f).toInt()
       }
 
     val looksLikeInstagramProfile =
@@ -370,13 +377,15 @@ object NodeCalibrator {
       "regarder ",
     )
 
-  fun isSabonnerFollowText(text: String): Boolean =
-    text == "s'abonner" ||
-      text == "s’abonner" ||
-      text == "sabonner" ||
-      text == "s abonner" ||
-      text == "s' abonner" ||
-      text == "s’ abonner"
+  fun isSabonnerFollowText(text: String): Boolean {
+    val clean = text.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u02BC', '\'').trim()
+    return clean == "s'abonner" ||
+      clean == "sabonner" ||
+      clean == "s abonner" ||
+      clean == "s' abonner" ||
+      clean == "s,abonner" ||
+      clean == "s.abonner"
+  }
 
   fun isInstagramLikeRowLabel(label: String): Boolean =
     (label == "j'aime sur instagram" ||
@@ -864,7 +873,7 @@ object NodeCalibrator {
       } else {
         (screenHeight * 0.17f).toInt()
       }
-    val preMsgMaxBottom = minOf((screenHeight * 0.74f).toInt(), suggestionsTop)
+    val preMsgMaxBottom = minOf((screenHeight * 0.80f).toInt(), suggestionsTop)
     val minBtnHeight = (screenHeight * 0.010f).toInt().coerceAtLeast(14)
 
     val messageRowNodes =
@@ -946,9 +955,11 @@ object NodeCalibrator {
               dClean == "follow back" ||
               (d.startsWith("suivre ") && d.length <= 80 && !d.contains("avec") && !d.contains("par")) ||
               (d.startsWith("follow ") && d.length <= 80 && !d.contains("followed by") && !d.contains("followers")) ||
-              (d.startsWith("s'abonner ") && d.length <= 80) ||
-              (d.startsWith("s’abonner ") && d.length <= 80) ||
-              (d.startsWith("sabonner ") && d.length <= 80)
+              (d.startsWith("s'abonner ") && d.length <= 80 && !d.contains("avec")) ||
+              (d.startsWith("sabonner ") && d.length <= 80) ||
+              (tClean.startsWith("suivre ") && tClean.length <= 48 && !tClean.contains("avec") && !tClean.contains("par") && !tClean.contains("personnes")) ||
+              (tClean.startsWith("follow ") && tClean.length <= 48 && !tClean.contains("followed by") && !tClean.contains("followers")) ||
+              (tClean.startsWith("s'abonner ") && tClean.length <= 48 && !tClean.contains("avec"))
           val minWidth = (screenWidth * 0.045f).toInt()
 
           isFollowText &&
@@ -1079,6 +1090,12 @@ object NodeCalibrator {
         l == "suivre" ||
         l == "follow" ||
         isSabonnerFollowText(l) ||
+        l == "plus d'options" ||
+        l == "more options" ||
+        l == "enregistrer" ||
+        l == "save" ||
+        ((node.bounds.top < (screenHeight * 0.20f).toInt() || node.bounds.bottom > (screenHeight * 0.84f).toInt()) &&
+          (l.contains("instagram.com/p/") || l.contains("instagram.com/reel/") || l.contains("instagram.com/tv/"))) ||
         (l == "accueil" && node.bounds.top >= (screenHeight * 0.80f).toInt()) ||
         (l == "publications" && node.bounds.top < (screenHeight * 0.45f).toInt())
     }
@@ -1091,7 +1108,7 @@ object NodeCalibrator {
     isInstagramApp: Boolean,
   ): ScreenDecision {
     val minHeartTop = (screenHeight * 0.14f).toInt()
-    val maxHeartBottom = (screenHeight * 0.89f).toInt()
+    val maxHeartBottom = (screenHeight * 0.92f).toInt()
     val minHeartSize = (screenHeight * 0.012f).toInt().coerceAtLeast(16)
     val nodeMap = nodes.associateBy { it.id }
 
@@ -1114,7 +1131,22 @@ object NodeCalibrator {
       return ScreenDecision.AlertInstagramBlockedOrLogin(alertReason)
     }
 
-    // 2. Check for an explicit clickable unliked Heart icon ("J'aime", "Aimer", "Like") — never matching Follow/Comment/Count!
+    fun hasClickableAncestor(node: UiNodeSnapshot, maxHops: Int = 4): Boolean {
+      if (node.isClickable) return true
+      var parentId = node.parentId
+      var hops = 0
+      while (parentId != null && hops < maxHops) {
+        val parent = nodeMap[parentId] ?: break
+        if (parent.isClickable && parent.bounds.width <= (screenWidth * 0.40f).toInt() && parent.bounds.height <= (screenHeight * 0.16f).toInt()) {
+          return true
+        }
+        parentId = parent.parentId
+        hops++
+      }
+      return false
+    }
+
+    // 2. Check for an explicit unliked Heart icon ("J'aime", "Aimer", "Like") — never matching Follow/Comment/Count!
     val unlikedHeartCandidates =
       nodes.filter { node ->
         val t = node.normalizedText()
@@ -1136,13 +1168,11 @@ object NodeCalibrator {
               s.contains("avec") ||
               s.contains("par") ||
               s.contains("unlike") ||
-              s.contains("je n'aime") ||
-              s.contains("je n’aime")
+              s.contains("je n'aime")
           ) {
             return false
           }
           return s == "j'aime" ||
-            s == "j’aime" ||
             s == "aimer" ||
             s == "like" ||
             s == "aimer la publication" ||
@@ -1152,9 +1182,8 @@ object NodeCalibrator {
         }
 
         val matchesLabel = isPureLikeLabel(d) || isPureLikeLabel(t)
-        val hasClickableTarget =
-          node.isClickable ||
-            (node.parentId != null && nodeMap[node.parentId]?.isClickable == true)
+        // On mobile Web (Brave/Chrome), React SVG heart buttons sometimes omit clickable=true in Accessibility even when tappable by coordinate.
+        val hasClickableTarget = hasClickableAncestor(node) || (!isInstagramApp && isPureLikeLabel(d))
         matchesLabel &&
           hasClickableTarget &&
           node.className != "ocr.Line" &&
@@ -1169,7 +1198,7 @@ object NodeCalibrator {
           var target = matched
           var parentId = matched.parentId
           var hops = 0
-          while (!target.isClickable && parentId != null && hops < 2) {
+          while (!target.isClickable && parentId != null && hops < 4) {
             val parent = nodeMap[parentId] ?: break
             if (parent.isClickable && parent.bounds.width <= (screenWidth * 0.35f).toInt() && parent.bounds.height <= (screenHeight * 0.14f).toInt()) {
               target = parent
@@ -1197,9 +1226,49 @@ object NodeCalibrator {
       )
     }
 
-    // 3. Fallback to calibrated Double-Tap in media center when Post/Reel UI is rendered (never clicks Follow!)
+    // 2b. On Web, check if Commenter/Comment is already visible and an unlabeled compact heart icon sits immediately to its left on the same row.
+    if (!isInstagramApp) {
+      val commentBtn =
+        nodes.firstOrNull { node ->
+          val l = node.normalizedLabel()
+          (l == "commenter" || l == "comment" || l == "ajouter un commentaire") &&
+            node.bounds.top in minHeartTop..maxHeartBottom &&
+            node.bounds.left in (screenWidth * 0.08f).toInt()..(screenWidth * 0.45f).toInt() &&
+            node.bounds.height in minHeartSize..(screenHeight * 0.12f).toInt()
+        }
+      if (commentBtn != null) {
+        val adjacentHeartNode =
+          nodes
+            .filter { node ->
+              node.id != commentBtn.id &&
+                node.className != "ocr.Line" &&
+                node.normalizedLabel().isEmpty() &&
+                node.bounds.right <= commentBtn.bounds.left + 8 &&
+                node.bounds.left >= 0 &&
+                node.bounds.width in minHeartSize..(screenWidth * 0.18f).toInt() &&
+                node.bounds.height in minHeartSize..(screenHeight * 0.12f).toInt() &&
+                abs(node.bounds.centerY - commentBtn.bounds.centerY) <= (screenHeight * 0.035f).toInt()
+            }
+            .maxByOrNull { (if (it.isClickable) 50 else 0) + it.bounds.left }
+        if (adjacentHeartNode != null) {
+          return ScreenDecision.TapLikeButton(
+            node = adjacentHeartNode,
+            tapX = adjacentHeartNode.bounds.centerX,
+            tapY = adjacentHeartNode.bounds.centerY,
+            useDoubleTap = false,
+          )
+        }
+      }
+    }
+
+    // 3. Fallback when Post/Reel UI is loaded:
+    // - Native Instagram / IG Lite: Double-tap media center safely
+    // - Web Instagram (Brave/Chrome): Double-tap does NOT work -> scroll down smoothly to reveal the small Heart button!
     val mediaReady = hasInstagramMediaStructure(nodes, screenHeight) || (isInstagramApp && nodes.size >= 4)
     if (mediaReady) {
+      if (!isInstagramApp) {
+        return ScreenDecision.ScrollToFindLikeHeart("Défilement sur la page pour afficher le cœur « J'aime »…")
+      }
       val tapX = (screenWidth * 0.45f).toInt()
       val tapY = (screenHeight * 0.40f).toInt()
       val mediaSynthNode =
@@ -1234,7 +1303,7 @@ object NodeCalibrator {
     return nodes.any { node ->
       if (!node.isVisibleToUser) return@any false
       val l = node.normalizedLabel()
-      val inUpperProfile = node.bounds.top in (screenHeight * 0.08f).toInt()..(screenHeight * 0.65f).toInt()
+      val inUpperProfile = node.bounds.top in (screenHeight * 0.08f).toInt()..(screenHeight * 0.72f).toInt()
       if (!inUpperProfile) return@any false
       l == "publications" ||
         l.endsWith("publications") ||
@@ -1252,7 +1321,12 @@ object NodeCalibrator {
         l.endsWith("abonnements") ||
         l.endsWith(" following") ||
         l == "envoyer un message" ||
-        l == "contacter"
+        l.startsWith("envoyer un message") ||
+        l == "message" ||
+        l == "contacter" ||
+        l == "highlights" ||
+        l == "à la une" ||
+        l.contains("personnes suivent")
     }
   }
 
@@ -1440,6 +1514,8 @@ object NodeCalibrator {
       "abonne (e)",
       "suivi(e)",
       "suivi (e)",
+      "suivi(c)",
+      "suivile)",
       "suivie(e)",
       "suivie",
       "suivi",
@@ -1453,9 +1529,18 @@ object NodeCalibrator {
     )
 
   fun isFollowedButtonLabel(normalized: String): Boolean {
-    if (normalized.isEmpty() || normalized.length > 20) return false
-    val cleaned = normalized.replace(trailingChevronRegex, "").trim()
-    return cleaned in followedButtonTokens
+    if (normalized.isEmpty() || normalized.length > 36) return false
+    val cleaned =
+      normalized
+        .replace(trailingChevronRegex, "")
+        .replace(Regex("""\s*([()])\s*"""), "$1")
+        .trim()
+    if (cleaned in followedButtonTokens) return true
+    return cleaned.startsWith("suivi(e) ") ||
+      cleaned.startsWith("following ") ||
+      cleaned.startsWith("followed ") ||
+      cleaned.startsWith("abonné(e) ") ||
+      cleaned.startsWith("abonne(e) ")
   }
 
   private fun scoreProfileHeaderButton(
@@ -1473,6 +1558,8 @@ object NodeCalibrator {
         norm == "follow back" ||
         isFollowedButtonLabel(norm)
     ) {
+      score += 320
+    } else if (isSabonnerFollowText(norm)) {
       score += 300
     }
     if (candidate.isClickable) score += 25
@@ -2344,16 +2431,53 @@ object NodeCalibrator {
       nodes.filter { node ->
         val l = node.normalizedLabel()
         (l == "compte" || l == "account" || l.startsWith("compte ")) &&
-          node.bounds.top in (screenHeight * 0.20f).toInt()..(screenHeight * 0.60f).toInt()
+          node.bounds.top in (screenHeight * 0.20f).toInt()..(screenHeight * 0.62f).toInt()
       }
+
+    val modalHeaderTop =
+      nodes
+        .filter { node ->
+          val l = node.normalizedLabel()
+          l == "abonnement sur instagram" ||
+            l.startsWith("abonnement sur instagram ") ||
+            l.contains("confirmez votre abonnement") ||
+            l.contains("ouvrez le profil") ||
+            l.contains("le lien apparaît") ||
+            l.contains("le lien apparait") ||
+            l.contains("places restantes") ||
+            l == "en cours" ||
+            l.startsWith("en cours ") ||
+            l == "récompense" ||
+            l == "recompense"
+        }
+        .minOfOrNull { it.bounds.top }
 
     fun isUnderCompteColumn(node: UiNodeSnapshot): Boolean {
       if (compteLabelNodes.isEmpty()) return false
       return compteLabelNodes.any { compte ->
         node.bounds.top >= compte.bounds.top &&
           node.bounds.top <= compte.bounds.bottom + (screenHeight * 0.09f).toInt() &&
-          abs(node.bounds.centerX - compte.bounds.centerX) <= 220
+          abs(node.bounds.centerX - compte.bounds.centerX) <= 320
       }
+    }
+
+    fun isPageHeaderOrMetadataHandle(node: UiNodeSnapshot): Boolean {
+      val l = node.normalizedLabel()
+      if (
+        l.contains("tâches") ||
+          l.contains("taches") ||
+          l.contains("tasks") ||
+          l.contains("places") ||
+          l.contains("solde") ||
+          l.contains("portefeuille") ||
+          l.contains("compte ")
+      ) {
+        return true
+      }
+      if (modalHeaderTop != null && node.bounds.top < modalHeaderTop - (screenHeight * 0.03f).toInt()) {
+        return true
+      }
+      return false
     }
 
     val minY = (screenHeight * 0.22f).toInt()
@@ -2362,7 +2486,11 @@ object NodeCalibrator {
     val directHandle =
       nodes
         .asSequence()
-        .filter { it.bounds.top in minY..maxY && !isUnderCompteColumn(it) }
+        .filter {
+          it.bounds.top in minY..maxY &&
+            !isUnderCompteColumn(it) &&
+            !isPageHeaderOrMetadataHandle(it)
+        }
         .mapNotNull { node ->
           val raw = node.text?.trim() ?: return@mapNotNull null
           when {
@@ -2372,27 +2500,29 @@ object NodeCalibrator {
           }
         }
         .firstOrNull()
-    if (directHandle != null) return directHandle
 
-    return nodes
-      .asSequence()
-      .filter { it.bounds.top in minY..maxY }
-      .mapNotNull { node ->
-        val raw = normalize(node.text ?: node.contentDescription)
-        if (!raw.contains("instagram.com/")) return@mapNotNull null
-        val slug =
-          raw.substringAfter("instagram.com/")
-            .substringBefore("?")
-            .substringBefore("/")
-            .removePrefix("@")
-            .trim()
-        if (slug.length >= 2 && !slug.contains("...") && !slug.contains("…") && slug !in nonHandleUiTokens) {
-          "@$slug"
-        } else {
-          null
+    val urlSlugHandle =
+      nodes
+        .asSequence()
+        .filter { it.bounds.top in (screenHeight * 0.22f).toInt()..(screenHeight * 0.78f).toInt() }
+        .mapNotNull { node ->
+          val raw = normalize(node.text ?: node.contentDescription)
+          if (!raw.contains("instagram.com/")) return@mapNotNull null
+          val slug =
+            raw.substringAfter("instagram.com/")
+              .substringBefore("?")
+              .substringBefore("/")
+              .removePrefix("@")
+              .trim()
+          if (slug.length >= 2 && !slug.contains("...") && !slug.contains("…") && slug !in nonHandleUiTokens) {
+            "@$slug"
+          } else {
+            null
+          }
         }
-      }
-      .firstOrNull()
+        .firstOrNull()
+
+    return urlSlugHandle ?: directHandle
   }
 
   private val rewardRegex = Regex("""(?:\$\s*([0-9]+(?:[.,][0-9]{1,5})?)|([0-9]+(?:[.,][0-9]{1,5})?)\s*\$)""")
