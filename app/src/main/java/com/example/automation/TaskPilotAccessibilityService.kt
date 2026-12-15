@@ -184,6 +184,10 @@ class TaskPilotAccessibilityService :
 
     AutomationCoordinator.attachService(this)
     refreshAndReportServiceCapabilities(logMissing = true)
+    serviceScope.launch {
+      kotlinx.coroutines.delay(350L)
+      refreshAndReportServiceCapabilities(logMissing = false)
+    }
     KeepAliveForegroundService.syncWithState(applicationContext, AutomationCoordinator.state.value)
     runCatching { overlay?.ensureVisibleIfAllowed(AutomationCoordinator.state.value) }
 
@@ -330,10 +334,29 @@ class TaskPilotAccessibilityService :
 
     val preferred = startState.preferredBrowserPackage
     val currentPkg = runCatching { findTargetWindowRoot()?.packageName?.toString() }.getOrNull().orEmpty()
-    if (AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred)) {
-      activeDetectedBrowserPkg = currentPkg
-    } else {
-      launchBrowserToTasksUrl()
+    when {
+      AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred) -> {
+        activeDetectedBrowserPkg = currentPkg
+      }
+      currentPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> {
+        activeDetectedBrowserPkg = currentPkg
+        val alignedPreferred =
+          when {
+            currentPkg in AutomationConfig.BRAVE_VARIANTS -> AutomationConfig.BRAVE_PACKAGE
+            currentPkg in AutomationConfig.CHROME_VARIANTS -> AutomationConfig.CHROME_PACKAGE
+            else -> currentPkg
+          }
+        if (alignedPreferred != preferred) {
+          AutomationCoordinator.updatePreferences(preferredBrowserPackage = alignedPreferred)
+          AutomationCoordinator.log(
+            LogLevel.INFO,
+            "Navigateur actif détecté : ${AutomationConfig.displayNameForPackage(currentPkg)}.",
+          )
+        }
+      }
+      else -> {
+        launchBrowserToTasksUrl()
+      }
     }
     startLoopIfNeeded()
   }
@@ -2680,7 +2703,10 @@ class TaskPilotAccessibilityService :
   }
 
   private fun bringBrowserToFront(preferred: String) {
-    val targetPkg = resolveInstalledBrowserPackage(preferred) ?: return
+    val targetPkg =
+      activeDetectedBrowserPkg?.takeIf { it in AutomationConfig.SUPPORTED_BROWSER_PACKAGES }
+        ?: resolveInstalledBrowserPackage(preferred)
+        ?: return
     val launchIntent =
       packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
