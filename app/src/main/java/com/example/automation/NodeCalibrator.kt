@@ -209,8 +209,19 @@ object NodeCalibrator {
             }
         }
 
+    val hasHiddenModalMarkersInViewport =
+      isBrowserPackageOrUnknown &&
+        nodes.any { node ->
+          !node.isVisibleToUser &&
+            node.bounds.isValid() &&
+            node.bounds.top in 0..screenHeight &&
+            hasPrSocialModalMarkers(listOf(node))
+        }
+
     val visibleNodes =
-      if (isBrowserPackageOrUnknown && (!hasViewportBodyContentInStrict || hasHiddenResumeBannerInViewport)) {
+      if (isBrowserPackageOrUnknown &&
+        (!hasViewportBodyContentInStrict || hasHiddenResumeBannerInViewport || hasHiddenModalMarkersInViewport)
+      ) {
         val inViewportFallback =
           nodes.filter {
             !it.isVisibleToUser &&
@@ -218,7 +229,7 @@ object NodeCalibrator {
               it.bounds.left >= 0 &&
               it.bounds.right <= screenWidth &&
               it.bounds.top >= (screenHeight * 0.04f).toInt() &&
-              it.bounds.bottom <= (screenHeight * 0.96f).toInt() &&
+              it.bounds.bottom <= screenHeight + 4 &&
               (!it.text.isNullOrBlank() || !it.contentDescription.isNullOrBlank())
           }
         if (inViewportFallback.isNotEmpty()) strictVisible + inViewportFallback else strictVisible
@@ -290,10 +301,21 @@ object NodeCalibrator {
           it.bounds.top in (screenHeight * 0.16f).toInt()..(screenHeight * 0.86f).toInt()
       }
 
+    val hasFollowedActionSheet =
+      visibleNodes.any { node ->
+        val l = node.normalizedLabel()
+        l == "ne plus suivre" ||
+          l.contains("ajouter à la liste d'ami") ||
+          l.contains("ajouter a la liste d'ami") ||
+          l.contains("ajouter aux favoris") ||
+          l.contains("add to close friends")
+      }
+
     val looksLikeInstagramProfile =
       isInstagramApp ||
         (!hasPrModal &&
-          ((hasPublications && hasFollowersOrFollowing) ||
+          (hasFollowedActionSheet ||
+            (hasPublications && hasFollowersOrFollowing) ||
             (hasProfileActions && hasHeaderFollowOrFollowed) ||
             (inInstagramBrowserTab &&
               (hasPublications || hasFollowersOrFollowing || hasProfileActions || hasHeaderFollowOrFollowed))))
@@ -550,33 +572,66 @@ object NodeCalibrator {
     val headerMinTop = maxOf((screenHeight * 0.24f).toInt(), bannerBottomLimit)
     val headerMaxTop = (screenHeight * 0.62f).toInt()
 
-    // Explicit non-Instagram or non-Follow/Like markers inside the open modal always win,
-    // even if dimmed background list rows behind the modal show "Abonnement sur Instagram".
-    val modalWrongMatch =
-      nodes.firstOrNull { node ->
+    val hasExplicitInstagramModalBody =
+      nodes.any { node ->
         val l = node.normalizedLabel()
-        val clean = stripTaskHandleSuffix(l)
-        node.bounds.top in headerMinTop..headerMaxTop &&
-          !l.startsWith("@") &&
-          !l.contains("pr.social") &&
-          !l.contains("autres réseaux") &&
-          !l.contains("autres reseaux") &&
-          !l.contains("tâche en cours") &&
-          !l.contains("tache en cours") &&
-          !l.contains("vous avez une autre tâche") &&
-          !l.contains("vous avez une autre tache") &&
-          containsNonInstagramTaskKeyword(clean) &&
-          (clean.contains("abonnement sur") ||
-            clean.contains("j'aime sur") ||
-            clean.contains("j’aime sur") ||
-            clean.contains("commentaire") ||
-            clean.contains("étoile") ||
-            clean.contains("etoile") ||
-            clean.contains("dépôt") ||
-            clean.contains("depot") ||
-            clean.contains("suivre sur") ||
-            nonInstagramPlatformKeywords.any { clean.contains(it) } ||
-            nonFollowTaskKeywords.any { clean.contains(it) })
+        node.bounds.top in headerMinTop..(screenHeight * 0.92f).toInt() &&
+          (l.contains("confirmez votre abonnement") ||
+            l.contains("confirmez votre j'aime") ||
+            l.contains("confirmez votre j’aime") ||
+            l.contains("vérifier mon abonnement") ||
+            l.contains("verifier mon abonnement") ||
+            l.contains("vérifier mon j'aime") ||
+            l.contains("verifier mon j'aime") ||
+            l.contains("vérifier mon j’aime") ||
+            l.contains("verifier mon j’aime") ||
+            l.contains("ouvrez le profil et suivez-le") ||
+            l.contains("ouvrez la publication et aimez-la"))
+      } ||
+        (nodes.any { node ->
+          val l = node.normalizedLabel()
+          (l.contains("tâche suivante") || l.contains("tache suivante") || l.contains("la vérification prend généralement")) &&
+            node.bounds.top in (screenHeight * 0.42f).toInt()..screenHeight
+        } &&
+          nodes.any { node ->
+            val l = node.normalizedLabel()
+            (l.contains("abonnement sur instagram") ||
+              l.contains("j'aime sur instagram") ||
+              l.contains("j’aime sur instagram")) &&
+              node.bounds.top in (screenHeight * 0.28f).toInt()..(screenHeight * 0.70f).toInt()
+          })
+
+    // Explicit non-Instagram or non-Follow/Like markers inside the open modal always win,
+    // except when explicit Instagram modal body markers prove a dimmed background row is behind the modal.
+    val modalWrongMatch =
+      if (hasExplicitInstagramModalBody) {
+        null
+      } else {
+        nodes.firstOrNull { node ->
+          val l = node.normalizedLabel()
+          val clean = stripTaskHandleSuffix(l)
+          node.bounds.top in headerMinTop..headerMaxTop &&
+            !l.startsWith("@") &&
+            !l.contains("pr.social") &&
+            !l.contains("autres réseaux") &&
+            !l.contains("autres reseaux") &&
+            !l.contains("tâche en cours") &&
+            !l.contains("tache en cours") &&
+            !l.contains("vous avez une autre tâche") &&
+            !l.contains("vous avez une autre tache") &&
+            containsNonInstagramTaskKeyword(clean) &&
+            (clean.contains("abonnement sur") ||
+              clean.contains("j'aime sur") ||
+              clean.contains("j’aime sur") ||
+              clean.contains("commentaire") ||
+              clean.contains("étoile") ||
+              clean.contains("etoile") ||
+              clean.contains("dépôt") ||
+              clean.contains("depot") ||
+              clean.contains("suivre sur") ||
+              nonInstagramPlatformKeywords.any { clean.contains(it) } ||
+              nonFollowTaskKeywords.any { clean.contains(it) })
+        }
       }
     if (modalWrongMatch != null) {
       return modalWrongMatch.text?.trim()?.take(40) ?: "Tâche non-Instagram"
@@ -922,6 +977,20 @@ object NodeCalibrator {
     screenWidth: Int,
     screenHeight: Int,
   ): ScreenDecision {
+    val hasFollowedActionSheet =
+      nodes.any { node ->
+        val l = node.normalizedLabel()
+        l == "ne plus suivre" ||
+          l == "unfollow" ||
+          l.contains("ajouter à la liste d'ami") ||
+          l.contains("ajouter a la liste d'ami") ||
+          l.contains("ajouter aux favoris") ||
+          l.contains("add to close friends") ||
+          l.contains("mettre en sourdine")
+      }
+    if (hasFollowedActionSheet) {
+      return ScreenDecision.FollowVerified("Menu Suivi(e) ouvert")
+    }
     if (looksLikeInstagramFeedScreen(nodes, screenHeight)) {
       detectInstagramAlert(nodes)?.let { alertReason ->
         return ScreenDecision.AlertInstagramBlockedOrLogin(alertReason)
@@ -1177,6 +1246,16 @@ object NodeCalibrator {
 
     val bestFollowed =
       followedCandidates.maxByOrNull { scoreProfileHeaderButton(it, messageRowNodes, screenWidth, screenHeight) }
+
+    if (bestFollowed != null &&
+      messageRowNodes.any { msg ->
+        abs(bestFollowed.bounds.centerY - msg.bounds.centerY) <= (screenHeight * 0.028f).toInt().coerceAtLeast(24)
+      }
+    ) {
+      return ScreenDecision.FollowVerified(
+        matchedLabel = bestFollowed.text ?: bestFollowed.contentDescription ?: "Abonné",
+      )
+    }
 
     if (bestFollow != null) {
       val confidence = scoreProfileHeaderButton(bestFollow, messageRowNodes, screenWidth, screenHeight)

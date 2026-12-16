@@ -7,6 +7,9 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -55,6 +58,13 @@ class MultiBotEngine(
     ): Boolean
     fun performNodeClick(rawNode: AccessibilityNodeInfo?): Boolean
     fun pasteUrlIntoNode(rawNode: AccessibilityNodeInfo, screenW: Int, screenH: Int): Boolean
+    suspend fun navigateWindowToTasksUrl(
+      windowId: Int,
+      urlBar: UiNodeSnapshot,
+      zoneRect: Rect,
+      screenW: Int,
+      screenH: Int,
+    ): Boolean
     fun performGlobalBack(): Boolean
   }
 
@@ -100,6 +110,7 @@ class MultiBotEngine(
     var lastDecisionKind: String? = null
     var lastTapWasUnfocused: Boolean = false
     var lastUrlNavigateTimeMs: Long = 0L
+    var lastBannerOcrCheckMs: Long = 0L
     var waitingReasonCount: Int = 0
     var lastStageProgressMs: Long = System.currentTimeMillis()
     var latestOcrNodes: List<UiNodeSnapshot> = emptyList()
@@ -120,6 +131,7 @@ class MultiBotEngine(
       waitingReasonCount = 0
       lastDecisionKind = null
       lastTapWasUnfocused = false
+      lastBannerOcrCheckMs = 0L
       lastFollowTapTimeMs = 0L
       lastFollowTapY = -1
       preFollowedConfirmStreak = 0
@@ -176,6 +188,24 @@ class MultiBotEngine(
   private fun sessionFor(botIndex: Int): BotSession =
     sessions.getOrPut(botIndex) { BotSession(botIndex) }
 
+  private data class BotTickSnapshot(
+    val botIdx: Int,
+    val matchedWin: WindowCandidate?,
+    val effectiveRect: Rect,
+    val zoneW: Int,
+    val zoneH: Int,
+    val pkg: String,
+    val isBrowserOrWebWindow: Boolean,
+    val localSnapshots: List<UiNodeSnapshot>,
+    val localRawNodes: Map<Int, AccessibilityNodeInfo>,
+    val isOnPrSocial: Boolean,
+    val isOnIgWeb: Boolean,
+    val treeHasPrSocialModal: Boolean,
+    val treeDecision: ScreenDecision,
+    val skipForCooldown: Boolean,
+    val postVerifyRemainingMs: Long,
+  )
+
   suspend fun runMultiBotTick(
     globalState: AutomationState,
     workDispatcher: CoroutineDispatcher,
@@ -198,16 +228,162 @@ class MultiBotEngine(
     val zoneRects = zones.map { it.toPixelRect(screenW, screenH) }
     val assignedWindows = assignWindowsToZones(allWindows, zoneRects)
     val canRunOcr = globalState.effectiveOcrEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-    val now = System.currentTimeMillis()
+    val hudBounds = host.getOverlayBounds()
+    val tickStartNow = System.currentTimeMillis()
 
-    val scaledFloor =
-      if (globalState.fastDetectionBoost) 380L else 500L
-    val ocrInterval = maxOf(perf.ocrThrottleMs, scaledFloor)
+    // Phase 1: Parallel Accessibility tree capture & calibration across all bot windows.
+    val preSnapshots =
+      coroutineScope {
+        (0 until botCount).map { botIdx ->
+          async(workDispatcher) {
+            val session = sessionFor(botIdx)
+            val configuredZoneRect = zoneRects[botIdx]
+            val matchedWin = assignedWindows[botIdx]
+            val effectiveRect = matchedWin?.bounds ?: configuredZoneRect
+            val zoneW = effectiveRect.width().coerceAtLeast(100)
+            val zoneH = effectiveRect.height().coerceAtLeast(100)
+            val pkg = matchedWin?.packageName.orEmpty()
+            val isBrowserOrWebWindow = pkg.isNotBlank() && pkg !in AutomationConfig.INSTAGRAM_PACKAGES
+
+            val postRem = if (session.postVerifyUntilMs > 0L) session.postVerifyUntilMs - tickStartNow else 0L
+            val inSettling =
+              tickStartNow < session.returnBrowserSettlingUntilMs ||
+                tickStartNow < session.modalOpeningSettlingUntilMs ||
+                tickStartNow < session.nextTaskSettlingUntilMs
+            if (postRem > 0L || inSettling) {
+              return@async BotTickSnapshot(
+                botIdx = botIdx,
+                matchedWin = matchedWin,
+                effectiveRect = effectiveRect,
+                zoneW = zoneW,
+                zoneH = zoneH,
+                pkg = pkg,
+                isBrowserOrWebWindow = isBrowserOrWebWindow,
+                localSnapshots = emptyList(),
+                localRawNodes = emptyMap(),
+                isOnPrSocial = false,
+                isOnIgWeb = false,
+                treeHasPrSocialModal = false,
+                treeDecision = ScreenDecision.WaitingForScreen("Temporisation…"),
+                skipForCooldown = true,
+                postVerifyRemainingMs = postRem,
+              )
+            }
+
+            val (localSnapshots, localRawNodes) =
+              if (matchedWin != null) {
+                val (rawSnapshots, rawMap) =
+                  withTimeoutOrNull(950L) {
+                    host.captureWindowTree(matchedWin.root, enhancedCompatibility = !globalState.effectiveOcrEnabled)
+                  } ?: (emptyList<UiNodeSnapshot>() to emptyMap())
+                filterAndTranslateNodesToZone(rawSnapshots, effectiveRect) to rawMap
+              } else {
+                emptyList<UiNodeSnapshot>() to emptyMap()
+              }
+
+            val isOnPrSocial =
+              pkg !in AutomationConfig.INSTAGRAM_PACKAGES &&
+                isPrSocialPageInZone(localSnapshots, zoneH)
+            val isOnIgWeb =
+              pkg in AutomationConfig.INSTAGRAM_PACKAGES ||
+                (!isOnPrSocial &&
+                  (isInstagramBrowserInZone(localSnapshots, zoneH) ||
+                    NodeCalibrator.hasInstagramProfileStructure(localSnapshots, zoneH) ||
+                    (session.activeTaskType == InstagramTaskType.LIKE_POST &&
+                      NodeCalibrator.hasInstagramMediaStructure(localSnapshots, zoneH))))
+            val treeHasPrSocialModal =
+              pkg !in AutomationConfig.INSTAGRAM_PACKAGES &&
+                NodeCalibrator.hasPrSocialModalMarkers(localSnapshots)
+
+            val expectedStageArg = if (session.initialStageSynced) session.currentEventStage else null
+            val treeDecision =
+              if (localSnapshots.isEmpty()) {
+                ScreenDecision.WaitingForScreen("Zone Bot ${botIdx + 1} sans fenêtre")
+              } else {
+                NodeCalibrator.analyzeScreen(
+                  packageName = pkg,
+                  nodes = localSnapshots,
+                  screenWidth = zoneW,
+                  screenHeight = zoneH,
+                  hasFollowedCurrentTask = session.hasFollowedCurrentTask,
+                  preferInstagramLite = false, // 100% Web
+                  expectedStage = expectedStageArg,
+                  taskType = session.activeTaskType,
+                  forceBrowserContext = isBrowserOrWebWindow,
+                )
+              }
+
+            BotTickSnapshot(
+              botIdx = botIdx,
+              matchedWin = matchedWin,
+              effectiveRect = effectiveRect,
+              zoneW = zoneW,
+              zoneH = zoneH,
+              pkg = pkg,
+              isBrowserOrWebWindow = isBrowserOrWebWindow,
+              localSnapshots = localSnapshots,
+              localRawNodes = localRawNodes,
+              isOnPrSocial = isOnPrSocial,
+              isOnIgWeb = isOnIgWeb,
+              treeHasPrSocialModal = treeHasPrSocialModal,
+              treeDecision = treeDecision,
+              skipForCooldown = false,
+              postVerifyRemainingMs = postRem,
+            )
+          }
+        }.awaitAll()
+      }
+
+    // Update IG Web entry flags safely on caller coroutine
+    for (snap in preSnapshots) {
+      if (snap.skipForCooldown) continue
+      val session = sessionFor(snap.botIdx)
+      if (snap.isOnIgWeb) {
+        session.hasEnteredInstagramForTask = true
+        if (AutomationConfig.isBrowserPackage(snap.pkg) || snap.isBrowserOrWebWindow) {
+          session.enteredWebInstagramForTask = true
+        }
+        if (session.firstEnteredInstagramMs == 0L) {
+          session.firstEnteredInstagramMs = tickStartNow
+        }
+      }
+    }
+
+    // Phase 2: On-demand screenshot + Parallel OCR ONLY for bots that genuinely need visual OCR!
+    val ocrCandidateBots =
+      preSnapshots.filter { snap ->
+        if (!canRunOcr || snap.skipForCooldown || snap.matchedWin == null) return@filter false
+        val session = sessionFor(snap.botIdx)
+        val tree = snap.treeDecision
+        val clearFollowSheet =
+          tree is ScreenDecision.FollowVerified &&
+            tree.matchedLabel.contains("Menu Suivi", ignoreCase = true)
+        when {
+          snap.isOnIgWeb && !clearFollowSheet -> true
+          session.initialStageSynced &&
+            session.currentEventStage in listOf(TaskEventStage.FOLLOW_PROFILE, TaskEventStage.RETURN_TO_BROWSER) -> true
+          tree is ScreenDecision.WaitingForScreen -> true
+          tree is ScreenDecision.TapFollowButton ||
+            tree is ScreenDecision.TapLikeButton ||
+            tree is ScreenDecision.ScrollToFindLikeHeart -> true
+          tree is ScreenDecision.TapStartTask -> true
+          tree is ScreenDecision.TapVerifySubscription -> true
+          tree is ScreenDecision.TapSubscriptionTask -> (tickStartNow - session.lastBannerOcrCheckMs) >= 900L
+          else -> false
+        }
+      }
+
+    val scaledFloor = if (globalState.fastDetectionBoost) 280L else 380L
+    val ocrInterval = maxOf((perf.ocrThrottleMs * 2L) / 3L, scaledFloor)
+    val nowForOcr = System.currentTimeMillis()
     var fullBitmap: Bitmap? = null
-    if (canRunOcr && now >= ocrRateLimitUntilMs && (now - lastScreenshotTimeMs) >= ocrInterval) {
-      lastScreenshotTimeMs = now
+    if (ocrCandidateBots.isNotEmpty() &&
+      nowForOcr >= ocrRateLimitUntilMs &&
+      (nowForOcr - lastScreenshotTimeMs) >= ocrInterval
+    ) {
+      lastScreenshotTimeMs = nowForOcr
       fullBitmap =
-        withTimeoutOrNull(2_400L) {
+        withTimeoutOrNull(2_000L) {
           host.captureFullScreenBitmap(
             onScreenshotError = { code ->
               if (code == 3) ocrRateLimitUntilMs = System.currentTimeMillis() + 1_350L
@@ -219,137 +395,110 @@ class MultiBotEngine(
     }
 
     try {
-      val hudBounds = host.getOverlayBounds()
-
-      // Rotate starting order only for tie-breaking gesture spacing, NEVER skipping any ready bot!
-      for (offset in 0 until botCount) {
-        val botIdx = (roundRobinCursor + offset) % botCount
-        val session = sessionFor(botIdx)
-        val configuredZoneRect = zoneRects[botIdx]
-        val matchedWin = assignedWindows[botIdx]
-        // Use the matched Android window's exact bounds when available so slightly tight/offset
-        // user zones never clip off "Commencer" or modal buttons near the window border.
-        val effectiveRect = matchedWin?.bounds ?: configuredZoneRect
-        val zoneW = effectiveRect.width().coerceAtLeast(100)
-        val zoneH = effectiveRect.height().coerceAtLeast(100)
-        val tickNow = System.currentTimeMillis()
-
-        // Non-blocking post-verify countdown inside this bot's own session
-        if (session.postVerifyUntilMs > 0L) {
-          val rem = session.postVerifyUntilMs - tickNow
-          if (rem > 0L) {
-            MultiBotCoordinator.updateBotState(botIdx) {
-              it.copy(
-                stage = TaskEventStage.POST_VERIFY_AND_NEXT,
-                lastDecision = "Attente vérif ${(rem / 1000L) + 1}s",
-              )
+      val ocrResultsByBot: Map<Int, OcrAnalysisResult?> =
+        if (fullBitmap != null && !fullBitmap.isRecycled && ocrCandidateBots.isNotEmpty()) {
+          val crops =
+            ocrCandidateBots.mapNotNull { snap ->
+              cropBitmapToZone(fullBitmap, snap.effectiveRect)?.let { crop -> snap to crop }
             }
-            continue
-          }
-        }
-
-        if (tickNow < session.returnBrowserSettlingUntilMs ||
-          tickNow < session.modalOpeningSettlingUntilMs ||
-          tickNow < session.nextTaskSettlingUntilMs
-        ) {
-          continue
-        }
-
-        val pkg = matchedWin?.packageName.orEmpty()
-        val isBrowserOrWebWindow = pkg.isNotBlank() && pkg !in AutomationConfig.INSTAGRAM_PACKAGES
-
-        val (localSnapshots, localRawNodes) =
-          if (matchedWin != null) {
-            val (rawSnapshots, rawMap) =
-              withTimeoutOrNull(1_200L) {
-                withContext(workDispatcher) {
-                  host.captureWindowTree(matchedWin.root, enhancedCompatibility = !globalState.effectiveOcrEnabled)
+          try {
+            coroutineScope {
+              crops.map { (snap, crop) ->
+                async(workDispatcher) {
+                  val session = sessionFor(snap.botIdx)
+                  val tickNow = System.currentTimeMillis()
+                  val localIgnoreRect =
+                    hudBounds?.let { hud ->
+                      if (Rect.intersects(hud, snap.effectiveRect)) {
+                        Rect(
+                          (hud.left - snap.effectiveRect.left).coerceIn(0, crop.width),
+                          (hud.top - snap.effectiveRect.top).coerceIn(0, crop.height),
+                          (hud.right - snap.effectiveRect.left).coerceIn(0, crop.width),
+                          (hud.bottom - snap.effectiveRect.top).coerceIn(0, crop.height),
+                        )
+                      } else {
+                        null
+                      }
+                    }
+                  val res =
+                    withTimeoutOrNull(2_800L) {
+                      ocrRecognizer.analyzeBitmap(
+                        bitmap = crop,
+                        context = host.getServiceContext(),
+                        packageName = snap.pkg,
+                        screenWidth = crop.width,
+                        screenHeight = crop.height,
+                        hasFollowedCurrentTask = session.hasFollowedCurrentTask,
+                        preferInstagramLite = false, // Multi-Bot is 100% Web!
+                        isReturningViaRecents = false,
+                        preferredBrowserPackage = snap.pkg.ifBlank { globalState.preferredBrowserPackage },
+                        recentlyTappedFollow = session.lastFollowTapTimeMs > 0L && (tickNow - session.lastFollowTapTimeMs) in 180L..16_000L,
+                        lastFollowTapY = session.lastFollowTapY,
+                        recentlyTappedLike = session.lastLikeTapTimeMs > 0L && (tickNow - session.lastLikeTapTimeMs) in 180L..16_000L,
+                        lastLikeTapX = session.lastLikeTapX,
+                        lastLikeTapY = session.lastLikeTapY,
+                        taskType = session.activeTaskType,
+                        isBrowserOnInstagramHint = snap.isOnIgWeb,
+                        isOnPrSocialHint = snap.isOnPrSocial,
+                        pixelScanStridePx = perf.pixelScanStridePx,
+                        ignoreOverlayRect = localIgnoreRect,
+                        expectedStage = if (session.initialStageSynced) session.currentEventStage else null,
+                        allowTopEdge = true,
+                        useCalibrationCache = false,
+                        forceBrowserContext = snap.isBrowserOrWebWindow,
+                        onOcrError = onOcrError,
+                      )
+                    }
+                  snap.botIdx to res
                 }
-              } ?: (emptyList<UiNodeSnapshot>() to emptyMap())
-            filterAndTranslateNodesToZone(rawSnapshots, effectiveRect) to rawMap
-          } else {
-            emptyList<UiNodeSnapshot>() to emptyMap()
-          }
-
-        val isOnPrSocial =
-          pkg !in AutomationConfig.INSTAGRAM_PACKAGES &&
-            isPrSocialPageInZone(localSnapshots, zoneH)
-        val isOnIgWeb =
-          pkg in AutomationConfig.INSTAGRAM_PACKAGES ||
-            (!isOnPrSocial &&
-              (isInstagramBrowserInZone(localSnapshots, zoneH) ||
-                NodeCalibrator.hasInstagramProfileStructure(localSnapshots, zoneH) ||
-                (session.activeTaskType == InstagramTaskType.LIKE_POST &&
-                  NodeCalibrator.hasInstagramMediaStructure(localSnapshots, zoneH))))
-
-        if (isOnIgWeb) {
-          session.hasEnteredInstagramForTask = true
-          if (AutomationConfig.isBrowserPackage(pkg) || isBrowserOrWebWindow) {
-            session.enteredWebInstagramForTask = true
-          }
-          if (session.firstEnteredInstagramMs == 0L) {
-            session.firstEnteredInstagramMs = tickNow
-          }
-        }
-
-        // Crop single full-screen screenshot for this bot's window if captured
-        var ocrResult: OcrAnalysisResult? = null
-        if (fullBitmap != null && !fullBitmap.isRecycled) {
-          val crop = cropBitmapToZone(fullBitmap, effectiveRect)
-          if (crop != null) {
-            try {
-              val localIgnoreRect =
-                hudBounds?.let { hud ->
-                  if (Rect.intersects(hud, effectiveRect)) {
-                    Rect(
-                      (hud.left - effectiveRect.left).coerceIn(0, crop.width),
-                      (hud.top - effectiveRect.top).coerceIn(0, crop.height),
-                      (hud.right - effectiveRect.left).coerceIn(0, crop.width),
-                      (hud.bottom - effectiveRect.top).coerceIn(0, crop.height),
-                    )
-                  } else {
-                    null
-                  }
-                }
-              ocrResult =
-                withTimeoutOrNull(3_200L) {
-                  withContext(workDispatcher) {
-                    ocrRecognizer.analyzeBitmap(
-                      bitmap = crop,
-                      context = host.getServiceContext(),
-                      packageName = pkg,
-                      screenWidth = crop.width,
-                      screenHeight = crop.height,
-                      hasFollowedCurrentTask = session.hasFollowedCurrentTask,
-                      preferInstagramLite = false, // Multi-Bot is 100% Web!
-                      isReturningViaRecents = false,
-                      preferredBrowserPackage = pkg.ifBlank { globalState.preferredBrowserPackage },
-                      recentlyTappedFollow = session.lastFollowTapTimeMs > 0L && (tickNow - session.lastFollowTapTimeMs) in 200L..16_000L,
-                      lastFollowTapY = session.lastFollowTapY,
-                      recentlyTappedLike = session.lastLikeTapTimeMs > 0L && (tickNow - session.lastLikeTapTimeMs) in 200L..16_000L,
-                      lastLikeTapX = session.lastLikeTapX,
-                      lastLikeTapY = session.lastLikeTapY,
-                      taskType = session.activeTaskType,
-                      isBrowserOnInstagramHint = isOnIgWeb,
-                      isOnPrSocialHint = isOnPrSocial,
-                      pixelScanStridePx = perf.pixelScanStridePx,
-                      ignoreOverlayRect = localIgnoreRect,
-                      expectedStage = if (session.initialStageSynced) session.currentEventStage else null,
-                      allowTopEdge = true,
-                      useCalibrationCache = false,
-                      forceBrowserContext = isBrowserOrWebWindow,
-                      onOcrError = onOcrError,
-                    )
-                  }
-                }
-              if (ocrResult != null) {
-                session.latestOcrNodes = ocrResult.ocrNodes
-              }
-            } finally {
+              }.awaitAll().toMap()
+            }
+          } finally {
+            for ((_, crop) in crops) {
               if (crop !== fullBitmap && !crop.isRecycled) {
                 crop.recycle()
               }
             }
+          }
+        } else {
+          emptyMap()
+        }
+
+      // Phase 3: Execute every ready bot independently in round-robin tie-breaking order.
+      for (offset in 0 until botCount) {
+        val botIdx = (roundRobinCursor + offset) % botCount
+        val session = sessionFor(botIdx)
+        val snap = preSnapshots[botIdx]
+        val tickNow = System.currentTimeMillis()
+
+        if (snap.postVerifyRemainingMs > 0L) {
+          MultiBotCoordinator.updateBotState(botIdx) {
+            it.copy(
+              stage = TaskEventStage.POST_VERIFY_AND_NEXT,
+              lastDecision = "Attente vérif ${(snap.postVerifyRemainingMs / 1000L) + 1}s",
+            )
+          }
+          continue
+        }
+        if (snap.skipForCooldown) continue
+
+        val matchedWin = snap.matchedWin
+        val effectiveRect = snap.effectiveRect
+        val zoneW = snap.zoneW
+        val zoneH = snap.zoneH
+        val pkg = snap.pkg
+        val isBrowserOrWebWindow = snap.isBrowserOrWebWindow
+        val localSnapshots = snap.localSnapshots
+        val localRawNodes = snap.localRawNodes
+        val isOnPrSocial = snap.isOnPrSocial
+        val isOnIgWeb = snap.isOnIgWeb
+        val treeDecision = snap.treeDecision
+
+        val ocrResult = ocrResultsByBot[botIdx]
+        if (ocrResult != null) {
+          session.latestOcrNodes = ocrResult.ocrNodes
+          if (treeDecision is ScreenDecision.TapSubscriptionTask) {
+            session.lastBannerOcrCheckMs = tickNow
           }
         }
 
@@ -376,9 +525,21 @@ class MultiBotEngine(
             session.followReturnAttempts = 0
             session.currentEventStage = TaskEventStage.VERIFY_SUBSCRIPTION
             session.lastStageProgressMs = tickNow
+          } else if (session.followReturnAttempts >= 6) {
+            // Hard recovery if a cloned browser or tab refused every return mechanism
+            session.pendingWebReturnAtMs = 0L
+            session.returnBrowserSettlingUntilMs = 0L
+            session.followReturnAttempts = 0
+            session.initialStageSynced = false
+            session.currentEventStage = TaskEventStage.SELECT_TASK
+            session.lastStageProgressMs = tickNow
+            AutomationCoordinator.log(
+              LogLevel.WARNING,
+              "[Bot ${botIdx + 1}] ↻ Réinitialisation retour Web bloqué",
+            )
           } else {
             val readyToReturn = tickNow >= session.pendingWebReturnAtMs
-            if (readyToReturn && (tickNow - session.lastActionTimeMs) >= 620L) {
+            if (readyToReturn && (tickNow - session.lastActionTimeMs) >= 380L) {
               session.pendingWebReturnAtMs = 0L
               MultiBotCoordinator.setActiveTurnBotIndex(botIdx)
               performWindowScopedWebReturn(
@@ -407,26 +568,6 @@ class MultiBotEngine(
           }
         }
 
-        val expectedStageArg = if (session.initialStageSynced) session.currentEventStage else null
-        val treeDecision =
-          if (localSnapshots.isEmpty()) {
-            ScreenDecision.WaitingForScreen("Zone Bot ${botIdx + 1} sans fenêtre")
-          } else {
-            withContext(workDispatcher) {
-              NodeCalibrator.analyzeScreen(
-                packageName = pkg,
-                nodes = localSnapshots,
-                screenWidth = zoneW,
-                screenHeight = zoneH,
-                hasFollowedCurrentTask = session.hasFollowedCurrentTask,
-                preferInstagramLite = false, // 100% Web
-                expectedStage = expectedStageArg,
-                taskType = session.activeTaskType,
-                forceBrowserContext = isBrowserOrWebWindow,
-              )
-            }
-          }
-
         val ocrDecision = ocrResult?.decision
         val finalDecision =
           mergeTreeAndOcrDecisions(
@@ -434,6 +575,8 @@ class MultiBotEngine(
             ocrDecision = ocrDecision,
             isOnPrSocial = isOnPrSocial,
             isOnIgWeb = isOnIgWeb,
+            treeHasPrSocialModal = snap.treeHasPrSocialModal,
+            localSnapshots = localSnapshots,
             ocrNodes = ocrResult?.ocrNodes.orEmpty(),
             session = session,
             zoneW = zoneW,
@@ -461,9 +604,13 @@ class MultiBotEngine(
         // Complete non-blocking post-verify wait once timer expires
         if (session.postVerifyUntilMs > 0L && System.currentTimeMillis() >= session.postVerifyUntilMs) {
           session.postVerifyUntilMs = 0L
+          val stillOnEnVerifOrTransition =
+            finalDecision is ScreenDecision.WaitAndTapNextTask ||
+              finalDecision is ScreenDecision.WaitingForScreen
           val nextDec =
             (finalDecision as? ScreenDecision.WaitAndTapNextTask)
-              ?: session.cachedNextDecision
+              ?: if (stillOnEnVerifOrTransition) session.cachedNextDecision else null
+          session.cachedNextDecision = null
           if (nextDec != null && matchedWin != null) {
             MultiBotCoordinator.setActiveTurnBotIndex(botIdx)
             if (!session.verifiedThisTask && session.hasEnteredInstagramForTask) {
@@ -488,10 +635,10 @@ class MultiBotEngine(
             if (tappedNext) {
               session.lastCompletedTargetHandle = session.activeTargetHandle
               session.resetPerTask()
-              session.nextTaskSettlingUntilMs = System.currentTimeMillis() + 500L
+              session.nextTaskSettlingUntilMs = System.currentTimeMillis() + 240L
             }
+            continue
           }
-          continue
         }
 
         // Each ready bot acts independently in the SAME tick without waiting for other bots' turns!
@@ -509,6 +656,7 @@ class MultiBotEngine(
               screenH = screenH,
               isOnPrSocial = isOnPrSocial,
               isOnIgWeb = isOnIgWeb,
+              fastDetectionBoost = globalState.fastDetectionBoost,
               perf = perf,
             )
           if (executed) {
@@ -561,12 +709,48 @@ class MultiBotEngine(
     ocrDecision: ScreenDecision?,
     isOnPrSocial: Boolean,
     isOnIgWeb: Boolean,
+    treeHasPrSocialModal: Boolean,
+    localSnapshots: List<UiNodeSnapshot>,
     ocrNodes: List<UiNodeSnapshot>,
     session: BotSession,
     zoneW: Int,
     zoneH: Int,
   ): ScreenDecision {
     if (ocrDecision == null) return treeDecision
+    val now = System.currentTimeMillis()
+
+    // Never allow OCR to click a dimmed background task when modal markers are open or just after tapping a task
+    if (ocrDecision is ScreenDecision.TapSubscriptionTask) {
+      val ocrHasModal = NodeCalibrator.hasPrSocialModalMarkers(ocrNodes)
+      val recentTap = (now - session.lastActionTimeMs) < 700L
+      if (treeHasPrSocialModal ||
+        ocrHasModal ||
+        (treeDecision !is ScreenDecision.TapSubscriptionTask &&
+          (session.currentEventStage != TaskEventStage.SELECT_TASK || recentTap))
+      ) {
+        return treeDecision
+      }
+    }
+
+    // Never dismiss a verified Instagram modal unless tree itself confirms a non-Instagram modal
+    if (ocrDecision is ScreenDecision.DismissWrongTaskModal &&
+      treeDecision !is ScreenDecision.DismissWrongTaskModal &&
+      treeDecision !is ScreenDecision.WaitingForScreen
+    ) {
+      if (NodeCalibrator.hasNonInstagramTaskModal(localSnapshots, zoneH, zoneW) == null) {
+        return treeDecision
+      }
+    }
+
+    // Tree FollowVerified / LikeVerified on Instagram must NEVER be overridden back to Follow/Like or Waiting
+    if ((treeDecision is ScreenDecision.FollowVerified &&
+        (ocrDecision is ScreenDecision.TapFollowButton || ocrDecision is ScreenDecision.WaitingForScreen)) ||
+      (treeDecision is ScreenDecision.LikeVerified &&
+        (ocrDecision is ScreenDecision.TapLikeButton || ocrDecision is ScreenDecision.WaitingForScreen))
+    ) {
+      return treeDecision
+    }
+
     val blockPrematureFollow =
       ocrDecision is ScreenDecision.FollowVerified &&
         (isOnPrSocial ||
@@ -627,7 +811,13 @@ class MultiBotEngine(
           session.initialStageSynced = true
         }
         decision is ScreenDecision.TapVerifySubscription -> {
-          session.currentEventStage = TaskEventStage.VERIFY_SUBSCRIPTION
+          // Avoid deadlocking when started on a modal whose link hasn't been opened yet
+          session.currentEventStage =
+            if (session.hasFollowedCurrentTask || decision.isTooFastRetry) {
+              TaskEventStage.VERIFY_SUBSCRIPTION
+            } else {
+              TaskEventStage.OPEN_PROFILE_LINK
+            }
           session.initialStageSynced = true
         }
         decision is ScreenDecision.WaitAndTapNextTask -> {
@@ -674,15 +864,16 @@ class MultiBotEngine(
     screenH: Int,
     isOnPrSocial: Boolean,
     isOnIgWeb: Boolean,
+    fastDetectionBoost: Boolean,
     perf: PerformanceProfile,
   ): Boolean {
     val now = System.currentTimeMillis()
     val kind = decision::class.simpleName.orEmpty()
     val minCooldown =
       if (kind == session.lastDecisionKind) {
-        if (session.lastTapWasUnfocused) 480L else maxOf(1_100L, perf.sameActionDebounceMs)
+        if (session.lastTapWasUnfocused) 360L else maxOf(750L, (perf.sameActionDebounceMs * 3L) / 4L)
       } else {
-        maxOf(260L, perf.stepTransitionDelayMs)
+        if (fastDetectionBoost) 115L else 170L
       }
     if (decision !is ScreenDecision.WaitingForScreen && (now - session.lastActionTimeMs) < minCooldown) {
       return false
@@ -712,6 +903,9 @@ class MultiBotEngine(
       }
 
       is ScreenDecision.TapSubscriptionTask -> {
+        if (NodeCalibrator.hasPrSocialModalMarkers(localSnapshots)) {
+          return false
+        }
         val ok =
           tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
@@ -719,7 +913,7 @@ class MultiBotEngine(
           session.activeTaskType = decision.taskType
           session.initialStageSynced = true
           session.currentEventStage = TaskEventStage.START_TASK
-          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 380L
+          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 220L
           session.lastActionTimeMs = System.currentTimeMillis()
           session.lastDecisionKind = kind
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Tâche IG sélectionnée")
@@ -734,7 +928,7 @@ class MultiBotEngine(
           session.resetPerTask()
           session.activeTaskType = decision.taskType
           session.initialStageSynced = false
-          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 380L
+          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 220L
           session.lastActionTimeMs = System.currentTimeMillis()
           session.lastDecisionKind = kind
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Reprise « Continuer »")
@@ -748,7 +942,7 @@ class MultiBotEngine(
         if (ok) {
           session.resetPerTask()
           session.initialStageSynced = false
-          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 380L
+          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 220L
           session.lastActionTimeMs = System.currentTimeMillis()
           session.lastDecisionKind = kind
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Clic « Ouvrir l'autre tâche »")
@@ -774,7 +968,7 @@ class MultiBotEngine(
             session.hasConfirmedStartGreyOrStep4 = true
             return false
           }
-          val waitWindow = if (session.lastTapWasUnfocused) 650L else 3_200L
+          val waitWindow = if (session.lastTapWasUnfocused) 450L else 2_200L
           if (sinceStartMs < waitWindow) {
             return false
           }
@@ -867,7 +1061,8 @@ class MultiBotEngine(
 
       is ScreenDecision.FollowVerified -> {
         if (isOnPrSocial || (!isOnIgWeb && session.lastLinkTapTimeMs == 0L)) return false
-        if (session.lastFollowTapTimeMs == 0L) {
+        val isActionSheetConfirmed = decision.matchedLabel.contains("Menu Suivi", ignoreCase = true)
+        if (session.lastFollowTapTimeMs == 0L && !isActionSheetConfirmed) {
           session.preFollowedConfirmStreak++
           if (session.preFollowedConfirmStreak < 2) return false
         }
@@ -876,7 +1071,7 @@ class MultiBotEngine(
         session.currentEventStage = TaskEventStage.RETURN_TO_BROWSER
         session.followReturnAttempts = 0
         // Non-blocking return timer so the other bots continue working without waiting!
-        session.pendingWebReturnAtMs = System.currentTimeMillis() + maxOf(650L, perf.postVerifyFollowDelayMs * 2L)
+        session.pendingWebReturnAtMs = System.currentTimeMillis() + maxOf(350L, perf.postVerifyFollowDelayMs)
         session.lastStageProgressMs = System.currentTimeMillis()
         AutomationCoordinator.log(
           LogLevel.SUCCESS,
@@ -887,7 +1082,7 @@ class MultiBotEngine(
 
       is ScreenDecision.ScrollToFindLikeHeart -> {
         if (isOnPrSocial) return false
-        if ((now - session.lastLikeScrollTimeMs) < 1_200L) return false
+        if ((now - session.lastLikeScrollTimeMs) < 950L) return false
         val ok = swipeInsideZone(session, matchedWin, zoneRect, screenW, screenH, swipeUp = session.likeScrollAttempts < 5)
         if (ok) {
           session.likeScrollAttempts++
@@ -925,15 +1120,17 @@ class MultiBotEngine(
         session.currentEventStage = TaskEventStage.RETURN_TO_BROWSER
         session.followReturnAttempts = 0
         // Non-blocking return timer so the other bots continue working without waiting!
-        session.pendingWebReturnAtMs = System.currentTimeMillis() + maxOf(650L, perf.postVerifyFollowDelayMs * 2L)
+        session.pendingWebReturnAtMs = System.currentTimeMillis() + maxOf(350L, perf.postVerifyFollowDelayMs)
         session.lastStageProgressMs = System.currentTimeMillis()
         AutomationCoordinator.log(LogLevel.SUCCESS, "[Bot ${botIdx + 1}] ✓ J'aime Web confirmé")
         return false
       }
 
       is ScreenDecision.TapVerifySubscription -> {
-        if (!session.hasFollowedCurrentTask || !session.hasEnteredInstagramForTask) return false
-        if (decision.isTooFastRetry && (now - session.tooFastDetectedAtMs) < 4_500L) {
+        if (!decision.isTooFastRetry && (!session.hasFollowedCurrentTask || !session.hasEnteredInstagramForTask)) {
+          return false
+        }
+        if (decision.isTooFastRetry && (now - session.tooFastDetectedAtMs) < 4_200L) {
           if (session.tooFastDetectedAtMs == 0L) session.tooFastDetectedAtMs = now
           return false
         }
@@ -964,7 +1161,7 @@ class MultiBotEngine(
         if (ok) {
           MultiBotCoordinator.recordBotSkipped(botIdx)
           session.resetPerTask()
-          session.nextTaskSettlingUntilMs = System.currentTimeMillis() + 500L
+          session.nextTaskSettlingUntilMs = System.currentTimeMillis() + 240L
           AutomationCoordinator.log(LogLevel.WARNING, "[Bot ${botIdx + 1}] ⏭ Places prises → suivante")
         }
         return ok
@@ -984,7 +1181,7 @@ class MultiBotEngine(
           }
         if (ok) {
           session.resetPerTask()
-          session.nextTaskSettlingUntilMs = System.currentTimeMillis() + 400L
+          session.nextTaskSettlingUntilMs = System.currentTimeMillis() + 240L
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] ⏭ Tâche non-IG ignorée")
         }
         return ok
@@ -1001,8 +1198,8 @@ class MultiBotEngine(
         session.waitingReasonCount++
         val stallMs = now - session.lastStageProgressMs
         if (session.currentEventStage == TaskEventStage.SELECT_TASK &&
-          session.waitingReasonCount >= 6 &&
-          (now - session.lastSwipeUpTimeMs) >= 3_000L &&
+          session.waitingReasonCount >= 5 &&
+          (now - session.lastSwipeUpTimeMs) >= 2_400L &&
           isOnPrSocial &&
           !NodeCalibrator.hasPrSocialModalMarkers(localSnapshots)
         ) {
@@ -1014,7 +1211,7 @@ class MultiBotEngine(
           }
           return ok
         }
-        if (stallMs >= 22_000L && session.currentEventStage != TaskEventStage.SELECT_TASK) {
+        if (stallMs >= 16_000L && session.currentEventStage != TaskEventStage.SELECT_TASK) {
           session.initialStageSynced = false
           session.currentEventStage = TaskEventStage.SELECT_TASK
           session.lastStageProgressMs = now
@@ -1037,13 +1234,23 @@ class MultiBotEngine(
   ) {
     session.followReturnAttempts++
     val attempt = session.followReturnAttempts
+    val hasFollowedActionSheet =
+      localSnapshots.any { node ->
+        val l = NodeCalibrator.normalize(node.text ?: node.contentDescription)
+        l == "ne plus suivre" ||
+          l == "unfollow" ||
+          l.contains("ajouter à la liste d'ami") ||
+          l.contains("ajouter a la liste d'ami") ||
+          l.contains("ajouter aux favoris") ||
+          l.contains("mettre en sourdine")
+      }
     val ok =
       gestureMutex.withLock {
         enforceGlobalGestureSpacing()
         val backBtn = findZoneToolbarBackButton(localSnapshots, zoneRect.height())
         when {
-          // Prefer clicking the browser window's own Back button first (works without needing global focus)
-          attempt == 1 && backBtn != null -> {
+          // Prefer clicking the browser's enabled Back button only when no IG bottom sheet blocks it
+          attempt == 1 && backBtn != null && !hasFollowedActionSheet -> {
             val rawBtn = rawNodes[backBtn.id]
             val nodeOk = host.performNodeClick(rawBtn)
             val clicked =
@@ -1059,33 +1266,44 @@ class MultiBotEngine(
             }
             clicked
           }
-          attempt <= 3 -> {
-            if (matchedWin != null) {
-              ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
-            }
-            val backed = host.performGlobalBack()
+          attempt <= 2 -> {
+            val hasFocus =
+              if (matchedWin != null) {
+                ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
+              } else {
+                false
+              }
+            val backed = if (hasFocus) host.performGlobalBack() else false
             if (backed) {
               AutomationCoordinator.log(
                 LogLevel.INFO,
-                "[Bot ${botIdx + 1}] ← Fermeture onglet Instagram Web (Focus-Back #$attempt)",
+                "[Bot ${botIdx + 1}] ← Retour pr.social (Focus-Back #$attempt)",
               )
             }
             backed
           }
           else -> {
             val urlBar = findZoneUrlBarNode(localSnapshots, zoneRect.height())
-            val rawBar = urlBar?.let { rawNodes[it.id] }
-            if (matchedWin != null) {
-              ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
-            }
-            if (rawBar != null && host.pasteUrlIntoNode(rawBar, screenW, screenH)) {
+            val navigated =
+              if (matchedWin != null && urlBar != null) {
+                host.navigateWindowToTasksUrl(matchedWin.windowId, urlBar, zoneRect, screenW, screenH)
+              } else {
+                false
+              }
+            if (navigated) {
               AutomationCoordinator.log(
-                LogLevel.WARNING,
-                "[Bot ${botIdx + 1}] ↻ Retour direct URL pr.social/tasks dans fenêtre",
+                LogLevel.INFO,
+                "[Bot ${botIdx + 1}] ↻ Retour direct pr.social/tasks dans fenêtre",
               )
               true
             } else {
-              host.performGlobalBack()
+              val hasFocus =
+                if (matchedWin != null) {
+                  ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
+                } else {
+                  false
+                }
+              if (hasFocus) host.performGlobalBack() else false
             }
           }
         }
@@ -1093,7 +1311,8 @@ class MultiBotEngine(
     lastGlobalGestureMs = System.currentTimeMillis()
     session.lastActionTimeMs = lastGlobalGestureMs
     if (ok) {
-      session.returnBrowserSettlingUntilMs = lastGlobalGestureMs + maxOf(280L, perf.returnSettlementMs)
+      session.returnBrowserSettlingUntilMs =
+        lastGlobalGestureMs + maxOf(180L, (perf.returnSettlementMs * 2L) / 3L)
     }
   }
 
@@ -1102,24 +1321,28 @@ class MultiBotEngine(
     zoneRect: Rect,
     screenW: Int,
     screenH: Int,
-  ) {
-    if (matchedWin.isFocused) return
-    val actionFocused = runCatching { matchedWin.root.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
-    if (actionFocused) {
-      delay(80L)
-      return
+  ): Boolean {
+    val liveFocused = host.getAllAppWindows().any { it.windowId == matchedWin.windowId && it.isFocused }
+    if (liveFocused) return true
+
+    // Tap a neutral left-scrim edge inside the target floating window so Android actually moves Window Input Focus
+    // (AccessibilityNodeInfo.ACTION_FOCUS alone does not transfer Back-key window focus).
+    val focusX = (zoneRect.left + 8).coerceIn(4, screenW - 4)
+    val focusY = (zoneRect.top + (zoneRect.height() * 0.14f).toInt()).coerceIn(zoneRect.top + 48, screenH - 40)
+    host.dispatchTapAndAwait(focusX, focusY, screenW, screenH, durationOverrideMs = 30L)
+    for (poll in 0 until 3) {
+      delay(65L)
+      if (host.getAllAppWindows().any { it.windowId == matchedWin.windowId && it.isFocused }) {
+        return true
+      }
     }
-    // Safe neutral margin on the right edge inside WebView body, NEVER near the top caption / Back button!
-    val focusX = (zoneRect.right - 12).coerceIn(zoneRect.left + 8, screenW - 4)
-    val focusY = (zoneRect.top + (zoneRect.height() * 0.48f).toInt()).coerceIn(zoneRect.top + 80, screenH - 40)
-    host.dispatchTapAndAwait(focusX, focusY, screenW, screenH, durationOverrideMs = 35L)
-    delay(90L)
+    return false
   }
 
   private suspend fun enforceGlobalGestureSpacing() {
     val elapsed = System.currentTimeMillis() - lastGlobalGestureMs
-    if (elapsed in 0L..60L) {
-      delay(65L - elapsed)
+    if (elapsed in 0L..35L) {
+      delay(38L - elapsed)
     }
   }
 
@@ -1139,9 +1362,6 @@ class MultiBotEngine(
     val tapped =
       gestureMutex.withLock {
         enforceGlobalGestureSpacing()
-        if (wasUnfocused) {
-          runCatching { matchedWin?.root?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
-        }
         val clicked =
           if (absX in 1 until screenW && absY in 1 until screenH) {
             host.dispatchTapAndAwait(absX, absY, screenW, screenH) || host.performNodeClick(rawNode)
@@ -1384,10 +1604,14 @@ class MultiBotEngine(
 
     fun isInstagramBrowserInZone(nodes: List<UiNodeSnapshot>, zoneH: Int): Boolean {
       if (isPrSocialPageInZone(nodes, zoneH)) return false
-      return nodes.any {
-        (it.bounds.top < (zoneH * 0.22f).toInt() || it.bounds.bottom > (zoneH * 0.80f).toInt()) &&
-          (it.text?.contains("instagram.com", ignoreCase = true) == true ||
-            it.text?.contains("ig.me", ignoreCase = true) == true)
+      return nodes.any { node ->
+        val l = NodeCalibrator.normalize(node.text ?: node.contentDescription)
+        val inUrlToolbar = node.bounds.top < (zoneH * 0.22f).toInt() || node.bounds.bottom > (zoneH * 0.80f).toInt()
+        (inUrlToolbar && (l.contains("instagram.com") || l.contains("ig.me"))) ||
+          l == "ne plus suivre" ||
+          l.contains("ajouter à la liste d'ami") ||
+          l.contains("ajouter a la liste d'ami") ||
+          l.contains("ajouter aux favoris")
       }
     }
   }

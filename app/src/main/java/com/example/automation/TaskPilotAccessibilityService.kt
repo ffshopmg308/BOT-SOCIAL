@@ -236,7 +236,7 @@ class TaskPilotAccessibilityService :
                 WindowCandidate(
                   windowId = win.id,
                   bounds = rect,
-                  isFocused = win.isFocused || win.isActive,
+                  isFocused = win.isFocused,
                   packageName = pkg,
                   root = root,
                 )
@@ -312,6 +312,85 @@ class TaskPilotAccessibilityService :
               screenW: Int,
               screenH: Int,
             ): Boolean = pasteUrlIntoChromeBar(rawNode, screenW, screenH)
+
+            override suspend fun navigateWindowToTasksUrl(
+              windowId: Int,
+              urlBar: UiNodeSnapshot,
+              zoneRect: Rect,
+              screenW: Int,
+              screenH: Int,
+            ): Boolean {
+              val absX =
+                (zoneRect.left + urlBar.bounds.centerX)
+                  .coerceIn(zoneRect.left + 8, (zoneRect.right - 8).coerceAtLeast(zoneRect.left + 8))
+              val absY =
+                (zoneRect.top + urlBar.bounds.centerY)
+                  .coerceIn(zoneRect.top + 8, (zoneRect.bottom - 8).coerceAtLeast(zoneRect.top + 8))
+              if (!dispatchTapAndAwait(absX, absY, screenW, screenH, durationOverrideMs = 35L)) {
+                return false
+              }
+              delay(160L)
+
+              val winRoot =
+                runCatching {
+                  val all = windows.orEmpty()
+                  val byId = all.firstOrNull { it.id == windowId }?.root
+                  byId ?: all.firstOrNull { it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }?.root
+                }.getOrNull() ?: return false
+
+              val tree = captureTree(winRoot, enhancedCompatibility = false)
+              val localSnaps = MultiBotEngine.filterAndTranslateNodesToZone(tree.snapshots, zoneRect)
+              val editSnap =
+                localSnaps.firstOrNull { snap ->
+                  val id = snap.viewIdResourceName.orEmpty().lowercase()
+                  (id.endsWith("url_bar") || id.endsWith("omnibox_text_input") || id.endsWith("location_bar")) &&
+                    (snap.bounds.top < (zoneRect.height() * 0.30f).toInt() || snap.bounds.bottom > (zoneRect.height() * 0.74f).toInt())
+                }
+              val rawBar = editSnap?.let { tree.rawNodes[it.id] } ?: return false
+
+              val setOk =
+                runCatching {
+                  rawBar.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                  val args =
+                    Bundle().apply {
+                      putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        AutomationConfig.TARGET_TASKS_URL,
+                      )
+                    }
+                  rawBar.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                }.getOrDefault(false)
+              if (!setOk) return false
+
+              val imeOk =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                  delay(50L)
+                  runCatching {
+                    rawBar.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                  }.getOrDefault(false)
+                } else {
+                  false
+                }
+
+              if (!imeOk) {
+                delay(150L)
+                val postTree = captureTree(winRoot, enhancedCompatibility = false)
+                val postSnaps = MultiBotEngine.filterAndTranslateNodesToZone(postTree.snapshots, zoneRect)
+                val suggestion =
+                  postSnaps.firstOrNull { snap ->
+                    val txt = snap.text?.lowercase().orEmpty()
+                    txt.contains("pr.social/tasks") &&
+                      snap.id != editSnap.id &&
+                      snap.bounds.top in (urlBar.bounds.bottom)..(zoneRect.height() * 0.65f).toInt()
+                  }
+                if (suggestion != null) {
+                  val sugX = (zoneRect.left + suggestion.bounds.centerX).coerceIn(zoneRect.left + 8, zoneRect.right - 8)
+                  val sugY = (zoneRect.top + suggestion.bounds.centerY).coerceIn(zoneRect.top + 8, zoneRect.bottom - 8)
+                  dispatchTapAndAwait(sugX, sugY, screenW, screenH, durationOverrideMs = 35L)
+                }
+              }
+              return true
+            }
 
             override fun performGlobalBack(): Boolean = performBack3Button()
           },
@@ -681,11 +760,17 @@ class TaskPilotAccessibilityService :
             continue
           }
 
-          val latestPerf = AutomationCoordinator.state.value.performanceProfile
+          val latestState = AutomationCoordinator.state.value
+          val latestPerf = latestState.performanceProfile
+          val isMultiBot = MultiBotCoordinator.state.value.isMultiBotEnabled
           val pollDelay =
-            if (System.currentTimeMillis() < returningViaRecentsUntilMs) latestPerf.recentsPollMs
-            else latestPerf.stepPollIntervalMs
-          val floorDelay = latestPerf.loopFloorDelayMs.coerceAtLeast(5L)
+            when {
+              isMultiBot -> if (latestState.fastDetectionBoost) 85L else 125L
+              System.currentTimeMillis() < returningViaRecentsUntilMs -> latestPerf.recentsPollMs
+              else -> latestPerf.stepPollIntervalMs
+            }
+          val floorDelay =
+            if (isMultiBot) 25L else latestPerf.loopFloorDelayMs.coerceAtLeast(5L)
           delay(floorDelay)
           val remainingWait = (pollDelay - floorDelay).coerceAtLeast(5L)
           withTimeoutOrNull(remainingWait) {

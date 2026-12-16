@@ -2901,6 +2901,97 @@ class NodeCalibratorTest {
       )
     assertTrue("Compact IG Web must tap Suivre, got $followDec", followDec is ScreenDecision.TapFollowButton)
   }
+
+  @Test
+  fun `dimmed background IG and TikTok rows behind hidden-flagged modal never steal click or dismiss modal`() {
+    val fw = 520
+    val fh = 960
+    val modalWithHiddenNodesAndDimmedBackdrop =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", left = 60, top = 36, right = 390, bottom = 86),
+        node(2, text = "Abonnement sur Instagram", left = 30, top = 260, right = 380, bottom = 305, visible = true),
+        node(3, text = "Abonnement sur TikTok", left = 30, top = 310, right = 380, bottom = 350, visible = true),
+        node(4, text = "Abonnement sur Instagram", left = 24, top = 360, right = 420, bottom = 405, clickable = false, visible = false),
+        node(5, text = "Confirmez votre abonnement", left = 24, top = 620, right = 460, bottom = 660, clickable = false, visible = false),
+        node(6, text = "Commencer · $0.0022", left = 20, top = 840, right = 500, bottom = 920, visible = false),
+      )
+
+    val startDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = modalWithHiddenNodesAndDimmedBackdrop,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = false,
+        forceBrowserContext = true,
+      )
+    assertTrue("Must tap Commencer instead of dimmed background row or closing, got $startDecision", startDecision is ScreenDecision.TapStartTask)
+
+    val enVerifWithDimmedTikTok =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", left = 60, top = 36, right = 390, bottom = 86),
+        node(2, text = "Abonnement sur TikTok", left = 30, top = 265, right = 380, bottom = 310, clickable = false),
+        node(3, text = "Abonnement sur Instagram", left = 24, top = 470, right = 420, bottom = 515, clickable = false),
+        node(4, text = "En vérification", left = 80, top = 520, right = 220, bottom = 550, clickable = false),
+        node(5, text = "La vérification prend généralement jusqu'à 60 min.", left = 24, top = 640, right = 480, bottom = 685, clickable = false),
+        node(6, text = "Tâche suivante", left = 20, top = 770, right = 500, bottom = 850),
+      )
+
+    val verifDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = enVerifWithDimmedTikTok,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = true,
+        forceBrowserContext = true,
+      )
+    assertTrue("Must wait/tap Tâche suivante instead of DismissWrongTaskModal, got $verifDecision", verifDecision is ScreenDecision.WaitAndTapNextTask)
+  }
+
+  @Test
+  fun `recognizes IG Web Ne plus suivre bottom sheet and Suivi(e) aligned with Contacter`() {
+    val fw = 520
+    val fh = 960
+    val sheetNodes =
+      listOf(
+        node(1, text = "modahoud8", left = 180, top = 260, right = 340, bottom = 295, clickable = false),
+        node(2, text = "Ajouter à la liste d'ami(e)s proches", left = 30, top = 360, right = 440, bottom = 410),
+        node(3, text = "Ajouter aux favoris", left = 30, top = 440, right = 440, bottom = 490),
+        node(4, text = "Ne plus suivre", left = 30, top = 600, right = 440, bottom = 650),
+      )
+
+    val sheetDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = sheetNodes,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = false,
+        forceBrowserContext = true,
+      )
+    assertTrue("Action sheet must verify follow, got $sheetDecision", sheetDecision is ScreenDecision.FollowVerified)
+
+    val profileWithSuggestionsWithoutHeader =
+      listOf(
+        node(1, text = "instagram.com/phoebeisobelx", viewId = "com.brave.browser:id/url_bar", left = 60, top = 36, right = 390, bottom = 86),
+        node(2, text = "132\npublications", left = 160, top = 160, right = 260, bottom = 210, clickable = false),
+        node(3, text = "Suivi(e) ⌄", left = 24, top = 390, right = 230, bottom = 435),
+        node(4, text = "Contacter", left = 245, top = 390, right = 450, bottom = 435),
+        node(5, text = "Suivre", left = 40, top = 660, right = 220, bottom = 710),
+      )
+
+    val alignedDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = profileWithSuggestionsWithoutHeader,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = false,
+        forceBrowserContext = true,
+      )
+    assertTrue("Aligned Suivi(e) next to Contacter must verify follow instead of tapping suggestion Suivre, got $alignedDecision", alignedDecision is ScreenDecision.FollowVerified)
+  }
 }
 
 

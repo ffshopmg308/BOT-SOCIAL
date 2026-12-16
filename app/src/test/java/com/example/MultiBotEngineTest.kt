@@ -182,4 +182,17 @@ class MultiBotEngineTest {
       decision is com.example.automation.ScreenDecision.TapStartTask,
     )
   }
+
+  @Test
+  fun `isInstagramBrowserInZone recognizes Ne plus suivre sheet even when URL is truncated`() {
+    val zoneH = 1200
+    val nodes =
+      listOf(
+        snapshot(1, text = "tagrɑm.com", viewId = "com.brave.browser:id/url_bar", left = 80, top = 70, right = 420, bottom = 120),
+        snapshot(2, text = "modahoud8", left = 180, top = 320, right = 340, bottom = 360),
+        snapshot(3, text = "Ne plus suivre", left = 40, top = 700, right = 460, bottom = 755),
+      )
+
+    assertTrue(MultiBotEngine.isInstagramBrowserInZone(nodes, zoneH))
+  }
 }

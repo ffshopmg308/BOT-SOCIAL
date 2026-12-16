@@ -963,6 +963,10 @@ class OcrScreenRecognizer {
         (expectedStage == null ||
           expectedStage == TaskEventStage.OPEN_PROFILE_LINK ||
           expectedStage == TaskEventStage.FOLLOW_PROFILE)) ||
+      (textDecision is ScreenDecision.FollowVerified &&
+        allowIgDecisions &&
+        !effectiveOnPrSocial &&
+        textDecision.matchedLabel.contains("Menu Suivi", ignoreCase = true)) ||
       textDecision is ScreenDecision.TapResumeActiveTask ||
       textDecision is ScreenDecision.TapOpenOtherTask ||
       textDecision is ScreenDecision.TapRetryStartTask ||
@@ -1420,6 +1424,20 @@ class OcrScreenRecognizer {
         } else {
           preMsgMaxY
         }
+
+      val msgRowFollowedLabel =
+        if (msgNode != null) {
+          ocrNodes.firstOrNull {
+            it.bounds.left < (screenWidth * 0.64f).toInt() &&
+              abs(it.bounds.centerY - msgNode.bounds.centerY) < rowTolerance &&
+              NodeCalibrator.isFollowedButtonLabel(NodeCalibrator.normalize(it.text))
+          }
+        } else {
+          null
+        }
+      if (msgRowFollowedLabel != null && textDecision !is ScreenDecision.TapFollowButton) {
+        return ScreenDecision.FollowVerified(msgRowFollowedLabel.text ?: "Suivi(e)") to orangeBand?.centerY
+      }
 
       // 3a. Scan for an unclicked blue/indigo "Suivre" / "S'abonner" / "Follow" pill once profile structure or IG hint is loaded!
       val blueSearchMinY =
