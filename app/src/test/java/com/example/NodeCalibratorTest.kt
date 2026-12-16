@@ -2725,6 +2725,183 @@ class NodeCalibratorTest {
       )
     assertTrue("Expected FollowVerified for full-width non-clickable Following leaf, got $followedDecision", followedDecision is ScreenDecision.FollowVerified)
   }
+
+  @Test
+  fun `Tache en cours Continuer clicks right pill for both split and merged lines across stages`() {
+    val mergedNodes =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 120, bottom = 210),
+        node(2, text = "Tâche en cours Abonnement sur Instagram Continuer", left = 42, top = 430, right = 1038, bottom = 580, clickable = false),
+        node(3, text = "Abonnement sur Instagram", left = 180, top = 1480, right = 780, bottom = 1560),
+      )
+
+    for (stage in listOf(null, TaskEventStage.SELECT_TASK, TaskEventStage.START_TASK, TaskEventStage.OPEN_PROFILE_LINK)) {
+      val decision =
+        NodeCalibrator.analyzeScreen(
+          packageName = AutomationConfig.BRAVE_PACKAGE,
+          nodes = mergedNodes,
+          screenWidth = w,
+          screenHeight = h,
+          hasFollowedCurrentTask = false,
+          expectedStage = stage,
+        )
+      assertTrue("Expected TapResumeActiveTask at stage $stage, got $decision", decision is ScreenDecision.TapResumeActiveTask)
+      val resume = decision as ScreenDecision.TapResumeActiveTask
+      assertTrue("Expected tapX on right Continuer pill (> 750), was ${resume.tapX}", resume.tapX > 750)
+      assertTrue("Expected synthetic negative node id on merged banner", resume.node.id < 0)
+    }
+
+    val splitNodes =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 120, bottom = 210),
+        node(2, text = "Tâche en cours", left = 190, top = 435, right = 540, bottom = 490, clickable = false),
+        node(3, text = "Abonnement sur Instagram · @joh_nah_308", left = 190, top = 495, right = 720, bottom = 545, clickable = false),
+        node(4, text = "Continuer", left = 785, top = 450, right = 1015, bottom = 555),
+        node(5, text = "Abonnement sur Instagram", left = 180, top = 1480, right = 780, bottom = 1560),
+      )
+
+    val splitDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = splitNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue(splitDecision is ScreenDecision.TapResumeActiveTask)
+    assertEquals(4, (splitDecision as ScreenDecision.TapResumeActiveTask).node.id)
+  }
+
+  @Test
+  fun `modal Vous avez une autre tache en cours selects Ouvrir l autre tache`() {
+    val nodes =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 120, bottom = 210),
+        node(2, text = "Tâche en cours", left = 190, top = 430, right = 540, bottom = 490, clickable = false),
+        node(3, text = "Vous avez une autre tâche en cours", left = 120, top = 1220, right = 960, bottom = 1290, clickable = false),
+        node(4, text = "Terminez-la ou annulez-la avant d'en commencer une nouvelle.", left = 120, top = 1310, right = 960, bottom = 1400, clickable = false),
+        node(5, text = "Ouvrir l\u2019autre tâche", left = 80, top = 1880, right = 1000, bottom = 2010),
+        node(6, text = "Commencer · $0.002", left = 80, top = 1650, right = 1000, bottom = 1760),
+      )
+
+    val decision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = nodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+
+    assertTrue("Expected TapOpenOtherTask, got $decision", decision is ScreenDecision.TapOpenOtherTask)
+    val openOther = decision as ScreenDecision.TapOpenOtherTask
+    assertEquals(5, openOther.node.id)
+    assertEquals(540, openOther.tapX)
+    assertEquals(1945, openOther.tapY)
+  }
+
+  @Test
+  fun `rejects GitHub Follow, GitHub Star, TikTok, and IG Comments even with dimmed IG rows behind modal`() {
+    val nonIgList =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 120, bottom = 210),
+        node(2, text = "Étoile sur GitHub", left = 180, top = 920, right = 780, bottom = 1000),
+        node(3, text = "Abonnement sur GitHub", left = 180, top = 1140, right = 780, bottom = 1220),
+        node(4, text = "Commentaire sur Instagram", left = 180, top = 1360, right = 780, bottom = 1440),
+        node(5, text = "Abonnement sur TikTok", left = 180, top = 1580, right = 780, bottom = 1660),
+      )
+
+    val listDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = nonIgList,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Should wait instead of clicking GitHub/TikTok/IG Comment, got $listDecision", listDecision is ScreenDecision.WaitingForScreen)
+
+    // Modal for Étoile sur GitHub with dimmed background IG row still visible
+    val githubStarModal =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", top = 120, bottom = 210),
+        node(2, text = "Abonnement sur Instagram", left = 180, top = 620, right = 780, bottom = 690, clickable = false),
+        node(3, text = "Étoile sur GitHub", left = 120, top = 940, right = 720, bottom = 1010, clickable = false),
+        node(4, text = "×", left = 920, top = 920, right = 1010, bottom = 1010),
+        node(5, text = "RÉCOMPENSE", left = 120, top = 1120, right = 380, bottom = 1165, clickable = false),
+        node(6, text = "Commencer · $0.005", left = 60, top = 1920, right = 1020, bottom = 2050),
+      )
+
+    val modalDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = githubStarModal,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("GitHub modal must be dismissed, got $modalDecision", modalDecision is ScreenDecision.DismissWrongTaskModal)
+  }
+
+  @Test
+  fun `compact Multi-Bot floating window geometry (520x960) still selects tasks, handles, links, and web Follow`() {
+    val fw = 520
+    val fh = 960
+
+    val taskList =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", left = 60, top = 36, right = 390, bottom = 86),
+        node(2, text = "Abonnement sur Instagram", left = 70, top = 420, right = 410, bottom = 472),
+      )
+    val selectDec =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = taskList,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = false,
+        preferInstagramLite = false,
+      )
+    assertTrue("Compact floating list must tap IG task, got $selectDec", selectDec is ScreenDecision.TapSubscriptionTask)
+
+    val startModal =
+      listOf(
+        node(1, text = "pr.social/tasks", viewId = "com.brave.browser:id/url_bar", left = 60, top = 36, right = 390, bottom = 86),
+        node(2, text = "Abonnement sur Instagram", left = 40, top = 320, right = 420, bottom = 365, clickable = false),
+        node(3, text = "@compact_user", left = 40, top = 370, right = 220, bottom = 405, clickable = false),
+        node(4, text = "PLACES RESTANTES", left = 260, top = 430, right = 470, bottom = 465, clickable = false),
+        node(5, text = "Commencer · $0.002", left = 24, top = 810, right = 496, bottom = 876),
+      )
+    val startDec =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = startModal,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = false,
+        preferInstagramLite = false,
+      )
+    assertTrue("Compact floating modal must tap Commencer, got $startDec", startDec is ScreenDecision.TapStartTask)
+    assertEquals("@compact_user", (startDec as ScreenDecision.TapStartTask).targetHandle)
+
+    val igProfileWeb =
+      listOf(
+        node(1, text = "instagram.com/compact_user", viewId = "com.brave.browser:id/url_bar", left = 60, top = 36, right = 390, bottom = 86),
+        node(2, text = "42 posts", left = 150, top = 210, right = 250, bottom = 240, clickable = false),
+        node(3, text = "Suivre", left = 24, top = 390, right = 250, bottom = 445),
+      )
+    val followDec =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.BRAVE_PACKAGE,
+        nodes = igProfileWeb,
+        screenWidth = fw,
+        screenHeight = fh,
+        hasFollowedCurrentTask = false,
+        preferInstagramLite = false,
+      )
+    assertTrue("Compact IG Web must tap Suivre, got $followDec", followDec is ScreenDecision.TapFollowButton)
+  }
 }
+
 
 

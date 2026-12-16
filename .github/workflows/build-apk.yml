@@ -2,8 +2,9 @@ name: Build PR BOT Beta APK
 
 on:
   push:
-    branches:
-      - '**'
+    branches-ignore:
+      - 'backup/**'
+      - 'archive/**'
   workflow_dispatch:
 
 permissions:
@@ -30,7 +31,7 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next beta build number (b4+)
+      - name: Compute next beta build number (b5+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -52,7 +53,7 @@ jobs:
               for field in (r.get("tagName") or "", r.get("name") or ""):
                   for m in re.finditer(r"(?:^|[^a-zA-Z0-9])b(\d+)(?=$|[^a-zA-Z0-9])", field):
                       max_b = max(max_b, int(m.group(1)))
-          print(max(4, max_b + 1))
+          print(max(5, max_b + 1))
           PY
           )
           BETA_TAG="b${NEXT_NUM}"
@@ -81,6 +82,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease \
             -PBETA_SUFFIX="${BETA_TAG}" \
+            -PBETA_DISCLAIMER_ENABLED=true \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
@@ -119,10 +121,11 @@ jobs:
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
           ### Nouveautés & Correctifs inclus
-          - **Reprise « Tâche en cours → Continuer »** : détection prioritaire du bandeau en haut de \`pr.social/tasks\`, clic automatique sur \`Continuer\`, réinitialisation propre et réouverture du lien \`www.instagram.com\` pour exécuter la tâche normalement.
-          - **Retour propre depuis Instagram Web (Brave/Chrome)** : fermeture de l'onglet enfant Instagram Web via Retour (avec repli vers \`pr.social/tasks\`) pour éliminer la boucle « Retour sur le navigateur ↔ Stabilisation », tout en conservant intact le retour Récents/Back du mode **Instagram Lite**.
-          - **Option « Boost détection (+20%) »** : vitesse de détection de base légèrement améliorée et nouveau bouton dédié dans la carte Puissance pour accélérer de 20 % le scan, l'OCR et les transitions.
-          - **Instagram Lite & Web complets** : \`S'abonner\` / \`Suivre\` / \`Follow\` → \`Suivi(e)\` / \`Followed\` / \`Following\`, défilement J'aime sur Web + double-tap natif conservé sur Instagram Lite, ML Kit Release et stabilité OSD.
+          - **Multi-Bot Web (Expérimental)** : nouvel onglet dédié pour activer le multi-fenêtre (2 à 6 bots), définir/redimensionner chaque zone écran pas-à-pas (`Bot 1 → Confirmer → Bot 2...`) et gérer le retour Web ciblé par fenêtre (sans modifier le mode normal).
+          - **Reprise « Tâche en cours → Continuer » & « Ouvrir l'autre tâche »** : détection prioritaire des bandeaux/modales de tâche déjà en cours, réouverture du lien `www.instagram.com` et vérification/exécution automatique.
+          - **Filtre strict Instagram uniquement (Abonnement & J'aime)** : exclusion des tâches GitHub (`Étoile sur GitHub`, suivi), TikTok, YouTube et commentaires Instagram.
+          - **Retour propre Web & Instagram Lite intacts** : fermeture d'onglet Web sans boucle et conservation complète du mode Instagram Lite (`S'abonner`/`Suivre`/`Follow`, double-tap, Récents/Back).
+          - **Option « Boost détection (+20%) » & Puissance** : scan/OCR optimisés et panneau OSD temps réel.
           EOF
 
           gh release create "${RELEASE_TAG}" "${APK_NAME}" \

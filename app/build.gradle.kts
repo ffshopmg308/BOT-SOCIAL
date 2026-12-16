@@ -18,17 +18,37 @@ android {
       .orEmpty()
       .replace("\"", "")
 
+  val appVersionName =
+    (project.findProperty("APP_VERSION_NAME") as? String ?: System.getenv("APP_VERSION_NAME"))
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?: "0.1.4"
+
+  val appVersionCode =
+    (project.findProperty("APP_VERSION_CODE") as? String ?: System.getenv("APP_VERSION_CODE"))
+      ?.trim()
+      ?.toIntOrNull()
+      ?: 10
+
+  val betaDisclaimerEnabled =
+    (project.findProperty("BETA_DISCLAIMER_ENABLED") as? String
+      ?: System.getenv("BETA_DISCLAIMER_ENABLED"))
+      ?.trim()
+      ?.lowercase()
+      ?.let { it == "true" || it == "1" }
+      ?: betaSuffix.isNotEmpty()
+
   defaultConfig {
     applicationId = "com.aistudio.taskpilot.vxrqkm"
     minSdk = 25
     targetSdk = 36
-    versionCode = 9
-    versionName = "Prbot-pre1-bfvr-fusion"
+    versionCode = appVersionCode
+    versionName = appVersionName
     if (betaSuffix.isNotEmpty()) {
       versionNameSuffix = "-$betaSuffix"
     }
-    // Passer à "false" pour la version finale afin de désactiver l'écran d'avertissement Bêta
-    buildConfigField("boolean", "BETA_DISCLAIMER_ENABLED", "true")
+    // Désactivé (false) automatiquement pour la release officielle 0.1.4+, actif (true) sur builds bêta
+    buildConfigField("boolean", "BETA_DISCLAIMER_ENABLED", betaDisclaimerEnabled.toString())
     buildConfigField("String", "BETA_BUILD_TAG", "\"$betaSuffix\"")
     manifestPlaceholders["appLabel"] =
       if (betaSuffix.isNotEmpty()) "PR BOT $betaSuffix" else "PR BOT"

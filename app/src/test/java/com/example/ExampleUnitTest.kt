@@ -18,6 +18,6 @@ class ExampleUnitTest {
   @Test
   fun betaDisclaimerFlag_matchesBuildConfig() {
     assertEquals(BuildConfig.BETA_DISCLAIMER_ENABLED, AutomationConfig.IS_BETA_RELEASE)
-    assertTrue(AutomationConfig.IS_BETA_RELEASE)
+    assertEquals(BuildConfig.BETA_BUILD_TAG.isNotEmpty(), AutomationConfig.IS_BETA_RELEASE)
   }
 }

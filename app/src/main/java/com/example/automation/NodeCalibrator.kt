@@ -19,6 +19,12 @@ sealed class ScreenDecision {
     val taskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
   ) : ScreenDecision()
 
+  data class TapOpenOtherTask(
+    val node: UiNodeSnapshot,
+    val tapX: Int,
+    val tapY: Int,
+  ) : ScreenDecision()
+
   data class TapRetryStartTask(
     val node: UiNodeSnapshot,
     val tapX: Int,
@@ -182,6 +188,7 @@ object NodeCalibrator {
             l.contains("tâche en cours") ||
             l.contains("tache en cours") ||
             isContinueButtonLabel(l) ||
+            isOpenOtherTaskLabel(l) ||
             lClean == "suivre" ||
             lClean == "follow" ||
             isSabonnerFollowText(lClean) ||
@@ -361,6 +368,9 @@ object NodeCalibrator {
 
   private val nonInstagramPlatformKeywords =
     listOf(
+      "github",
+      "gitlab",
+      "bitbucket",
       "tiktok",
       "tik tok",
       "youtube",
@@ -377,18 +387,46 @@ object NodeCalibrator {
       "pinterest",
       "spotify",
       "kick",
+      "soundcloud",
+      "patreon",
+      "vimeo",
+      "dailymotion",
+      "tumblr",
+      "quora",
+      "clubhouse",
+      "rumble",
+      "vk.com",
     )
 
   private val nonFollowTaskKeywords =
     listOf(
-      "commentaire sur",
+      "commentaire",
       "commenter ",
+      "comment on ",
+      "comments on ",
+      "laisser un commentaire",
+      "étoile",
+      "etoile",
+      "star on ",
+      "stars on ",
+      "dépôt",
+      "depot",
+      "repository",
       "partage sur",
       "partager ",
       "repost sur",
       "vues sur",
       "regarder ",
+      "watch ",
+      "sauvegarder",
+      "enregistrer",
+      "sondage",
     )
+
+  private val taskHandleSuffixRegex = Regex("""(?:\s*·\s*@|\s+@)[a-z0-9._…]+.*$""")
+
+  fun stripTaskHandleSuffix(normalized: String): String =
+    normalized.replace(taskHandleSuffixRegex, "").trim()
 
   fun isSabonnerFollowText(text: String): Boolean {
     val clean = text.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u02BC', '\'').trim()
@@ -404,22 +442,53 @@ object NodeCalibrator {
     (label == "j'aime sur instagram" ||
       label == "j’aime sur instagram" ||
       label.startsWith("j'aime sur instagram ") ||
-      label.startsWith("j’aime sur instagram "))
+      label.startsWith("j’aime sur instagram ")) &&
+      !containsNonInstagramTaskKeyword(stripTaskHandleSuffix(label))
 
   fun containsNonInstagramTaskKeyword(normalized: String): Boolean {
     if (normalized.isEmpty()) return false
-    if (nonInstagramPlatformKeywords.any { normalized.contains(it) }) return true
-    if (nonFollowTaskKeywords.any { normalized.contains(it) }) return true
-    for (prefix in listOf("abonnement sur ", "j'aime sur ", "j’aime sur ", "aimer sur ")) {
-      val idx = normalized.indexOf(prefix)
+    val withoutHandle = stripTaskHandleSuffix(normalized)
+    if (withoutHandle.isEmpty()) return false
+    if (nonInstagramPlatformKeywords.any { withoutHandle.contains(it) }) return true
+    if (nonFollowTaskKeywords.any { withoutHandle.contains(it) }) return true
+    for (prefix in listOf("abonnement sur ", "j'aime sur ", "j’aime sur ", "aimer sur ", "étoile sur ", "etoile sur ", "suivre sur ", "commentaire sur ")) {
+      val idx = withoutHandle.indexOf(prefix)
       if (idx >= 0) {
-        val after = normalized.substring(idx + prefix.length).trim()
+        val after = withoutHandle.substring(idx + prefix.length).trim()
         if (after.isNotEmpty() && !after.startsWith("instagram")) {
+          return true
+        }
+        if (prefix.startsWith("étoile") || prefix.startsWith("etoile") || prefix.startsWith("commentaire")) {
           return true
         }
       }
     }
     return false
+  }
+
+  fun isOpenOtherTaskLabel(normalized: String): Boolean {
+    if (normalized.isEmpty() || normalized.length > 52) return false
+    val clean = normalized.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u02BC', '\'').trim()
+    return clean == "ouvrir l'autre tâche" ||
+      clean == "ouvrir l'autre tache" ||
+      clean == "ouvrir autre tâche" ||
+      clean == "ouvrir autre tache" ||
+      clean == "open the other task" ||
+      clean == "open other task" ||
+      clean.startsWith("ouvrir l'autre t") ||
+      (clean.contains("ouvrir") && clean.contains("autre t") && !clean.contains("confirmer"))
+  }
+
+  fun hasOtherTaskInProgressMarkers(nodes: List<UiNodeSnapshot>): Boolean {
+    return nodes.any { node ->
+      val l = node.normalizedLabel()
+      l.contains("vous avez une autre tâche en cours") ||
+        l.contains("vous avez une autre tache en cours") ||
+        l.contains("another task in progress") ||
+        l.contains("terminez la tâche") && l.contains("ou annulez-la") ||
+        l.contains("terminez la tache") && l.contains("ou annulez-la") ||
+        isOpenOtherTaskLabel(l)
+    }
   }
 
   fun detectModalTaskType(nodes: List<UiNodeSnapshot>): InstagramTaskType? {
@@ -466,46 +535,94 @@ object NodeCalibrator {
     screenWidth: Int = 1080,
   ): String? {
     if (!hasPrSocialModalMarkers(nodes)) return null
-    val headerMinTop = (screenHeight * 0.24f).toInt()
-    val headerMaxTop = (screenHeight * 0.52f).toInt()
-    val modalInstagramHeaderPresent =
-      nodes.any { node ->
-        val l = node.normalizedLabel()
-        node.bounds.top in headerMinTop..headerMaxTop &&
-          node.bounds.left < (screenWidth * 0.72f).toInt() &&
-          (l == "abonnement sur instagram" ||
-            l.startsWith("abonnement sur instagram ") ||
-            isInstagramLikeRowLabel(l))
-      }
-    if (modalInstagramHeaderPresent) return null
+    val bannerBottomLimit =
+      nodes
+        .filter { node ->
+          val l = node.normalizedLabel()
+          (l.contains("tâche en cours") || l.contains("tache en cours")) &&
+            node.bounds.top < (screenHeight * 0.28f).toInt()
+        }
+        .maxOfOrNull { it.bounds.bottom + (screenHeight * 0.05f).toInt() }
+        ?: (screenHeight * 0.24f).toInt()
 
-    // Only inspect modal-header-band text nodes (never @handles or dimmed list rows outside modal header)
-    val modalHeaderMatch =
+    val headerMinTop = maxOf((screenHeight * 0.24f).toInt(), bannerBottomLimit)
+    val headerMaxTop = (screenHeight * 0.62f).toInt()
+
+    // Explicit non-Instagram or non-Follow/Like markers inside the open modal always win,
+    // even if dimmed background list rows behind the modal show "Abonnement sur Instagram".
+    val modalWrongMatch =
       nodes.firstOrNull { node ->
         val l = node.normalizedLabel()
+        val clean = stripTaskHandleSuffix(l)
         node.bounds.top in headerMinTop..headerMaxTop &&
           !l.startsWith("@") &&
           !l.contains("pr.social") &&
           !l.contains("autres réseaux") &&
           !l.contains("autres reseaux") &&
-          containsNonInstagramTaskKeyword(l) &&
-          (l.contains("abonnement sur") ||
-            l.contains("j'aime sur") ||
-            l.contains("j’aime sur") ||
-            l.contains("sur instagram") ||
-            nonInstagramPlatformKeywords.any { l.contains(it) } ||
-            nonFollowTaskKeywords.any { l.contains(it) })
+          !l.contains("tâche en cours") &&
+          !l.contains("tache en cours") &&
+          !l.contains("vous avez une autre tâche") &&
+          !l.contains("vous avez une autre tache") &&
+          containsNonInstagramTaskKeyword(clean) &&
+          (clean.contains("abonnement sur") ||
+            clean.contains("j'aime sur") ||
+            clean.contains("j’aime sur") ||
+            clean.contains("commentaire") ||
+            clean.contains("étoile") ||
+            clean.contains("etoile") ||
+            clean.contains("dépôt") ||
+            clean.contains("depot") ||
+            clean.contains("suivre sur") ||
+            nonInstagramPlatformKeywords.any { clean.contains(it) } ||
+            nonFollowTaskKeywords.any { clean.contains(it) })
       }
-    if (modalHeaderMatch != null) {
-      return modalHeaderMatch.text?.trim()?.take(40) ?: "Tâche non-Instagram"
+    if (modalWrongMatch != null) {
+      return modalWrongMatch.text?.trim()?.take(40) ?: "Tâche non-Instagram"
     }
-    val modalLinkWrong =
-      nodes.any { node ->
+
+    val modalBodyWrongInstruction =
+      nodes.firstOrNull { node ->
         val l = node.normalizedLabel()
-        node.bounds.top in (screenHeight * 0.34f).toInt()..(screenHeight * 0.76f).toInt() &&
-          (l.contains("tiktok.com") || l.contains("youtube.com") || l.contains("youtu.be"))
+        node.bounds.top in headerMinTop..(screenHeight * 0.88f).toInt() &&
+          (l.contains("confirmez votre étoile") ||
+            l.contains("confirmez votre etoile") ||
+            l.contains("confirmez votre commentaire") ||
+            l.contains("vérifier mon commentaire") ||
+            l.contains("verifier mon commentaire") ||
+            l.contains("vérifier mon étoile") ||
+            l.contains("verifier mon etoile") ||
+            l.contains("ouvrez le dépôt") ||
+            l.contains("ouvrez le depot") ||
+            l.contains("ouvrez la vidéo") ||
+            l.contains("ouvrez la video") ||
+            l.contains("laissez un commentaire") ||
+            l.contains("github.com/") ||
+            l.contains("tiktok.com/") ||
+            l.contains("youtube.com/") ||
+            l.contains("youtu.be/") ||
+            l.contains("x.com/") ||
+            l.contains("twitter.com/") ||
+            l.contains("t.me/") ||
+            l.contains("twitch.tv/") ||
+            l.contains("threads.net/"))
       }
-    if (modalLinkWrong) {
+    if (modalBodyWrongInstruction != null) {
+      return modalBodyWrongInstruction.text?.trim()?.take(40) ?: "Tâche non-Instagram"
+    }
+
+    val modalLinkWrong =
+      nodes.firstOrNull { node ->
+        val l = node.normalizedLabel()
+        node.bounds.top in (screenHeight * 0.34f).toInt()..(screenHeight * 0.78f).toInt() &&
+          (l.contains("github.com") ||
+            l.contains("tiktok.com") ||
+            l.contains("youtube.com") ||
+            l.contains("youtu.be") ||
+            l.contains("facebook.com") ||
+            l.contains("twitter.com") ||
+            l.contains("twitch.tv"))
+      }
+    if (modalLinkWrong != null) {
       return "Lien non-Instagram"
     }
     return null
@@ -598,6 +715,9 @@ object NodeCalibrator {
         l.contains("places restantes") ||
         l.contains("en vérification") ||
         l.contains("en verification") ||
+        l.contains("vous avez une autre tâche en cours") ||
+        l.contains("vous avez une autre tache en cours") ||
+        isOpenOtherTaskLabel(l) ||
         isStartCountdownLabel(l) ||
         isStartActionLabel(l)
     }
@@ -1653,7 +1773,7 @@ object NodeCalibrator {
     val modalTaskType = detectModalTaskType(nodes) ?: fallbackTaskType
     val targetHandle =
       if (modalTaskType == InstagramTaskType.LIKE_POST) null
-      else extractTargetHandle(nodes, screenHeight)
+      else extractTargetHandle(nodes, screenHeight, screenWidth)
     val rewardUsd = extractRewardUsd(nodes, screenHeight)
 
     // 0. Guard against accidental "Annuler la tâche ?" confirmation modal -> click "Garder la tâche" and never cancel!
@@ -1674,7 +1794,7 @@ object NodeCalibrator {
       return ScreenDecision.WaitingForScreen("Confirmation d'annulation détectée — maintien de la tâche…")
     }
 
-    // 0b. Guard against accidental TikTok / YouTube / non-Instagram-follow modal -> dismiss immediately!
+    // 0b. Guard against accidental TikTok / YouTube / GitHub / Comment / non-IG modal -> dismiss immediately!
     val wrongTaskLabel = hasNonInstagramTaskModal(nodes, screenHeight, screenWidth)
     if (wrongTaskLabel != null) {
       val closeBtn = findModalCloseButton(nodes, screenWidth, screenHeight)
@@ -1684,6 +1804,22 @@ object NodeCalibrator {
         tapY = closeBtn?.bounds?.centerY ?: (screenHeight * 0.36f).toInt(),
         detectedLabel = wrongTaskLabel,
       )
+    }
+
+    // 0c. Guard against "Vous avez une autre tâche en cours" modal -> tap "Ouvrir l'autre tâche" immediately!
+    val openOtherTaskButton =
+      findPrimaryActionButton(nodes, screenWidth, screenHeight, requireEnabled = true) { label ->
+        isOpenOtherTaskLabel(label)
+      }
+    if (openOtherTaskButton != null) {
+      return ScreenDecision.TapOpenOtherTask(
+        node = openOtherTaskButton,
+        tapX = openOtherTaskButton.bounds.centerX,
+        tapY = openOtherTaskButton.bounds.centerY,
+      )
+    }
+    if (hasOtherTaskInProgressMarkers(nodes)) {
+      return ScreenDecision.WaitingForScreen("Autre tâche en cours — recherche de « Ouvrir l'autre tâche »…")
     }
 
     // 1. Special Case: "Toutes les places sont prises" or failed/expired task -> Click "Tâche suivante" immediately without crediting
@@ -1745,7 +1881,7 @@ object NodeCalibrator {
         isStartCountdownLabel(label)
       }
     val startButton =
-      if (hasStartErrorRetry) null
+      if (hasStartErrorRetry || hasOtherTaskInProgressMarkers(nodes)) null
       else findPrimaryActionButton(nodes, screenWidth, screenHeight, requireEnabled = true) { label ->
         isStartActionLabel(label)
       }
@@ -1756,6 +1892,23 @@ object NodeCalibrator {
       }
 
     if (expectedStage != null) {
+      fun checkBannerResume(): ScreenDecision? {
+        if (hasPrSocialModalMarkers(nodes)) return null
+        val activeBanner = inspectActiveTaskBanner(nodes, screenHeight, screenWidth)
+        if (!activeBanner.hasBanner || activeBanner.isNonInstagram) return null
+        val resumeTarget = findResumeActiveTaskTarget(nodes, screenWidth, screenHeight)
+        return if (resumeTarget != null) {
+          ScreenDecision.TapResumeActiveTask(
+            node = resumeTarget.node,
+            tapX = resumeTarget.tapX,
+            tapY = resumeTarget.tapY,
+            taskType = activeBanner.taskType,
+          )
+        } else {
+          ScreenDecision.WaitingForScreen("Bandeau « Tâche en cours » détecté — recherche de « Continuer »…")
+        }
+      }
+
       return when (expectedStage) {
         TaskEventStage.RETURN_TO_BROWSER ->
           ScreenDecision.WaitingForScreen("Retour sur le navigateur…")
@@ -1782,7 +1935,8 @@ object NodeCalibrator {
             disabledVerifyButton != null ->
               ScreenDecision.WaitingForScreen("« Vérifier » gris — vérification en cours…")
             else ->
-              ScreenDecision.WaitingForScreen("Recherche du bouton « Vérifier mon abonnement »…")
+              checkBannerResume()
+                ?: ScreenDecision.WaitingForScreen("Recherche du bouton « Vérifier mon abonnement »…")
           }
         }
 
@@ -1812,7 +1966,8 @@ object NodeCalibrator {
             disabledVerifyButton != null && !isVerificationSubmitted ->
               ScreenDecision.WaitingForScreen("« Vérifier » gris — vérification en cours…")
             else ->
-              ScreenDecision.WaitingForScreen("Attente de « Tâche suivante »…")
+              checkBannerResume()
+                ?: ScreenDecision.WaitingForScreen("Attente de « Tâche suivante »…")
           }
         }
 
@@ -1827,7 +1982,8 @@ object NodeCalibrator {
               rewardUsd = rewardUsd,
             )
           } else {
-            ScreenDecision.WaitingForScreen("Attente du lien profil Instagram…")
+            checkBannerResume()
+              ?: ScreenDecision.WaitingForScreen("Attente du lien profil Instagram…")
           }
         }
 
@@ -1861,37 +2017,22 @@ object NodeCalibrator {
               )
             disabledStartButton != null ->
               ScreenDecision.WaitingForScreen("« Commencer » gris — chargement du lien…")
-            else -> {
-              if (!hasPrSocialModalMarkers(nodes)) {
-                val activeBanner = inspectActiveTaskBanner(nodes, screenHeight)
-                if (activeBanner.hasBanner && !activeBanner.isNonInstagram) {
-                  val resumeBtn = findResumeActiveTaskButton(nodes, screenWidth, screenHeight)
-                  if (resumeBtn != null) {
-                    return ScreenDecision.TapResumeActiveTask(
-                      node = resumeBtn,
-                      tapX = resumeBtn.bounds.centerX,
-                      tapY = resumeBtn.bounds.centerY,
-                      taskType = activeBanner.taskType,
-                    )
-                  }
-                  return ScreenDecision.WaitingForScreen("Bandeau « Tâche en cours » détecté — recherche de « Continuer »…")
-                }
-              }
-              ScreenDecision.WaitingForScreen("Attente du bouton « Commencer »…")
-            }
+            else ->
+              checkBannerResume()
+                ?: ScreenDecision.WaitingForScreen("Attente du bouton « Commencer »…")
           }
         }
 
         TaskEventStage.SELECT_TASK -> {
           if (!hasPrSocialModalMarkers(nodes)) {
-            val activeBanner = inspectActiveTaskBanner(nodes, screenHeight)
+            val activeBanner = inspectActiveTaskBanner(nodes, screenHeight, screenWidth)
             if (activeBanner.hasBanner && !activeBanner.isNonInstagram) {
-              val resumeBtn = findResumeActiveTaskButton(nodes, screenWidth, screenHeight)
-              if (resumeBtn != null) {
+              val resumeTarget = findResumeActiveTaskTarget(nodes, screenWidth, screenHeight)
+              if (resumeTarget != null) {
                 return ScreenDecision.TapResumeActiveTask(
-                  node = resumeBtn,
-                  tapX = resumeBtn.bounds.centerX,
-                  tapY = resumeBtn.bounds.centerY,
+                  node = resumeTarget.node,
+                  tapX = resumeTarget.tapX,
+                  tapY = resumeTarget.tapY,
                   taskType = activeBanner.taskType,
                 )
               }
@@ -2023,14 +2164,14 @@ object NodeCalibrator {
 
     // 5. Step 2: Task List on pr.social/tasks ("Tâche en cours → Continuer", "Abonnement sur Instagram", or "J'aime sur Instagram")
     if (!hasPrSocialModalMarkers(nodes)) {
-      val activeBanner = inspectActiveTaskBanner(nodes, screenHeight)
+      val activeBanner = inspectActiveTaskBanner(nodes, screenHeight, screenWidth)
       if (activeBanner.hasBanner && !activeBanner.isNonInstagram) {
-        val resumeBtn = findResumeActiveTaskButton(nodes, screenWidth, screenHeight)
-        if (resumeBtn != null) {
+        val resumeTarget = findResumeActiveTaskTarget(nodes, screenWidth, screenHeight)
+        if (resumeTarget != null) {
           return ScreenDecision.TapResumeActiveTask(
-            node = resumeBtn,
-            tapX = resumeBtn.bounds.centerX,
-            tapY = resumeBtn.bounds.centerY,
+            node = resumeTarget.node,
+            tapX = resumeTarget.tapX,
+            tapY = resumeTarget.tapY,
             taskType = activeBanner.taskType,
           )
         }
@@ -2110,9 +2251,9 @@ object NodeCalibrator {
     matcher: (String) -> Boolean,
   ): UiNodeSnapshot? {
     val nodeMap = nodes.associateBy { it.id }
-    val minLineHeight = (screenHeight * 0.008f).toInt().coerceAtLeast(12)
-    val minButtonHeight = (screenHeight * 0.017f).toInt().coerceAtLeast(24)
-    val maxButtonContainerHeight = (screenHeight * 0.095f).toInt()
+    val minLineHeight = (screenHeight * 0.008f).toInt().coerceAtLeast(10)
+    val minButtonHeight = (screenHeight * 0.017f).toInt().coerceAtLeast(14)
+    val maxButtonContainerHeight = (screenHeight * 0.105f).toInt()
 
     return nodes
       .filter { node ->
@@ -2305,9 +2446,16 @@ object NodeCalibrator {
     val taskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
   )
 
+  data class ResumeActiveTaskTarget(
+    val node: UiNodeSnapshot,
+    val tapX: Int,
+    val tapY: Int,
+  )
+
   fun inspectActiveTaskBanner(
     nodes: List<UiNodeSnapshot>,
     screenHeight: Int,
+    screenWidth: Int = 1080,
   ): ActiveTaskBannerState {
     val bannerMinTop = (screenHeight * 0.04f).toInt()
     val bannerMaxBottom = (screenHeight * 0.44f).toInt()
@@ -2319,13 +2467,36 @@ object NodeCalibrator {
             node.bounds.top in bannerMinTop..bannerMaxBottom
         }
         .minByOrNull { it.bounds.top }
-        ?: return ActiveTaskBannerState(hasBanner = false, isNonInstagram = false, bannerBottom = null)
 
-    val rowBandTop = maxOf(bannerMinTop, bannerNode.bounds.top - (screenHeight * 0.05f).toInt())
-    val rowBandBottom = minOf(bannerMaxBottom, bannerNode.bounds.bottom + (screenHeight * 0.10f).toInt())
+    val standaloneContinuePill =
+      if (bannerNode == null && !hasPrSocialModalMarkers(nodes)) {
+        val hasPrBrand =
+          nodes.any {
+            val l = it.normalizedLabel()
+            l.contains("pr.social") || l.contains("tâches") || l.contains("taches") || l.contains("les mieux payées")
+          }
+        if (hasPrBrand) {
+          nodes.firstOrNull { node ->
+            val l = node.normalizedLabel()
+            isContinueButtonLabel(l) &&
+              node.bounds.top in (screenHeight * 0.06f).toInt()..(screenHeight * 0.42f).toInt() &&
+              node.bounds.left >= (screenWidth * 0.54f).toInt()
+          }
+        } else {
+          null
+        }
+      } else {
+        null
+      }
+
+    val anchorNode = bannerNode ?: standaloneContinuePill
+      ?: return ActiveTaskBannerState(hasBanner = false, isNonInstagram = false, bannerBottom = null)
+
+    val rowBandTop = maxOf(bannerMinTop, anchorNode.bounds.top - (screenHeight * 0.05f).toInt())
+    val rowBandBottom = minOf(bannerMaxBottom, anchorNode.bounds.bottom + (screenHeight * 0.10f).toInt())
     val isNonIg =
       nodes.any { node ->
-        val l = node.normalizedLabel()
+        val l = stripTaskHandleSuffix(node.normalizedLabel())
         node.bounds.top in rowBandTop..rowBandBottom &&
           containsNonInstagramTaskKeyword(l)
       }
@@ -2343,95 +2514,172 @@ object NodeCalibrator {
     )
   }
 
-  private fun isContinueButtonLabel(l: String): Boolean =
-    l == "continuer" ||
+  private fun isContinueButtonLabel(l: String): Boolean {
+    if (l.isEmpty() || l.length > 16) return false
+    return l == "continuer" ||
       l == "continue" ||
       l.startsWith("continuer ") ||
       l.startsWith("continue ") ||
-      (l.startsWith("continu") && l.length <= 11)
+      (l.startsWith("continu") && !l.contains("pour continuer") && l.length <= 11)
+  }
 
-  fun findResumeActiveTaskButton(
+  fun findResumeActiveTaskTarget(
     nodes: List<UiNodeSnapshot>,
     screenWidth: Int,
     screenHeight: Int,
-  ): UiNodeSnapshot? {
-    val banner = inspectActiveTaskBanner(nodes, screenHeight)
+  ): ResumeActiveTaskTarget? {
+    val banner = inspectActiveTaskBanner(nodes, screenHeight, screenWidth)
     if (!banner.hasBanner || banner.isNonInstagram) return null
 
     val bannerMinTop = (screenHeight * 0.04f).toInt()
     val bannerMaxBottom = banner.bannerBottom ?: (screenHeight * 0.44f).toInt()
     val nodeMap = nodes.associateBy { it.id }
 
-    return nodes
-      .filter { node ->
-        val l = node.normalizedLabel()
-        isContinueButtonLabel(l) &&
-          node.bounds.top in bannerMinTop..bannerMaxBottom &&
-          node.bounds.left >= (screenWidth * 0.40f).toInt() &&
-          node.bounds.height >= (screenHeight * 0.010f).toInt().coerceAtLeast(12)
-      }
-      .map { matched ->
-        var target = matched
-        var parentId = matched.parentId
-        var hops = 0
-        while (parentId != null && hops < 3) {
-          val parent = nodeMap[parentId] ?: break
-          if (
-            parent.isClickable &&
-              parent.bounds.left >= (screenWidth * 0.40f).toInt() &&
-              parent.bounds.top >= bannerMinTop &&
-              parent.bounds.bottom <= bannerMaxBottom &&
-              parent.bounds.width >= (screenWidth * 0.12f).toInt() &&
-              parent.bounds.height <= (screenHeight * 0.10f).toInt()
-          ) {
-            target = parent
-            break
-          }
-          parentId = parent.parentId
-          hops++
+    val exactCandidate =
+      nodes
+        .filter { node ->
+          val l = node.normalizedLabel()
+          isContinueButtonLabel(l) &&
+            node.bounds.top in bannerMinTop..bannerMaxBottom &&
+            node.bounds.left >= (screenWidth * 0.34f).toInt() &&
+            node.bounds.height >= (screenHeight * 0.008f).toInt().coerceAtLeast(10)
         }
-        target
+        .map { matched ->
+          var target = matched
+          var parentId = matched.parentId
+          var hops = 0
+          while (parentId != null && hops < 3) {
+            val parent = nodeMap[parentId] ?: break
+            val pLabel = parent.normalizedLabel()
+            val isWholeBannerContainer =
+              pLabel.contains("tâche en cours") ||
+                pLabel.contains("tache en cours") ||
+                parent.bounds.left < (screenWidth * 0.34f).toInt()
+            if (
+              !isWholeBannerContainer &&
+                parent.isClickable &&
+                parent.bounds.left >= (screenWidth * 0.34f).toInt() &&
+                parent.bounds.top >= bannerMinTop &&
+                parent.bounds.bottom <= bannerMaxBottom &&
+                parent.bounds.width >= (screenWidth * 0.12f).toInt() &&
+                parent.bounds.height <= (screenHeight * 0.11f).toInt()
+            ) {
+              target = parent
+              break
+            }
+            parentId = parent.parentId
+            hops++
+          }
+          target
+        }
+        .maxByOrNull { (if (it.isClickable) 100 else 10) + (it.bounds.left * 50 / screenWidth.coerceAtLeast(1)) }
+
+    if (exactCandidate != null) {
+      return ResumeActiveTaskTarget(
+        node = exactCandidate,
+        tapX = exactCandidate.bounds.centerX,
+        tapY = exactCandidate.bounds.centerY,
+      )
+    }
+
+    // Fallback: merged row/OCR line containing "... Continuer" on the right pill of the banner
+    val mergedNode =
+      nodes
+        .filter { node ->
+          val l = node.normalizedLabel()
+          node.bounds.top in bannerMinTop..bannerMaxBottom &&
+            node.bounds.height in (screenHeight * 0.008f).toInt().coerceAtLeast(10)..(screenHeight * 0.12f).toInt() &&
+            (l.contains("continuer") || l.contains("continue")) &&
+            !l.contains("pour continuer") &&
+            node.bounds.right >= (screenWidth * 0.70f).toInt()
+        }
+        .maxByOrNull { it.bounds.right }
+        ?: return null
+
+    val pillTapX =
+      if (mergedNode.bounds.width >= (screenWidth * 0.42f).toInt()) {
+        (mergedNode.bounds.left + (mergedNode.bounds.width * 0.84f).toInt())
+          .coerceIn((screenWidth * 0.72f).toInt(), (screenWidth * 0.94f).toInt())
+      } else {
+        mergedNode.bounds.centerX
       }
-      .maxByOrNull { if (it.isClickable) 100 else 10 }
+    // Use synthetic negative id when merged & wide so Accessibility doesn't perform ACTION_CLICK at card center
+    val safeNode =
+      if (mergedNode.bounds.width >= (screenWidth * 0.42f).toInt()) {
+        mergedNode.copy(id = -abs(mergedNode.id.coerceAtLeast(1)))
+      } else {
+        mergedNode
+      }
+    return ResumeActiveTaskTarget(
+      node = safeNode,
+      tapX = pillTapX,
+      tapY = mergedNode.bounds.centerY,
+    )
   }
+
+  fun findResumeActiveTaskButton(
+    nodes: List<UiNodeSnapshot>,
+    screenWidth: Int,
+    screenHeight: Int,
+  ): UiNodeSnapshot? = findResumeActiveTaskTarget(nodes, screenWidth, screenHeight)?.node
 
   private fun findTopInstagramTaskNode(
     nodes: List<UiNodeSnapshot>,
     screenHeight: Int,
     activeBannerBottom: Int? = null,
   ): Pair<UiNodeSnapshot, InstagramTaskType>? {
-    val minHeight = (screenHeight * 0.008f).toInt().coerceAtLeast(12)
-    val maxHeight = (screenHeight * 0.20f).toInt()
+    val minHeight = (screenHeight * 0.008f).toInt().coerceAtLeast(10)
+    val maxHeight = (screenHeight * 0.13f).toInt().coerceAtLeast(110)
     val minRowTop = maxOf((screenHeight * 0.14f).toInt(), activeBannerBottom ?: 0)
     val bottomNavTop =
       nodes
         .filter { node ->
           val l = node.normalizedLabel()
-          node.bounds.top >= (screenHeight * 0.72f).toInt() &&
+          node.bounds.top >= (screenHeight * 0.70f).toInt() &&
             (l == "accueil" || l == "mes tâches" || l == "mes taches" || l == "portefeuille")
         }
         .minOfOrNull { it.bounds.top }
     val maxRowBottom =
       minOf(
-        (screenHeight * 0.85f).toInt(),
-        bottomNavTop?.minus((screenHeight * 0.012f).toInt()) ?: (screenHeight * 0.85f).toInt(),
+        (screenHeight * 0.86f).toInt(),
+        bottomNavTop?.minus((screenHeight * 0.010f).toInt()) ?: (screenHeight * 0.86f).toInt(),
       )
+    val siblingRowTol = (screenHeight * 0.045f).toInt().coerceAtLeast(28)
 
-    fun isRowCandidate(node: UiNodeSnapshot): Boolean =
-      node.bounds.top >= minRowTop &&
-        node.bounds.bottom <= maxRowBottom &&
-        node.bounds.height in minHeight..maxHeight
+    fun isRowCandidate(node: UiNodeSnapshot): Boolean {
+      if (node.bounds.top < minRowTop ||
+        node.bounds.bottom > maxRowBottom ||
+        node.bounds.height !in minHeight..maxHeight
+      ) {
+        return false
+      }
+      val hasNonIgSibling =
+        nodes.any { sibling ->
+          if (sibling.id == node.id) return@any false
+          if (abs(sibling.bounds.centerY - node.bounds.centerY) > siblingRowTol) return@any false
+          val cleanSib = stripTaskHandleSuffix(sibling.normalizedLabel())
+          cleanSib.isNotEmpty() &&
+            !cleanSib.contains("autres réseaux") &&
+            !cleanSib.contains("autres reseaux") &&
+            containsNonInstagramTaskKeyword(cleanSib)
+        }
+      return !hasNonIgSibling
+    }
 
     val followRow =
       nodes
         .filter { node ->
           val label = node.normalizedLabel()
+          val clean = stripTaskHandleSuffix(label)
           val isExactIgFollow =
-            (label == "abonnement sur instagram" ||
-              label.startsWith("abonnement sur instagram ")) &&
-              !containsNonInstagramTaskKeyword(label) &&
+            (clean == "abonnement sur instagram" ||
+              clean.startsWith("abonnement sur instagram ")) &&
+              !containsNonInstagramTaskKeyword(clean) &&
               !label.contains("tâche en cours") &&
               !label.contains("tache en cours") &&
+              !label.contains("autres réseaux") &&
+              !label.contains("autres reseaux") &&
+              !label.contains("associer un compte") &&
               !label.contains("· @") &&
               !label.contains("tâches") &&
               !label.contains("taches") &&
@@ -2448,11 +2696,15 @@ object NodeCalibrator {
       nodes
         .filter { node ->
           val label = node.normalizedLabel()
+          val clean = stripTaskHandleSuffix(label)
           val isExactIgLike =
             isInstagramLikeRowLabel(label) &&
-              !containsNonInstagramTaskKeyword(label) &&
+              !containsNonInstagramTaskKeyword(clean) &&
               !label.contains("tâche en cours") &&
               !label.contains("tache en cours") &&
+              !label.contains("autres réseaux") &&
+              !label.contains("autres reseaux") &&
+              !label.contains("associer un compte") &&
               !label.contains("· @") &&
               !label.contains("tâches") &&
               !label.contains("taches") &&
@@ -2466,7 +2718,11 @@ object NodeCalibrator {
 
   private val inlineAtHandleRegex = Regex("""(?:^|\s)(@[a-zA-Z0-9._]{2,35})(?:\s|$)""")
 
-  fun extractTargetHandle(nodes: List<UiNodeSnapshot>, screenHeight: Int): String? {
+  fun extractTargetHandle(
+    nodes: List<UiNodeSnapshot>,
+    screenHeight: Int,
+    screenWidth: Int = 1080,
+  ): String? {
     if (detectModalTaskType(nodes) == InstagramTaskType.LIKE_POST) return null
     val compteLabelNodes =
       nodes.filter { node ->
@@ -2493,12 +2749,13 @@ object NodeCalibrator {
         }
         .minOfOrNull { it.bounds.top }
 
+    val compteColumnTolX = (screenWidth * 0.30f).toInt().coerceAtLeast(120)
     fun isUnderCompteColumn(node: UiNodeSnapshot): Boolean {
       if (compteLabelNodes.isEmpty()) return false
       return compteLabelNodes.any { compte ->
         node.bounds.top >= compte.bounds.top &&
           node.bounds.top <= compte.bounds.bottom + (screenHeight * 0.09f).toInt() &&
-          abs(node.bounds.centerX - compte.bounds.centerX) <= 320
+          abs(node.bounds.centerX - compte.bounds.centerX) <= compteColumnTolX
       }
     }
 

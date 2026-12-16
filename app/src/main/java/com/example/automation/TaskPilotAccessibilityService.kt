@@ -47,6 +47,8 @@ class TaskPilotAccessibilityService :
     CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + scopeExceptionHandler)
   private val ocrRecognizer = OcrScreenRecognizer()
   private var overlay: FloatingCounterOverlay? = null
+  private var zoneSelectorOverlay: ZoneSelectorOverlay? = null
+  private var multiBotEngine: MultiBotEngine? = null
   private var automationLoopJob: Job? = null
   private var overlayObserverJob: Job? = null
 
@@ -149,6 +151,7 @@ class TaskPilotAccessibilityService :
   override fun onServiceConnected() {
     super.onServiceConnected()
     AutomationCoordinator.init(applicationContext)
+    MultiBotCoordinator.init(applicationContext)
 
     overlay =
       FloatingCounterOverlay(
@@ -167,6 +170,133 @@ class TaskPilotAccessibilityService :
         onCloseClick = {
           AutomationCoordinator.closeOverlayFromHud()
         },
+      )
+
+    val zoneOverlay =
+      ZoneSelectorOverlay(
+        serviceContext = this,
+        screenDimensionsProvider = { getRealScreenDimensions() },
+        onConfirmZone = { botIndex, updatedZone ->
+          MultiBotCoordinator.confirmCurrentZone(botIndex, updatedZone)
+        },
+        onResetZone = { botIndex ->
+          MultiBotCoordinator.resetSingleZoneToDefault(botIndex)
+        },
+        onCancelConfig = {
+          MultiBotCoordinator.cancelZoneConfiguration()
+        },
+      )
+    zoneSelectorOverlay = zoneOverlay
+    MultiBotCoordinator.attachZoneBridge(
+      object : MultiBotCoordinator.ZoneConfigBridge {
+        override fun onShowZoneConfigurator(botIndex: Int, totalBots: Int, currentZone: BotZoneFraction) {
+          zoneOverlay.showForBot(botIndex, totalBots, currentZone)
+        }
+
+        override fun onHideZoneConfigurator() {
+          zoneOverlay.hide()
+        }
+      },
+    )
+
+    multiBotEngine =
+      MultiBotEngine(
+        ocrRecognizer = ocrRecognizer,
+        host =
+          object : MultiBotEngine.Host {
+            override fun getServiceContext(): Context = this@TaskPilotAccessibilityService
+
+            override fun getScreenDimensions(): Pair<Int, Int> = getRealScreenDimensions()
+
+            override fun getOverlayBounds(): Rect? = overlay?.getOverlayBounds()
+
+            override fun getAllAppWindows(): List<WindowCandidate> {
+              val all = runCatching { windows }.getOrNull().orEmpty()
+              return all.mapNotNull { win ->
+                if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return@mapNotNull null
+                val root = runCatching { win.root }.getOrNull() ?: return@mapNotNull null
+                val pkg = runCatching { root.packageName?.toString() }.getOrNull().orEmpty()
+                if (
+                  pkg.isBlank() ||
+                    pkg == packageName ||
+                    pkg == "com.android.systemui" ||
+                    pkg.contains("inputmethod") ||
+                    pkg.contains("gboard")
+                ) {
+                  return@mapNotNull null
+                }
+                val rect = Rect()
+                runCatching { win.getBoundsInScreen(rect) }
+                if (rect.width() <= 0 || rect.height() <= 0) {
+                  runCatching { root.getBoundsInScreen(rect) }
+                }
+                if (rect.width() <= 0 || rect.height() <= 0) return@mapNotNull null
+                WindowCandidate(
+                  windowId = win.id,
+                  bounds = rect,
+                  isFocused = win.isFocused || win.isActive,
+                  packageName = pkg,
+                  root = root,
+                )
+              }
+            }
+
+            override fun captureWindowTree(
+              root: AccessibilityNodeInfo,
+              enhancedCompatibility: Boolean,
+            ): Pair<List<UiNodeSnapshot>, Map<Int, AccessibilityNodeInfo>> {
+              val tree = captureTree(root, enhancedCompatibility)
+              return tree.snapshots to tree.rawNodes
+            }
+
+            override suspend fun captureFullScreenBitmap(
+              onScreenshotError: (Int) -> Unit,
+              onOcrError: (String) -> Unit,
+            ): android.graphics.Bitmap? {
+              if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+              return ocrRecognizer.captureScreenBitmap(
+                service = this@TaskPilotAccessibilityService,
+                onScreenshotError = onScreenshotError,
+                onOcrError = onOcrError,
+              )
+            }
+
+            override fun dispatchTapRaw(
+              absX: Int,
+              absY: Int,
+              screenW: Int,
+              screenH: Int,
+              durationOverrideMs: Long?,
+            ): Boolean = dispatchTap(absX, absY, screenW, screenH, durationOverrideMs)
+
+            override fun dispatchSwipeRaw(
+              startX: Int,
+              startY: Int,
+              endX: Int,
+              endY: Int,
+              durationMs: Long,
+            ): Boolean {
+              val path =
+                Path().apply {
+                  moveTo(startX.toFloat(), startY.toFloat())
+                  lineTo(endX.toFloat(), endY.toFloat())
+                }
+              val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(80L))
+              val gesture = GestureDescription.Builder().addStroke(stroke).build()
+              return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+            }
+
+            override fun performNodeClick(rawNode: AccessibilityNodeInfo?): Boolean =
+              performRawNodeClick(rawNode)
+
+            override fun pasteUrlIntoNode(
+              rawNode: AccessibilityNodeInfo,
+              screenW: Int,
+              screenH: Int,
+            ): Boolean = pasteUrlIntoChromeBar(rawNode, screenW, screenH)
+
+            override fun performGlobalBack(): Boolean = performBack3Button()
+          },
       )
 
     runCatching {
@@ -285,6 +415,8 @@ class TaskPilotAccessibilityService :
     automationLoopJob?.cancel()
     overlayObserverJob?.cancel()
     runCatching { overlay?.hide() }
+    runCatching { zoneSelectorOverlay?.hide() }
+    MultiBotCoordinator.detachZoneBridge()
     KeepAliveForegroundService.stop(applicationContext)
     PowerDispatcherManager.shutdown()
     AutomationCoordinator.detachService()
@@ -295,6 +427,8 @@ class TaskPilotAccessibilityService :
     automationLoopJob?.cancel()
     overlayObserverJob?.cancel()
     runCatching { overlay?.hide() }
+    runCatching { zoneSelectorOverlay?.hide() }
+    MultiBotCoordinator.detachZoneBridge()
     KeepAliveForegroundService.stop(applicationContext)
     PowerDispatcherManager.shutdown()
     AutomationCoordinator.detachService()
@@ -337,30 +471,39 @@ class TaskPilotAccessibilityService :
       "Moteur démarré (OCR ${if (startState.effectiveOcrEnabled) "actif" else "inactif"}, ${perf.modeLabel}).",
     )
 
-    val preferred = startState.preferredBrowserPackage
-    val currentPkg = runCatching { findTargetWindowRoot()?.packageName?.toString() }.getOrNull().orEmpty()
-    when {
-      AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred) -> {
-        activeDetectedBrowserPkg = currentPkg
-      }
-      currentPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> {
-        activeDetectedBrowserPkg = currentPkg
-        val alignedPreferred =
-          when {
-            currentPkg in AutomationConfig.BRAVE_VARIANTS -> AutomationConfig.BRAVE_PACKAGE
-            currentPkg in AutomationConfig.CHROME_VARIANTS -> AutomationConfig.CHROME_PACKAGE
-            else -> currentPkg
-          }
-        if (alignedPreferred != preferred) {
-          AutomationCoordinator.updatePreferences(preferredBrowserPackage = alignedPreferred)
-          AutomationCoordinator.log(
-            LogLevel.INFO,
-            "Navigateur actif détecté : ${AutomationConfig.displayNameForPackage(currentPkg)}.",
-          )
+    val multiBotCfg = MultiBotCoordinator.state.value
+    if (multiBotCfg.isMultiBotEnabled) {
+      multiBotEngine?.resetAllSessions()
+      AutomationCoordinator.log(
+        LogLevel.INFO,
+        "Mode Multi-Bot Web activé (${multiBotCfg.botCount} fenêtres configurées).",
+      )
+    } else {
+      val preferred = startState.preferredBrowserPackage
+      val currentPkg = runCatching { findTargetWindowRoot()?.packageName?.toString() }.getOrNull().orEmpty()
+      when {
+        AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred) -> {
+          activeDetectedBrowserPkg = currentPkg
         }
-      }
-      else -> {
-        launchBrowserToTasksUrl()
+        currentPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> {
+          activeDetectedBrowserPkg = currentPkg
+          val alignedPreferred =
+            when {
+              currentPkg in AutomationConfig.BRAVE_VARIANTS -> AutomationConfig.BRAVE_PACKAGE
+              currentPkg in AutomationConfig.CHROME_VARIANTS -> AutomationConfig.CHROME_PACKAGE
+              else -> currentPkg
+            }
+          if (alignedPreferred != preferred) {
+            AutomationCoordinator.updatePreferences(preferredBrowserPackage = alignedPreferred)
+            AutomationCoordinator.log(
+              LogLevel.INFO,
+              "Navigateur actif détecté : ${AutomationConfig.displayNameForPackage(currentPkg)}.",
+            )
+          }
+        }
+        else -> {
+          launchBrowserToTasksUrl()
+        }
       }
     }
     startLoopIfNeeded()
@@ -385,6 +528,7 @@ class TaskPilotAccessibilityService :
     automationLoopJob = null
     activeDetectedBrowserPkg = null
     resetPerTaskState()
+    multiBotEngine?.resetAllSessions()
     initialStageSynced = false
     lastPromptTapTimeMs = 0L
     nextActionJitterMs = 0L
@@ -495,7 +639,19 @@ class TaskPilotAccessibilityService :
               continue
             }
 
-            runSingleTick(state)
+            if (MultiBotCoordinator.state.value.isMultiBotEnabled) {
+              val engine = multiBotEngine
+              if (engine != null) {
+                engine.runMultiBotTick(
+                  globalState = state,
+                  workDispatcher = PowerDispatcherManager.dispatcherFor(state.performanceProfile),
+                  onScreenshotError = { code -> recordScreenshotRateLimit(code) },
+                  onOcrError = { message -> recordOcrFailure(message) },
+                )
+              }
+            } else {
+              runSingleTick(state)
+            }
           } catch (ce: CancellationException) {
             throw ce
           } catch (t: Throwable) {
@@ -553,6 +709,7 @@ class TaskPilotAccessibilityService :
 
   private fun isHighSpecificityDecision(decision: ScreenDecision): Boolean =
     decision is ScreenDecision.TapResumeActiveTask ||
+      decision is ScreenDecision.TapOpenOtherTask ||
       decision is ScreenDecision.TapRetryStartTask ||
       decision is ScreenDecision.TapStartTask ||
       decision is ScreenDecision.TapProfileLink ||
@@ -584,6 +741,7 @@ class TaskPilotAccessibilityService :
       is ScreenDecision.NavigateToTasksUrl -> "nav"
       is ScreenDecision.TapSubscriptionTask -> "sub"
       is ScreenDecision.TapResumeActiveTask -> "resume"
+      is ScreenDecision.TapOpenOtherTask -> "open_other"
       is ScreenDecision.TapRetryStartTask -> "retry"
       is ScreenDecision.TapStartTask -> "start"
       is ScreenDecision.TapProfileLink -> "link"
@@ -1054,26 +1212,40 @@ class TaskPilotAccessibilityService :
             treeDecision is ScreenDecision.WaitingForScreen &&
             treeDecision.reason.contains("gris", ignoreCase = true)
         val ocrActiveBanner =
-          NodeCalibrator.inspectActiveTaskBanner(ocrResult.ocrNodes, screenH)
+          NodeCalibrator.inspectActiveTaskBanner(ocrResult.ocrNodes, screenH, screenW)
         val ocrBlocksStaleSelect =
           treeDecision is ScreenDecision.TapSubscriptionTask &&
             ((ocrActiveBanner.hasBanner && !ocrActiveBanner.isNonInstagram) ||
               ocrDecision is ScreenDecision.TapResumeActiveTask ||
+              ocrDecision is ScreenDecision.TapOpenOtherTask ||
               (ocrDecision is ScreenDecision.WaitingForScreen &&
                 (ocrDecision.reason.contains("Tâche en cours", ignoreCase = true) ||
                   ocrDecision.reason.contains("gris", ignoreCase = true) ||
                   ocrDecision.reason.contains("rebours", ignoreCase = true) ||
                   ocrDecision.reason.contains("Transition", ignoreCase = true))))
         val treeActiveBanner =
-          NodeCalibrator.inspectActiveTaskBanner(captured.snapshots, screenH)
+          NodeCalibrator.inspectActiveTaskBanner(captured.snapshots, screenH, screenW)
         val treeBlocksStaleSelect =
           ocrDecision is ScreenDecision.TapSubscriptionTask &&
             ((treeActiveBanner.hasBanner && !treeActiveBanner.isNonInstagram) ||
               treeDecision is ScreenDecision.TapResumeActiveTask ||
+              treeDecision is ScreenDecision.TapOpenOtherTask ||
               (treeDecision is ScreenDecision.WaitingForScreen &&
                 treeDecision.reason.contains("Tâche en cours", ignoreCase = true)))
+        val ocrBlocksStaleStartWithOther =
+          treeDecision is ScreenDecision.TapStartTask &&
+            ocrDecision is ScreenDecision.TapOpenOtherTask
+        val treeBlocksStaleStartWithOther =
+          ocrDecision is ScreenDecision.TapStartTask &&
+            treeDecision is ScreenDecision.TapOpenOtherTask
         when {
           blockPrematureOcrFollowVerified || blockPrematureOcrLikeVerified -> {
+            finalDecision = treeDecision
+          }
+          ocrBlocksStaleStartWithOther -> {
+            finalDecision = ocrDecision
+          }
+          treeBlocksStaleStartWithOther -> {
             finalDecision = treeDecision
           }
           ocrBlocksStaleStart -> {
@@ -1160,6 +1332,7 @@ class TaskPilotAccessibilityService :
           initialStageSynced = true
         }
         finalDecision is ScreenDecision.TapStartTask ||
+          finalDecision is ScreenDecision.TapOpenOtherTask ||
           finalDecision is ScreenDecision.TapRetryStartTask ||
           (finalDecision is ScreenDecision.WaitingForScreen &&
             (finalDecision.reason.contains("gris", ignoreCase = true) ||
@@ -1180,7 +1353,9 @@ class TaskPilotAccessibilityService :
       // Closed-gate pre-action promotions (only forward along the pipeline)
       when {
         currentEventStage == TaskEventStage.SELECT_TASK &&
-          (finalDecision is ScreenDecision.TapStartTask || finalDecision is ScreenDecision.TapRetryStartTask) ->
+          (finalDecision is ScreenDecision.TapStartTask ||
+            finalDecision is ScreenDecision.TapOpenOtherTask ||
+            finalDecision is ScreenDecision.TapRetryStartTask) ->
           advanceEventStage(TaskEventStage.START_TASK)
         currentEventStage == TaskEventStage.SELECT_TASK &&
           finalDecision is ScreenDecision.TapProfileLink ->
@@ -1244,7 +1419,7 @@ class TaskPilotAccessibilityService :
           "verify" -> maxOf(2_600L, perf.sameActionDebounceMs)
           "like" -> maxOf(1_300L, perf.sameActionDebounceMs)
           "scroll_like" -> maxOf(1_250L, perf.sameActionDebounceMs)
-          "sub", "resume", "wait_next", "skip_next" -> maxOf(1_400L, perf.sameActionDebounceMs)
+          "sub", "resume", "open_other", "wait_next", "skip_next" -> maxOf(1_400L, perf.sameActionDebounceMs)
           "keep", "dismiss" -> maxOf(1_200L, perf.sameActionDebounceMs)
           else -> perf.sameActionDebounceMs
         }
@@ -1353,6 +1528,25 @@ class TaskPilotAccessibilityService :
           lastActionTimeMs = clickedAt
           refreshNextActionJitter(state.humanModeEnabled, perf)
           AutomationCoordinator.log(LogLevel.INFO, "→ Reprise « Tâche en cours » (Continuer)")
+        }
+      }
+
+      is ScreenDecision.TapOpenOtherTask -> {
+        waitingReasonCount = 0
+        AutomationCoordinator.updatePhase(AutomationPhase.SELECTING_TASK, handle = null, taskType = state.activeTaskType)
+        val tapped = executeActionClick(finalDecision.node, finalDecision.tapX, finalDecision.tapY)
+        if (tapped) {
+          resetPerTaskState()
+          AutomationCoordinator.setHasFollowedCurrentTask(false)
+          AutomationCoordinator.clearPendingReward()
+          val clickedAt = System.currentTimeMillis()
+          modalOpeningSettlingUntilMs = clickedAt + 420L
+          initialStageSynced = false
+          advanceEventStage(TaskEventStage.SELECT_TASK)
+          lastDecisionKind = currentKind
+          lastActionTimeMs = clickedAt
+          refreshNextActionJitter(state.humanModeEnabled, perf)
+          AutomationCoordinator.log(LogLevel.INFO, "→ Clic « Ouvrir l'autre tâche »")
         }
       }
 
@@ -2386,7 +2580,7 @@ class TaskPilotAccessibilityService :
               val t = it.text?.lowercase().orEmpty()
               t.contains("pr.social") || t.contains("abonnement sur instagram") || t.contains("tâches")
             }
-        val activeBanner = NodeCalibrator.inspectActiveTaskBanner(combinedInspectionNodes, screenH)
+        val activeBanner = NodeCalibrator.inspectActiveTaskBanner(combinedInspectionNodes, screenH, screenW)
         val stallElapsedMs = if (lastStageProgressMs > 0L) now - lastStageProgressMs else 0L
 
         if (
@@ -2421,8 +2615,10 @@ class TaskPilotAccessibilityService :
           bringBrowserToFront(state.preferredBrowserPackage)
           nextTaskSettlingUntilMs = now + 700L
         } else if (
-          currentEventStage == TaskEventStage.START_TASK &&
+          currentEventStage in listOf(TaskEventStage.START_TASK, TaskEventStage.OPEN_PROFILE_LINK) &&
             stallElapsedMs >= 3_500L &&
+            now >= awaitingInstagramUntilMs &&
+            isOnPrSocialScreen &&
             !NodeCalibrator.hasPrSocialModalMarkers(combinedInspectionNodes) &&
             activeBanner.hasBanner &&
             !activeBanner.isNonInstagram

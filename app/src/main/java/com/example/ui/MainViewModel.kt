@@ -16,6 +16,8 @@ import androidx.lifecycle.AndroidViewModel
 import com.example.automation.AutomationConfig
 import com.example.automation.AutomationCoordinator
 import com.example.automation.AutomationState
+import com.example.automation.MultiBotConfigState
+import com.example.automation.MultiBotCoordinator
 import com.example.automation.NavigationReturnMode
 import com.example.automation.TaskPilotAccessibilityService
 import kotlinx.coroutines.flow.StateFlow
@@ -23,9 +25,11 @@ import kotlinx.coroutines.flow.StateFlow
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   val state: StateFlow<AutomationState> = AutomationCoordinator.state
+  val multiBotState: StateFlow<MultiBotConfigState> = MultiBotCoordinator.state
 
   init {
     AutomationCoordinator.init(application)
+    MultiBotCoordinator.init(application)
     refreshAccessibilityStatus()
   }
 
@@ -121,6 +125,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun adjustMaxLoops(delta: Int) {
     val next = (state.value.maxLoopsPerCycle + delta).coerceIn(5, 100)
     AutomationCoordinator.updatePreferences(maxLoopsPerCycle = next)
+  }
+
+  fun setMultiBotEnabled(enabled: Boolean) {
+    MultiBotCoordinator.setMultiBotEnabled(enabled)
+  }
+
+  fun setMultiBotCount(count: Int) {
+    MultiBotCoordinator.setBotCount(count)
+  }
+
+  fun startMultiBotZoneConfig() {
+    refreshAccessibilityStatus()
+    MultiBotCoordinator.startZoneConfiguration(0)
+  }
+
+  fun cancelMultiBotZoneConfig() {
+    MultiBotCoordinator.cancelZoneConfiguration()
+  }
+
+  fun resetMultiBotZones() {
+    MultiBotCoordinator.resetAllZones()
   }
 
   fun openAccessibilitySettings(context: Context) {

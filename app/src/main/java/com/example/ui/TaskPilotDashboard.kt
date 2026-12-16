@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
@@ -97,6 +98,7 @@ import com.example.ui.theme.WarmAmber
 @Composable
 fun TaskPilotDashboard(viewModel: MainViewModel) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val multiBotState by viewModel.multiBotState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var hasPromptedNotification by rememberSaveable { mutableStateOf(false) }
@@ -264,6 +266,31 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             ),
           modifier = Modifier.testTag("tab_tutorials"),
         )
+        NavigationBarItem(
+          selected = selectedTab == 3,
+          onClick = { selectedTab = 3 },
+          icon = {
+            BadgedBox(
+              badge = {
+                if (multiBotState.isMultiBotEnabled) {
+                  Badge(containerColor = TelemetryGreen)
+                }
+              },
+            ) {
+              Icon(Icons.Rounded.DashboardCustomize, contentDescription = "Multi-Bot")
+            }
+          },
+          label = { Text("Multi-Bot", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          colors =
+            NavigationBarItemDefaults.colors(
+              selectedIconColor = ElectricOrange,
+              selectedTextColor = ElectricOrange,
+              indicatorColor = ElectricOrange.copy(alpha = 0.16f),
+              unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+          modifier = Modifier.testTag("tab_multibot"),
+        )
       }
     },
   ) { innerPadding ->
@@ -291,6 +318,21 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings(context) },
             onOpenOverlaySettings = { viewModel.openOverlaySettings(context) },
             onOpenSystemSettings = { viewModel.openSystemSettings(context) },
+          )
+        }
+        3 -> {
+          MultiBotScreen(
+            automationState = state,
+            multiBotState = multiBotState,
+            onToggleMultiBot = { viewModel.setMultiBotEnabled(it) },
+            onSelectBotCount = { viewModel.setMultiBotCount(it) },
+            onStartZoneConfig = { viewModel.startMultiBotZoneConfig() },
+            onCancelZoneConfig = { viewModel.cancelMultiBotZoneConfig() },
+            onResetZones = { viewModel.resetMultiBotZones() },
+            onStartAutomation = startAutomationWithKeepAlive,
+            onTogglePause = { viewModel.togglePause() },
+            onStopAutomation = { viewModel.stopAutomation() },
+            onNavigateBack = { selectedTab = 0 },
           )
         }
         else -> {

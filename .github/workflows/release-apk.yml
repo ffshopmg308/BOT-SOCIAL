@@ -122,6 +122,7 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest \
             --tests "com.example.NodeCalibratorTest" \
+            --tests "com.example.MultiBotEngineTest" \
             --tests "com.example.PerformanceEngineTest" \
             --tests "com.example.ExampleUnitTest" \
             --no-daemon \
@@ -154,6 +155,8 @@ jobs:
 
           chmod +x gradlew
           ./gradlew assembleRelease \
+            -PAPP_VERSION_NAME="${SAFE_VERSION}" \
+            -PBETA_DISCLAIMER_ENABLED=false \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \

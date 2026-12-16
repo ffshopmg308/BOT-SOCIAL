@@ -87,91 +87,150 @@ class OcrScreenRecognizer {
 
     val bitmap = captureSoftwareBitmap(service, onScreenshotError, onOcrError) ?: return null
     return try {
-      val actualW = bitmap.width.coerceAtLeast(screenWidth)
-      val actualH = bitmap.height.coerceAtLeast(screenHeight)
-      val (ocrBitmap, scaleX, scaleY) = createOcrBitmapIfNeeded(bitmap)
-      val visionText =
-        try {
-          recognizeText(ocrBitmap, context = service.applicationContext, onOcrError = onOcrError)
-        } finally {
-          if (ocrBitmap !== bitmap && !ocrBitmap.isRecycled) {
-            ocrBitmap.recycle()
-          }
-        }
-
-      val pad = (actualW * 0.010f).toInt().coerceAtLeast(6)
-      val paddedIgnore =
-        ignoreOverlayRect?.let {
-          Rect(it.left - pad, it.top - pad, it.right + pad, it.bottom + pad)
-        }
-      val ocrNodes =
-        if (visionText != null) {
-          extractUiNodesFromOcr(
-            visionText = visionText,
-            screenWidth = actualW,
-            screenHeight = actualH,
-            ignoreRect = paddedIgnore,
-            scaleX = scaleX,
-            scaleY = scaleY,
-          )
-        } else {
-          if (!isBrowserOnInstagramHint && !isOnPrSocialHint && packageName !in AutomationConfig.INSTAGRAM_PACKAGES) {
-            return null
-          }
-          emptyList()
-        }
-
-      if (isReturningViaRecents) {
-        val recentsHit =
-          NodeCalibrator.findBrowserInRecents(
-            nodes = ocrNodes,
-            preferredBrowserPackage = preferredBrowserPackage,
-            screenWidth = actualW,
-            screenHeight = actualH,
-          )
-        if (recentsHit != null) {
-          return OcrAnalysisResult(
-            decision = recentsHit,
-            recognizedLineCount = ocrNodes.size,
-            orangeButtonY = null,
-            ocrNodes = ocrNodes,
-          )
-        }
-      }
-
-      val stride = pixelScanStridePx.coerceIn(1, 4)
-      val (decision, orangeCenterY) =
-        decideFromOcrAndColor(
-          packageName = packageName,
-          ocrNodes = ocrNodes,
-          bitmap = bitmap,
-          screenWidth = actualW,
-          screenHeight = actualH,
-          hasFollowedCurrentTask = hasFollowedCurrentTask,
-          preferInstagramLite = preferInstagramLite,
-          recentlyTappedFollow = recentlyTappedFollow,
-          lastFollowTapY = lastFollowTapY,
-          recentlyTappedLike = recentlyTappedLike,
-          lastLikeTapX = lastLikeTapX,
-          lastLikeTapY = lastLikeTapY,
-          taskType = taskType,
-          isBrowserOnInstagramHint = isBrowserOnInstagramHint,
-          isOnPrSocialHint = isOnPrSocialHint,
-          pixelScanStridePx = stride,
-          ignoreRect = paddedIgnore,
-          expectedStage = expectedStage,
-        )
-      OcrAnalysisResult(
-        decision = decision,
-        recognizedLineCount = ocrNodes.size,
-        orangeButtonY = orangeCenterY,
-        ocrNodes = ocrNodes,
+      analyzeBitmap(
+        bitmap = bitmap,
+        context = service.applicationContext,
+        packageName = packageName,
+        screenWidth = screenWidth,
+        screenHeight = screenHeight,
+        hasFollowedCurrentTask = hasFollowedCurrentTask,
+        preferInstagramLite = preferInstagramLite,
+        isReturningViaRecents = isReturningViaRecents,
+        preferredBrowserPackage = preferredBrowserPackage,
+        recentlyTappedFollow = recentlyTappedFollow,
+        lastFollowTapY = lastFollowTapY,
+        recentlyTappedLike = recentlyTappedLike,
+        lastLikeTapX = lastLikeTapX,
+        lastLikeTapY = lastLikeTapY,
+        taskType = taskType,
+        isBrowserOnInstagramHint = isBrowserOnInstagramHint,
+        isOnPrSocialHint = isOnPrSocialHint,
+        pixelScanStridePx = pixelScanStridePx,
+        ignoreOverlayRect = ignoreOverlayRect,
+        expectedStage = expectedStage,
+        allowTopEdge = false,
+        onOcrError = onOcrError,
       )
     } finally {
       if (!bitmap.isRecycled) {
         bitmap.recycle()
       }
     }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.R)
+  suspend fun captureScreenBitmap(
+    service: AccessibilityService,
+    onScreenshotError: ((Int) -> Unit)? = null,
+    onOcrError: ((String) -> Unit)? = null,
+  ): Bitmap? = captureSoftwareBitmap(service, onScreenshotError, onOcrError)
+
+  suspend fun analyzeBitmap(
+    bitmap: Bitmap,
+    context: Context? = null,
+    packageName: String,
+    screenWidth: Int,
+    screenHeight: Int,
+    hasFollowedCurrentTask: Boolean,
+    preferInstagramLite: Boolean = false,
+    isReturningViaRecents: Boolean = false,
+    preferredBrowserPackage: String = AutomationConfig.CHROME_PACKAGE,
+    recentlyTappedFollow: Boolean = false,
+    lastFollowTapY: Int = -1,
+    recentlyTappedLike: Boolean = false,
+    lastLikeTapX: Int = -1,
+    lastLikeTapY: Int = -1,
+    taskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
+    isBrowserOnInstagramHint: Boolean = false,
+    isOnPrSocialHint: Boolean = false,
+    pixelScanStridePx: Int = 3,
+    ignoreOverlayRect: Rect? = null,
+    expectedStage: TaskEventStage? = null,
+    allowTopEdge: Boolean = false,
+    onOcrError: ((String) -> Unit)? = null,
+  ): OcrAnalysisResult? {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+    val actualW = bitmap.width.coerceAtLeast(screenWidth)
+    val actualH = bitmap.height.coerceAtLeast(screenHeight)
+    val (ocrBitmap, scaleX, scaleY) = createOcrBitmapIfNeeded(bitmap)
+    val visionText =
+      try {
+        recognizeText(ocrBitmap, context = context, onOcrError = onOcrError)
+      } finally {
+        if (ocrBitmap !== bitmap && !ocrBitmap.isRecycled) {
+          ocrBitmap.recycle()
+        }
+      }
+
+    val pad = (actualW * 0.010f).toInt().coerceAtLeast(6)
+    val paddedIgnore =
+      ignoreOverlayRect?.let {
+        Rect(it.left - pad, it.top - pad, it.right + pad, it.bottom + pad)
+      }
+    val ocrNodes =
+      if (visionText != null) {
+        extractUiNodesFromOcr(
+          visionText = visionText,
+          screenWidth = actualW,
+          screenHeight = actualH,
+          ignoreRect = paddedIgnore,
+          scaleX = scaleX,
+          scaleY = scaleY,
+          allowTopEdge = allowTopEdge,
+        )
+      } else {
+        if (!isBrowserOnInstagramHint && !isOnPrSocialHint && packageName !in AutomationConfig.INSTAGRAM_PACKAGES) {
+          return null
+        }
+        emptyList()
+      }
+
+    if (isReturningViaRecents) {
+      val recentsHit =
+        NodeCalibrator.findBrowserInRecents(
+          nodes = ocrNodes,
+          preferredBrowserPackage = preferredBrowserPackage,
+          screenWidth = actualW,
+          screenHeight = actualH,
+        )
+      if (recentsHit != null) {
+        return OcrAnalysisResult(
+          decision = recentsHit,
+          recognizedLineCount = ocrNodes.size,
+          orangeButtonY = null,
+          ocrNodes = ocrNodes,
+        )
+      }
+    }
+
+    val stride = pixelScanStridePx.coerceIn(1, 4)
+    val (decision, orangeCenterY) =
+      decideFromOcrAndColor(
+        packageName = packageName,
+        ocrNodes = ocrNodes,
+        bitmap = bitmap,
+        screenWidth = actualW,
+        screenHeight = actualH,
+        hasFollowedCurrentTask = hasFollowedCurrentTask,
+        preferInstagramLite = preferInstagramLite,
+        recentlyTappedFollow = recentlyTappedFollow,
+        lastFollowTapY = lastFollowTapY,
+        recentlyTappedLike = recentlyTappedLike,
+        lastLikeTapX = lastLikeTapX,
+        lastLikeTapY = lastLikeTapY,
+        taskType = taskType,
+        isBrowserOnInstagramHint = isBrowserOnInstagramHint,
+        isOnPrSocialHint = isOnPrSocialHint,
+        pixelScanStridePx = stride,
+        ignoreRect = paddedIgnore,
+        expectedStage = expectedStage,
+      )
+    return OcrAnalysisResult(
+      decision = decision,
+      recognizedLineCount = ocrNodes.size,
+      orangeButtonY = orangeCenterY,
+      ocrNodes = ocrNodes,
+    )
   }
 
   private data class ScaledOcrInput(
@@ -328,36 +387,41 @@ class OcrScreenRecognizer {
     ignoreRect: Rect?,
     scaleX: Float = 1f,
     scaleY: Float = 1f,
+    allowTopEdge: Boolean = false,
   ): List<UiNodeSnapshot> {
     val result = mutableListOf<UiNodeSnapshot>()
     var id = 10_000
-    val statusBarCutoff = (screenHeight * 0.045f).toInt()
-    val navBarCutoff = (screenHeight * 0.988f).toInt()
+    val statusBarCutoff = if (allowTopEdge) 0 else (screenHeight * 0.045f).toInt()
+    val navBarCutoff = if (allowTopEdge) screenHeight else (screenHeight * 0.988f).toInt()
+
+    fun toClampedBounds(rawBox: Rect): NodeBounds? {
+      val box =
+        if (scaleX == 1f && scaleY == 1f) {
+          rawBox
+        } else {
+          Rect(
+            (rawBox.left * scaleX).toInt(),
+            (rawBox.top * scaleY).toInt(),
+            (rawBox.right * scaleX).toInt(),
+            (rawBox.bottom * scaleY).toInt(),
+          )
+        }
+      if (box.top < statusBarCutoff || box.bottom > navBarCutoff) return null
+      if (overlapsIgnoreRect(box, ignoreRect)) return null
+      val clamped =
+        NodeBounds(
+          left = box.left.coerceIn(0, screenWidth),
+          top = box.top.coerceIn(0, screenHeight),
+          right = box.right.coerceIn(0, screenWidth),
+          bottom = box.bottom.coerceIn(0, screenHeight),
+        )
+      return if (clamped.isValid()) clamped else null
+    }
 
     for (block in visionText.textBlocks) {
       for (line in block.lines) {
         val rawBox = line.boundingBox ?: continue
-        val box =
-          if (scaleX == 1f && scaleY == 1f) {
-            rawBox
-          } else {
-            Rect(
-              (rawBox.left * scaleX).toInt(),
-              (rawBox.top * scaleY).toInt(),
-              (rawBox.right * scaleX).toInt(),
-              (rawBox.bottom * scaleY).toInt(),
-            )
-          }
-        if (box.top < statusBarCutoff || box.bottom > navBarCutoff) continue
-        if (overlapsIgnoreRect(box, ignoreRect)) continue
-        val clamped =
-          NodeBounds(
-            left = box.left.coerceIn(0, screenWidth),
-            top = box.top.coerceIn(0, screenHeight),
-            right = box.right.coerceIn(0, screenWidth),
-            bottom = box.bottom.coerceIn(0, screenHeight),
-          )
-        if (!clamped.isValid()) continue
+        val clamped = toClampedBounds(rawBox) ?: continue
 
         result.add(
           UiNodeSnapshot(
@@ -374,6 +438,55 @@ class OcrScreenRecognizer {
             depth = 1,
           ),
         )
+
+        val normLine = NodeCalibrator.normalize(line.text)
+        val shouldSplitWords =
+          line.elements.size > 1 &&
+            (normLine.contains("continuer") ||
+              normLine.contains("continue") ||
+              normLine.contains("suivre") ||
+              normLine.contains("follow") ||
+              normLine.contains("abonner") ||
+              normLine.contains("suivi") ||
+              normLine.contains("j'aime") ||
+              normLine.contains("jaime"))
+        if (shouldSplitWords) {
+          for (element in line.elements) {
+            val eText = element.text.trim()
+            if (eText.length < 4) continue
+            val eNorm = NodeCalibrator.normalize(eText)
+            val isKeyWord =
+              eNorm == "continuer" ||
+                eNorm == "continue" ||
+                eNorm == "suivre" ||
+                eNorm == "follow" ||
+                eNorm == "followed" ||
+                eNorm == "following" ||
+                eNorm == "suivi" ||
+                eNorm == "suivi(e)" ||
+                eNorm == "abonné" ||
+                eNorm == "abonne" ||
+                NodeCalibrator.isSabonnerFollowText(eNorm)
+            if (!isKeyWord) continue
+            val eBox = element.boundingBox ?: continue
+            val eClamped = toClampedBounds(eBox) ?: continue
+            result.add(
+              UiNodeSnapshot(
+                id = id++,
+                parentId = null,
+                viewIdResourceName = null,
+                className = "ocr.Word",
+                text = eText,
+                contentDescription = null,
+                bounds = eClamped,
+                isClickable = true,
+                isVisibleToUser = true,
+                isEnabled = true,
+                depth = 2,
+              ),
+            )
+          }
+        }
       }
     }
     return result
@@ -844,6 +957,7 @@ class OcrScreenRecognizer {
           expectedStage == TaskEventStage.OPEN_PROFILE_LINK ||
           expectedStage == TaskEventStage.FOLLOW_PROFILE)) ||
       textDecision is ScreenDecision.TapResumeActiveTask ||
+      textDecision is ScreenDecision.TapOpenOtherTask ||
       textDecision is ScreenDecision.TapRetryStartTask ||
       textDecision is ScreenDecision.TapKeepTask ||
       textDecision is ScreenDecision.DismissWrongTaskModal ||
@@ -885,13 +999,20 @@ class OcrScreenRecognizer {
     // 2. Refine pr.social modal button tap coordinates using detected orange button band
     val allText = ocrNodes.joinToString(" ") { NodeCalibrator.normalize(it.text) }
     val tooFastOcr = NodeCalibrator.hasTooFastWarningMarkers(ocrNodes)
+    val hasOtherTaskModal =
+      NodeCalibrator.hasOtherTaskInProgressMarkers(ocrNodes) ||
+        allText.contains("vous avez une autre tâche") ||
+        allText.contains("vous avez une autre tache") ||
+        allText.contains("ouvrir l'autre tâche") ||
+        allText.contains("ouvrir l'autre tache")
     val hasStartCountdown =
       ocrNodes.any { NodeCalibrator.isStartCountdownLabel(NodeCalibrator.normalize(it.text)) }
     val hasStep3Markers =
-      allText.contains("le lien apparaît une fois") ||
-        allText.contains("le lien apparait une fois") ||
-        allText.contains("places restantes") ||
-        ocrNodes.any { NodeCalibrator.isStartActionLabel(NodeCalibrator.normalize(it.text)) }
+      !hasOtherTaskModal &&
+        (allText.contains("le lien apparaît une fois") ||
+          allText.contains("le lien apparait une fois") ||
+          allText.contains("places restantes") ||
+          ocrNodes.any { NodeCalibrator.isStartActionLabel(NodeCalibrator.normalize(it.text)) })
 
     val hasStep4Markers =
       ocrNodes.any {
@@ -1025,6 +1146,10 @@ class OcrScreenRecognizer {
           } else {
             ScreenDecision.WaitingForScreen("Confirmation d'annulation détectée — maintien de la tâche…")
           }) to orangeBand.centerY
+        }
+
+        hasOtherTaskModal -> {
+          return ScreenDecision.TapOpenOtherTask(synthButton, centeredX, centeredY) to orangeBand.centerY
         }
 
         NodeCalibrator.hasTaskFailedOrUnavailableMarkers(ocrNodes) ||
