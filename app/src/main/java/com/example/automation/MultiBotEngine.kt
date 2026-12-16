@@ -6,7 +6,6 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
-import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -40,14 +39,14 @@ class MultiBotEngine(
       onScreenshotError: (Int) -> Unit,
       onOcrError: (String) -> Unit,
     ): Bitmap?
-    fun dispatchTapRaw(
+    suspend fun dispatchTapAndAwait(
       absX: Int,
       absY: Int,
       screenW: Int,
       screenH: Int,
       durationOverrideMs: Long? = null,
     ): Boolean
-    fun dispatchSwipeRaw(
+    suspend fun dispatchSwipeAndAwait(
       startX: Int,
       startY: Int,
       endX: Int,
@@ -78,6 +77,7 @@ class MultiBotEngine(
     var awaitingProfileLinkAfterStart: Boolean = false
     var lastLinkTapTimeMs: Long = 0L
     var awaitingInstagramUntilMs: Long = 0L
+    var pendingWebReturnAtMs: Long = 0L
     var returnBrowserSettlingUntilMs: Long = 0L
     var modalOpeningSettlingUntilMs: Long = 0L
     var nextTaskSettlingUntilMs: Long = 0L
@@ -98,6 +98,7 @@ class MultiBotEngine(
     var lastCompletedTargetHandle: String? = null
     var lastActionTimeMs: Long = 0L
     var lastDecisionKind: String? = null
+    var lastTapWasUnfocused: Boolean = false
     var lastUrlNavigateTimeMs: Long = 0L
     var waitingReasonCount: Int = 0
     var lastStageProgressMs: Long = System.currentTimeMillis()
@@ -118,6 +119,7 @@ class MultiBotEngine(
       followReturnAttempts = 0
       waitingReasonCount = 0
       lastDecisionKind = null
+      lastTapWasUnfocused = false
       lastFollowTapTimeMs = 0L
       lastFollowTapY = -1
       preFollowedConfirmStreak = 0
@@ -126,6 +128,7 @@ class MultiBotEngine(
       awaitingProfileLinkAfterStart = false
       lastLinkTapTimeMs = 0L
       awaitingInstagramUntilMs = 0L
+      pendingWebReturnAtMs = 0L
       returnBrowserSettlingUntilMs = 0L
       modalOpeningSettlingUntilMs = 0L
       nextTaskSettlingUntilMs = 0L
@@ -192,11 +195,13 @@ class MultiBotEngine(
     val (screenW, screenH) = host.getScreenDimensions()
     val perf = globalState.performanceProfile
     val allWindows = host.getAllAppWindows()
+    val zoneRects = zones.map { it.toPixelRect(screenW, screenH) }
+    val assignedWindows = assignWindowsToZones(allWindows, zoneRects)
     val canRunOcr = globalState.effectiveOcrEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
     val now = System.currentTimeMillis()
 
     val scaledFloor =
-      if (globalState.fastDetectionBoost) 440L else 560L
+      if (globalState.fastDetectionBoost) 380L else 500L
     val ocrInterval = maxOf(perf.ocrThrottleMs, scaledFloor)
     var fullBitmap: Bitmap? = null
     if (canRunOcr && now >= ocrRateLimitUntilMs && (now - lastScreenshotTimeMs) >= ocrInterval) {
@@ -214,25 +219,29 @@ class MultiBotEngine(
     }
 
     try {
-      var actedThisTick = false
       val hudBounds = host.getOverlayBounds()
 
+      // Rotate starting order only for tie-breaking gesture spacing, NEVER skipping any ready bot!
       for (offset in 0 until botCount) {
         val botIdx = (roundRobinCursor + offset) % botCount
         val session = sessionFor(botIdx)
-        val zoneRect = zones[botIdx].toPixelRect(screenW, screenH)
-        val zoneW = zoneRect.width().coerceAtLeast(100)
-        val zoneH = zoneRect.height().coerceAtLeast(100)
+        val configuredZoneRect = zoneRects[botIdx]
+        val matchedWin = assignedWindows[botIdx]
+        // Use the matched Android window's exact bounds when available so slightly tight/offset
+        // user zones never clip off "Commencer" or modal buttons near the window border.
+        val effectiveRect = matchedWin?.bounds ?: configuredZoneRect
+        val zoneW = effectiveRect.width().coerceAtLeast(100)
+        val zoneH = effectiveRect.height().coerceAtLeast(100)
         val tickNow = System.currentTimeMillis()
 
-        // Non-blocking post-verify countdown inside this bot's session
+        // Non-blocking post-verify countdown inside this bot's own session
         if (session.postVerifyUntilMs > 0L) {
           val rem = session.postVerifyUntilMs - tickNow
           if (rem > 0L) {
             MultiBotCoordinator.updateBotState(botIdx) {
               it.copy(
                 stage = TaskEventStage.POST_VERIFY_AND_NEXT,
-                lastDecision = "Attente fin vérif ${(rem / 1000L) + 1}s",
+                lastDecision = "Attente vérif ${(rem / 1000L) + 1}s",
               )
             }
             continue
@@ -246,8 +255,8 @@ class MultiBotEngine(
           continue
         }
 
-        val matchedWin = findBestMatchingWindow(allWindows, zoneRect)
         val pkg = matchedWin?.packageName.orEmpty()
+        val isBrowserOrWebWindow = pkg.isNotBlank() && pkg !in AutomationConfig.INSTAGRAM_PACKAGES
 
         val (localSnapshots, localRawNodes) =
           if (matchedWin != null) {
@@ -257,7 +266,7 @@ class MultiBotEngine(
                   host.captureWindowTree(matchedWin.root, enhancedCompatibility = !globalState.effectiveOcrEnabled)
                 }
               } ?: (emptyList<UiNodeSnapshot>() to emptyMap())
-            filterAndTranslateNodesToZone(rawSnapshots, zoneRect) to rawMap
+            filterAndTranslateNodesToZone(rawSnapshots, effectiveRect) to rawMap
           } else {
             emptyList<UiNodeSnapshot>() to emptyMap()
           }
@@ -275,7 +284,7 @@ class MultiBotEngine(
 
         if (isOnIgWeb) {
           session.hasEnteredInstagramForTask = true
-          if (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) {
+          if (AutomationConfig.isBrowserPackage(pkg) || isBrowserOrWebWindow) {
             session.enteredWebInstagramForTask = true
           }
           if (session.firstEnteredInstagramMs == 0L) {
@@ -283,20 +292,20 @@ class MultiBotEngine(
           }
         }
 
-        // Crop single full-screen screenshot for this bot's zone if captured
+        // Crop single full-screen screenshot for this bot's window if captured
         var ocrResult: OcrAnalysisResult? = null
         if (fullBitmap != null && !fullBitmap.isRecycled) {
-          val crop = cropBitmapToZone(fullBitmap, zoneRect)
+          val crop = cropBitmapToZone(fullBitmap, effectiveRect)
           if (crop != null) {
             try {
               val localIgnoreRect =
                 hudBounds?.let { hud ->
-                  if (Rect.intersects(hud, zoneRect)) {
+                  if (Rect.intersects(hud, effectiveRect)) {
                     Rect(
-                      (hud.left - zoneRect.left).coerceIn(0, crop.width),
-                      (hud.top - zoneRect.top).coerceIn(0, crop.height),
-                      (hud.right - zoneRect.left).coerceIn(0, crop.width),
-                      (hud.bottom - zoneRect.top).coerceIn(0, crop.height),
+                      (hud.left - effectiveRect.left).coerceIn(0, crop.width),
+                      (hud.top - effectiveRect.top).coerceIn(0, crop.height),
+                      (hud.right - effectiveRect.left).coerceIn(0, crop.width),
+                      (hud.bottom - effectiveRect.top).coerceIn(0, crop.height),
                     )
                   } else {
                     null
@@ -327,6 +336,8 @@ class MultiBotEngine(
                       ignoreOverlayRect = localIgnoreRect,
                       expectedStage = if (session.initialStageSynced) session.currentEventStage else null,
                       allowTopEdge = true,
+                      useCalibrationCache = false,
+                      forceBrowserContext = isBrowserOrWebWindow,
                       onOcrError = onOcrError,
                     )
                   }
@@ -342,7 +353,7 @@ class MultiBotEngine(
           }
         }
 
-        // Event 5 Return-to-Browser handling inside this bot's window
+        // Event 5 Return-to-Browser handling inside this bot's window (non-blocking)
         if (session.initialStageSynced && session.currentEventStage == TaskEventStage.RETURN_TO_BROWSER) {
           val ocrPrSocial = ocrResult != null && isPrSocialPageInZone(ocrResult.ocrNodes, zoneH)
           val ocrStillOnIg =
@@ -353,20 +364,22 @@ class MultiBotEngine(
           val backInPrSocial =
             isOnPrSocial ||
               ocrPrSocial ||
-              (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES &&
+              ((AutomationConfig.isBrowserPackage(pkg) || isBrowserOrWebWindow) &&
                 !isOnIgWeb &&
                 !ocrStillOnIg &&
                 localSnapshots.isNotEmpty() &&
                 !session.enteredWebInstagramForTask)
 
           if (backInPrSocial) {
+            session.pendingWebReturnAtMs = 0L
             session.returnBrowserSettlingUntilMs = 0L
             session.followReturnAttempts = 0
             session.currentEventStage = TaskEventStage.VERIFY_SUBSCRIPTION
             session.lastStageProgressMs = tickNow
           } else {
-            if (!actedThisTick && (tickNow - session.lastActionTimeMs) >= 650L) {
-              actedThisTick = true
+            val readyToReturn = tickNow >= session.pendingWebReturnAtMs
+            if (readyToReturn && (tickNow - session.lastActionTimeMs) >= 620L) {
+              session.pendingWebReturnAtMs = 0L
               MultiBotCoordinator.setActiveTurnBotIndex(botIdx)
               performWindowScopedWebReturn(
                 botIdx = botIdx,
@@ -374,7 +387,7 @@ class MultiBotEngine(
                 matchedWin = matchedWin,
                 localSnapshots = localSnapshots + session.latestOcrNodes,
                 rawNodes = localRawNodes,
-                zoneRect = zoneRect,
+                zoneRect = effectiveRect,
                 screenW = screenW,
                 screenH = screenH,
                 perf = perf,
@@ -385,7 +398,9 @@ class MultiBotEngine(
                 stage = session.currentEventStage,
                 windowPackage = AutomationConfig.displayNameForPackage(pkg),
                 isOnInstagramWeb = isOnIgWeb,
-                lastDecision = "Retour Web fenêtre Bot ${botIdx + 1}",
+                lastDecision =
+                  if (tickNow < session.pendingWebReturnAtMs) "Validation IG Web…"
+                  else "Retour Web fenêtre Bot ${botIdx + 1}",
               )
             }
             continue
@@ -395,7 +410,7 @@ class MultiBotEngine(
         val expectedStageArg = if (session.initialStageSynced) session.currentEventStage else null
         val treeDecision =
           if (localSnapshots.isEmpty()) {
-            ScreenDecision.WaitingForScreen("Zone Bot ${botIdx + 1} vide")
+            ScreenDecision.WaitingForScreen("Zone Bot ${botIdx + 1} sans fenêtre")
           } else {
             withContext(workDispatcher) {
               NodeCalibrator.analyzeScreen(
@@ -407,6 +422,7 @@ class MultiBotEngine(
                 preferInstagramLite = false, // 100% Web
                 expectedStage = expectedStageArg,
                 taskType = session.activeTaskType,
+                forceBrowserContext = isBrowserOrWebWindow,
               )
             }
           }
@@ -418,7 +434,6 @@ class MultiBotEngine(
             ocrDecision = ocrDecision,
             isOnPrSocial = isOnPrSocial,
             isOnIgWeb = isOnIgWeb,
-            localSnapshots = localSnapshots,
             ocrNodes = ocrResult?.ocrNodes.orEmpty(),
             session = session,
             zoneW = zoneW,
@@ -449,8 +464,7 @@ class MultiBotEngine(
           val nextDec =
             (finalDecision as? ScreenDecision.WaitAndTapNextTask)
               ?: session.cachedNextDecision
-          if (nextDec != null && !actedThisTick) {
-            actedThisTick = true
+          if (nextDec != null && matchedWin != null) {
             MultiBotCoordinator.setActiveTurnBotIndex(botIdx)
             if (!session.verifiedThisTask && session.hasEnteredInstagramForTask) {
               session.verifiedThisTask = true
@@ -462,11 +476,12 @@ class MultiBotEngine(
             }
             val tappedNext =
               tapInZone(
+                session = session,
                 matchedWin = matchedWin,
                 rawNode = localRawNodes[nextDec.node.id],
                 localX = nextDec.tapX,
                 localY = nextDec.tapY,
-                zoneRect = zoneRect,
+                zoneRect = effectiveRect,
                 screenW = screenW,
                 screenH = screenH,
               )
@@ -479,8 +494,8 @@ class MultiBotEngine(
           continue
         }
 
-        // Execute at most ONE concrete gesture across all bots per tick!
-        if (!actedThisTick && matchedWin != null) {
+        // Each ready bot acts independently in the SAME tick without waiting for other bots' turns!
+        if (matchedWin != null) {
           val executed =
             executeDecisionInZone(
               botIdx = botIdx,
@@ -489,32 +504,39 @@ class MultiBotEngine(
               matchedWin = matchedWin,
               localSnapshots = localSnapshots,
               rawNodes = localRawNodes,
-              zoneRect = zoneRect,
+              zoneRect = effectiveRect,
               screenW = screenW,
               screenH = screenH,
               isOnPrSocial = isOnPrSocial,
               isOnIgWeb = isOnIgWeb,
               perf = perf,
-              humanMode = globalState.humanModeEnabled,
             )
           if (executed) {
-            actedThisTick = true
             MultiBotCoordinator.setActiveTurnBotIndex(botIdx)
+            MultiBotCoordinator.updateBotState(botIdx) {
+              it.copy(lastActionTimeMs = System.currentTimeMillis())
+            }
           }
         }
       }
 
       roundRobinCursor = (roundRobinCursor + 1) % botCount
 
-      val verifiedTotal = config.botStates.sumOf { it.verifiedCount }
+      val latestStates = MultiBotCoordinator.state.value.botStates
+      val verifiedTotal = latestStates.sumOf { it.verifiedCount }
+      val matchedCount = assignedWindows.count { it != null }
+      val summary =
+        latestStates.take(botCount).joinToString(" | ") { st ->
+          "B${st.botIndex + 1}:${shortStageLabel(st.stage)}"
+        }
       AutomationCoordinator.updateDiagnostics(
-        windowPkg = "Multi-Bot ($botCount fen.)",
+        windowPkg = "Multi-Bot ($matchedCount/$botCount fen.)",
         windowCount = allWindows.size,
         nodeCount = verifiedTotal,
-        lastDecision = "Tour Bot ${MultiBotCoordinator.state.value.activeTurnBotIndex + 1}/$botCount",
+        lastDecision = summary,
       )
       AutomationCoordinator.updateTelemetry(
-        "Multi-Bot Web ($botCount zones) • Tour Bot ${MultiBotCoordinator.state.value.activeTurnBotIndex + 1}",
+        "Multi-Bot Web ($matchedCount/$botCount fen.) • $summary",
       )
     } finally {
       if (fullBitmap != null && !fullBitmap.isRecycled) {
@@ -523,12 +545,22 @@ class MultiBotEngine(
     }
   }
 
+  private fun shortStageLabel(stage: TaskEventStage): String =
+    when (stage) {
+      TaskEventStage.SELECT_TASK -> "Liste"
+      TaskEventStage.START_TASK -> "Démarrer"
+      TaskEventStage.OPEN_PROFILE_LINK -> "Lien"
+      TaskEventStage.FOLLOW_PROFILE -> "IG Web"
+      TaskEventStage.RETURN_TO_BROWSER -> "Retour"
+      TaskEventStage.VERIFY_SUBSCRIPTION -> "Vérif"
+      TaskEventStage.POST_VERIFY_AND_NEXT -> "Suivante"
+    }
+
   private fun mergeTreeAndOcrDecisions(
     treeDecision: ScreenDecision,
     ocrDecision: ScreenDecision?,
     isOnPrSocial: Boolean,
     isOnIgWeb: Boolean,
-    localSnapshots: List<UiNodeSnapshot>,
     ocrNodes: List<UiNodeSnapshot>,
     session: BotSession,
     zoneW: Int,
@@ -643,13 +675,15 @@ class MultiBotEngine(
     isOnPrSocial: Boolean,
     isOnIgWeb: Boolean,
     perf: PerformanceProfile,
-    humanMode: Boolean,
   ): Boolean {
     val now = System.currentTimeMillis()
     val kind = decision::class.simpleName.orEmpty()
     val minCooldown =
-      if (kind == session.lastDecisionKind) maxOf(1_300L, perf.sameActionDebounceMs)
-      else maxOf(350L, perf.stepTransitionDelayMs)
+      if (kind == session.lastDecisionKind) {
+        if (session.lastTapWasUnfocused) 480L else maxOf(1_100L, perf.sameActionDebounceMs)
+      } else {
+        maxOf(260L, perf.stepTransitionDelayMs)
+      }
     if (decision !is ScreenDecision.WaitingForScreen && (now - session.lastActionTimeMs) < minCooldown) {
       return false
     }
@@ -661,13 +695,17 @@ class MultiBotEngine(
         val rawBar = rawNodes[urlNode.id] ?: return false
         val ok =
           gestureMutex.withLock {
-            ensureWindowFocus(matchedWin, zoneRect, screenW, screenH)
-            host.pasteUrlIntoNode(rawBar, screenW, screenH)
+            enforceGlobalGestureSpacing()
+            ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
+            val pasted = host.pasteUrlIntoNode(rawBar, screenW, screenH)
+            lastGlobalGestureMs = System.currentTimeMillis()
+            pasted
           }
         if (ok) {
           session.lastUrlNavigateTimeMs = System.currentTimeMillis()
           session.lastActionTimeMs = session.lastUrlNavigateTimeMs
           session.lastDecisionKind = kind
+          session.lastTapWasUnfocused = false
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Navigation pr.social/tasks")
         }
         return ok
@@ -675,13 +713,13 @@ class MultiBotEngine(
 
       is ScreenDecision.TapSubscriptionTask -> {
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.resetPerTask()
           session.activeTaskType = decision.taskType
           session.initialStageSynced = true
           session.currentEventStage = TaskEventStage.START_TASK
-          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 420L
+          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 380L
           session.lastActionTimeMs = System.currentTimeMillis()
           session.lastDecisionKind = kind
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Tâche IG sélectionnée")
@@ -691,12 +729,12 @@ class MultiBotEngine(
 
       is ScreenDecision.TapResumeActiveTask -> {
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.resetPerTask()
           session.activeTaskType = decision.taskType
           session.initialStageSynced = false
-          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 420L
+          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 380L
           session.lastActionTimeMs = System.currentTimeMillis()
           session.lastDecisionKind = kind
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Reprise « Continuer »")
@@ -706,11 +744,11 @@ class MultiBotEngine(
 
       is ScreenDecision.TapOpenOtherTask -> {
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.resetPerTask()
           session.initialStageSynced = false
-          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 420L
+          session.modalOpeningSettlingUntilMs = System.currentTimeMillis() + 380L
           session.lastActionTimeMs = System.currentTimeMillis()
           session.lastDecisionKind = kind
           AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Clic « Ouvrir l'autre tâche »")
@@ -720,7 +758,7 @@ class MultiBotEngine(
 
       is ScreenDecision.TapRetryStartTask -> {
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.startErrorRetryCount++
           session.lastActionTimeMs = System.currentTimeMillis()
@@ -730,10 +768,21 @@ class MultiBotEngine(
       }
 
       is ScreenDecision.TapStartTask -> {
+        if (session.lastStartTapTimeMs > 0L) {
+          val sinceStartMs = now - session.lastStartTapTimeMs
+          if (NodeCalibrator.hasActiveStep4Markers(localSnapshots)) {
+            session.hasConfirmedStartGreyOrStep4 = true
+            return false
+          }
+          val waitWindow = if (session.lastTapWasUnfocused) 650L else 3_200L
+          if (sinceStartMs < waitWindow) {
+            return false
+          }
+        }
         val detectedType =
           NodeCalibrator.detectModalTaskType(localSnapshots + session.latestOcrNodes) ?: session.activeTaskType
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.resetPerTask()
           session.activeTaskType = detectedType
@@ -753,9 +802,9 @@ class MultiBotEngine(
       }
 
       is ScreenDecision.TapProfileLink -> {
-        if ((now - session.lastLinkTapTimeMs) < 2_400L) return false
+        if ((now - session.lastLinkTapTimeMs) < 2_200L) return false
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.activeTargetHandle = decision.targetHandle ?: session.activeTargetHandle
           if (session.pendingRewardUsd <= 0.0 && decision.rewardUsd != null) {
@@ -773,14 +822,38 @@ class MultiBotEngine(
       }
 
       is ScreenDecision.TapOpenInInstagramPrompt -> {
-        // Multi-Bot is 100% Web: avoid opening external IG app if a browser prompt offers "Annuler", else continue
+        // Multi-Bot is 100% Web: stay in the floating browser if a dialog asks to leave Brave/Chrome.
+        val cancelStayNode =
+          (localSnapshots + session.latestOcrNodes).firstOrNull { node ->
+            val l = NodeCalibrator.normalize(node.text ?: node.contentDescription)
+            l == "annuler" || l == "cancel" || l == "rester" || l == "continuer sur le web" || l == "non"
+          }
+        if (cancelStayNode != null) {
+          val ok =
+            tapInZone(
+              session = session,
+              matchedWin = matchedWin,
+              rawNode = rawNodes[cancelStayNode.id],
+              localX = cancelStayNode.bounds.centerX,
+              localY = cancelStayNode.bounds.centerY,
+              zoneRect = zoneRect,
+              screenW = screenW,
+              screenH = screenH,
+            )
+          if (ok) {
+            session.lastActionTimeMs = System.currentTimeMillis()
+            session.lastDecisionKind = kind
+            AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] → Maintien dans le navigateur Web")
+          }
+          return ok
+        }
         return false
       }
 
       is ScreenDecision.TapFollowButton -> {
         if (isOnPrSocial) return false
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.followTapAttempts++
           session.lastFollowTapTimeMs = System.currentTimeMillis()
@@ -802,29 +875,20 @@ class MultiBotEngine(
         session.initialStageSynced = true
         session.currentEventStage = TaskEventStage.RETURN_TO_BROWSER
         session.followReturnAttempts = 0
+        // Non-blocking return timer so the other bots continue working without waiting!
+        session.pendingWebReturnAtMs = System.currentTimeMillis() + maxOf(650L, perf.postVerifyFollowDelayMs * 2L)
+        session.lastStageProgressMs = System.currentTimeMillis()
         AutomationCoordinator.log(
           LogLevel.SUCCESS,
           "[Bot ${botIdx + 1}] ✓ Suivi Web confirmé (${decision.matchedLabel})",
         )
-        delay(maxOf(700L, perf.postVerifyFollowDelayMs * 2L))
-        performWindowScopedWebReturn(
-          botIdx = botIdx,
-          session = session,
-          matchedWin = matchedWin,
-          localSnapshots = localSnapshots + session.latestOcrNodes,
-          rawNodes = rawNodes,
-          zoneRect = zoneRect,
-          screenW = screenW,
-          screenH = screenH,
-          perf = perf,
-        )
-        return true
+        return false
       }
 
       is ScreenDecision.ScrollToFindLikeHeart -> {
         if (isOnPrSocial) return false
-        if ((now - session.lastLikeScrollTimeMs) < 1_300L) return false
-        val ok = swipeInsideZone(matchedWin, zoneRect, screenW, screenH, swipeUp = session.likeScrollAttempts < 5)
+        if ((now - session.lastLikeScrollTimeMs) < 1_200L) return false
+        val ok = swipeInsideZone(session, matchedWin, zoneRect, screenW, screenH, swipeUp = session.likeScrollAttempts < 5)
         if (ok) {
           session.likeScrollAttempts++
           session.lastLikeScrollTimeMs = System.currentTimeMillis()
@@ -837,7 +901,7 @@ class MultiBotEngine(
       is ScreenDecision.TapLikeButton -> {
         if (isOnPrSocial) return false
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.likeTapAttempts++
           session.lastLikeTapX = decision.tapX
@@ -860,20 +924,11 @@ class MultiBotEngine(
         session.initialStageSynced = true
         session.currentEventStage = TaskEventStage.RETURN_TO_BROWSER
         session.followReturnAttempts = 0
+        // Non-blocking return timer so the other bots continue working without waiting!
+        session.pendingWebReturnAtMs = System.currentTimeMillis() + maxOf(650L, perf.postVerifyFollowDelayMs * 2L)
+        session.lastStageProgressMs = System.currentTimeMillis()
         AutomationCoordinator.log(LogLevel.SUCCESS, "[Bot ${botIdx + 1}] ✓ J'aime Web confirmé")
-        delay(maxOf(700L, perf.postVerifyFollowDelayMs * 2L))
-        performWindowScopedWebReturn(
-          botIdx = botIdx,
-          session = session,
-          matchedWin = matchedWin,
-          localSnapshots = localSnapshots + session.latestOcrNodes,
-          rawNodes = rawNodes,
-          zoneRect = zoneRect,
-          screenW = screenW,
-          screenH = screenH,
-          perf = perf,
-        )
-        return true
+        return false
       }
 
       is ScreenDecision.TapVerifySubscription -> {
@@ -883,7 +938,7 @@ class MultiBotEngine(
           return false
         }
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           session.verifyTapRetries++
           session.hasClickedVerifyForTask = true
@@ -905,7 +960,7 @@ class MultiBotEngine(
 
       is ScreenDecision.TapNextTaskImmediate -> {
         val ok =
-          tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+          tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
         if (ok) {
           MultiBotCoordinator.recordBotSkipped(botIdx)
           session.resetPerTask()
@@ -916,14 +971,14 @@ class MultiBotEngine(
       }
 
       is ScreenDecision.TapKeepTask -> {
-        return tapInZone(matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+        return tapInZone(session, matchedWin, rawNodes[decision.node.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
       }
 
       is ScreenDecision.DismissWrongTaskModal -> {
         val closeNode = decision.node
         val ok =
           if (closeNode != null) {
-            tapInZone(matchedWin, rawNodes[closeNode.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
+            tapInZone(session, matchedWin, rawNodes[closeNode.id], decision.tapX, decision.tapY, zoneRect, screenW, screenH)
           } else {
             false
           }
@@ -951,7 +1006,7 @@ class MultiBotEngine(
           isOnPrSocial &&
           !NodeCalibrator.hasPrSocialModalMarkers(localSnapshots)
         ) {
-          val ok = swipeInsideZone(matchedWin, zoneRect, screenW, screenH, swipeUp = session.selectScrollSwipeCount % 2 == 0)
+          val ok = swipeInsideZone(session, matchedWin, zoneRect, screenW, screenH, swipeUp = session.selectScrollSwipeCount % 2 == 0)
           if (ok) {
             session.selectScrollSwipeCount++
             session.lastSwipeUpTimeMs = System.currentTimeMillis()
@@ -959,7 +1014,7 @@ class MultiBotEngine(
           }
           return ok
         }
-        if (stallMs >= 26_000L && session.currentEventStage != TaskEventStage.SELECT_TASK) {
+        if (stallMs >= 22_000L && session.currentEventStage != TaskEventStage.SELECT_TASK) {
           session.initialStageSynced = false
           session.currentEventStage = TaskEventStage.SELECT_TASK
           session.lastStageProgressMs = now
@@ -985,11 +1040,29 @@ class MultiBotEngine(
     val ok =
       gestureMutex.withLock {
         enforceGlobalGestureSpacing()
-        if (matchedWin != null) {
-          ensureWindowFocus(matchedWin, zoneRect, screenW, screenH)
-        }
+        val backBtn = findZoneToolbarBackButton(localSnapshots, zoneRect.height())
         when {
-          attempt <= 2 -> {
+          // Prefer clicking the browser window's own Back button first (works without needing global focus)
+          attempt == 1 && backBtn != null -> {
+            val rawBtn = rawNodes[backBtn.id]
+            val nodeOk = host.performNodeClick(rawBtn)
+            val clicked =
+              if (nodeOk) {
+                true
+              } else {
+                val absX = (zoneRect.left + backBtn.bounds.centerX).coerceIn(zoneRect.left + 4, zoneRect.right - 4)
+                val absY = (zoneRect.top + backBtn.bounds.centerY).coerceIn(zoneRect.top + 4, zoneRect.bottom - 4)
+                host.dispatchTapAndAwait(absX, absY, screenW, screenH)
+              }
+            if (clicked) {
+              AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] ← Retour fenêtre navigateur")
+            }
+            clicked
+          }
+          attempt <= 3 -> {
+            if (matchedWin != null) {
+              ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
+            }
             val backed = host.performGlobalBack()
             if (backed) {
               AutomationCoordinator.log(
@@ -999,23 +1072,12 @@ class MultiBotEngine(
             }
             backed
           }
-          attempt == 3 -> {
-            val backBtn = findZoneToolbarBackButton(localSnapshots, zoneRect.height())
-            if (backBtn != null) {
-              val absX = (zoneRect.left + backBtn.bounds.centerX).coerceIn(zoneRect.left + 4, zoneRect.right - 4)
-              val absY = (zoneRect.top + backBtn.bounds.centerY).coerceIn(zoneRect.top + 4, zoneRect.bottom - 4)
-              val clicked = host.performNodeClick(rawNodes[backBtn.id]) || host.dispatchTapRaw(absX, absY, screenW, screenH)
-              if (clicked) {
-                AutomationCoordinator.log(LogLevel.INFO, "[Bot ${botIdx + 1}] ← Clic bouton Retour navigateur")
-              }
-              clicked
-            } else {
-              host.performGlobalBack()
-            }
-          }
           else -> {
             val urlBar = findZoneUrlBarNode(localSnapshots, zoneRect.height())
             val rawBar = urlBar?.let { rawNodes[it.id] }
+            if (matchedWin != null) {
+              ensureWindowFocusForNonTap(matchedWin, zoneRect, screenW, screenH)
+            }
             if (rawBar != null && host.pasteUrlIntoNode(rawBar, screenW, screenH)) {
               AutomationCoordinator.log(
                 LogLevel.WARNING,
@@ -1035,28 +1097,34 @@ class MultiBotEngine(
     }
   }
 
-  private suspend fun ensureWindowFocus(
+  private suspend fun ensureWindowFocusForNonTap(
     matchedWin: WindowCandidate,
     zoneRect: Rect,
     screenW: Int,
     screenH: Int,
   ) {
     if (matchedWin.isFocused) return
-    // Tap a safe neutral spot near top-left header margin away from back/close buttons so Android shifts focus to this window
-    val focusX = (zoneRect.left + (zoneRect.width() * 0.14f).toInt()).coerceIn(4, screenW - 4)
-    val focusY = (zoneRect.top + (zoneRect.height() * 0.024f).toInt().coerceAtLeast(10)).coerceIn(4, screenH - 4)
-    host.dispatchTapRaw(focusX, focusY, screenW, screenH, durationOverrideMs = 35L)
-    delay(175L)
+    val actionFocused = runCatching { matchedWin.root.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
+    if (actionFocused) {
+      delay(80L)
+      return
+    }
+    // Safe neutral margin on the right edge inside WebView body, NEVER near the top caption / Back button!
+    val focusX = (zoneRect.right - 12).coerceIn(zoneRect.left + 8, screenW - 4)
+    val focusY = (zoneRect.top + (zoneRect.height() * 0.48f).toInt()).coerceIn(zoneRect.top + 80, screenH - 40)
+    host.dispatchTapAndAwait(focusX, focusY, screenW, screenH, durationOverrideMs = 35L)
+    delay(90L)
   }
 
   private suspend fun enforceGlobalGestureSpacing() {
     val elapsed = System.currentTimeMillis() - lastGlobalGestureMs
-    if (elapsed in 0L..115L) {
-      delay(120L - elapsed)
+    if (elapsed in 0L..60L) {
+      delay(65L - elapsed)
     }
   }
 
   private suspend fun tapInZone(
+    session: BotSession,
     matchedWin: WindowCandidate?,
     rawNode: AccessibilityNodeInfo?,
     localX: Int,
@@ -1067,23 +1135,30 @@ class MultiBotEngine(
   ): Boolean {
     val absX = (zoneRect.left + localX).coerceIn(zoneRect.left + 4, (zoneRect.right - 4).coerceAtLeast(zoneRect.left + 4))
     val absY = (zoneRect.top + localY).coerceIn(zoneRect.top + 4, (zoneRect.bottom - 4).coerceAtLeast(zoneRect.top + 4))
-    return gestureMutex.withLock {
-      enforceGlobalGestureSpacing()
-      if (matchedWin != null) {
-        ensureWindowFocus(matchedWin, zoneRect, screenW, screenH)
-      }
-      val clicked =
-        if (absX > 0 && absX < screenW && absY > 0 && absY < screenH) {
-          host.dispatchTapRaw(absX, absY, screenW, screenH) || host.performNodeClick(rawNode)
-        } else {
-          host.performNodeClick(rawNode)
+    val wasUnfocused = matchedWin != null && !matchedWin.isFocused
+    val tapped =
+      gestureMutex.withLock {
+        enforceGlobalGestureSpacing()
+        if (wasUnfocused) {
+          runCatching { matchedWin?.root?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
         }
-      lastGlobalGestureMs = System.currentTimeMillis()
-      clicked
+        val clicked =
+          if (absX in 1 until screenW && absY in 1 until screenH) {
+            host.dispatchTapAndAwait(absX, absY, screenW, screenH) || host.performNodeClick(rawNode)
+          } else {
+            host.performNodeClick(rawNode)
+          }
+        lastGlobalGestureMs = System.currentTimeMillis()
+        clicked
+      }
+    if (tapped) {
+      session.lastTapWasUnfocused = wasUnfocused
     }
+    return tapped
   }
 
   private suspend fun swipeInsideZone(
+    session: BotSession,
     matchedWin: WindowCandidate?,
     zoneRect: Rect,
     screenW: Int,
@@ -1095,15 +1170,21 @@ class MultiBotEngine(
     val yLow = (zoneRect.top + (zoneRect.height() * 0.70f).toInt()).coerceIn(8, screenH - 8)
     val startY = if (swipeUp) yLow else yHigh
     val endY = if (swipeUp) yHigh else yLow
-    return gestureMutex.withLock {
-      enforceGlobalGestureSpacing()
-      if (matchedWin != null) {
-        ensureWindowFocus(matchedWin, zoneRect, screenW, screenH)
+    val wasUnfocused = matchedWin != null && !matchedWin.isFocused
+    val swiped =
+      gestureMutex.withLock {
+        enforceGlobalGestureSpacing()
+        if (wasUnfocused) {
+          runCatching { matchedWin?.root?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        }
+        val ok = host.dispatchSwipeAndAwait(cx, startY, cx, endY, 260L)
+        lastGlobalGestureMs = System.currentTimeMillis()
+        ok
       }
-      val ok = host.dispatchSwipeRaw(cx, startY, cx, endY, 260L)
-      lastGlobalGestureMs = System.currentTimeMillis()
-      ok
+    if (swiped) {
+      session.lastTapWasUnfocused = wasUnfocused
     }
+    return swiped
   }
 
   private fun cropBitmapToZone(full: Bitmap, zoneRect: Rect): Bitmap? {
@@ -1132,6 +1213,65 @@ class MultiBotEngine(
       val bottom = minOf(a.bottom, b.bottom)
       if (right <= left || bottom <= top) return 0L
       return (right - left).toLong() * (bottom - top).toLong()
+    }
+
+    fun assignWindowsToZones(
+      windows: List<WindowCandidate>,
+      zoneRects: List<Rect>,
+    ): List<WindowCandidate?> {
+      val candidates =
+        windows.map {
+          NodeBounds(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom) to it.packageName
+        }
+      val zones = zoneRects.map { NodeBounds(it.left, it.top, it.right, it.bottom) }
+      val indices = assignWindowIndicesToZones(candidates, zones)
+      return indices.map { idx -> idx?.let { windows[it] } }
+    }
+
+    fun assignWindowIndicesToZones(
+      candidates: List<Pair<NodeBounds, String>>,
+      zones: List<NodeBounds>,
+    ): List<Int?> {
+      if (candidates.isEmpty() || zones.isEmpty()) return List(zones.size) { null }
+      data class PairScore(val zoneIdx: Int, val winIdx: Int, val score: Long)
+
+      val pairs = mutableListOf<PairScore>()
+      for (zIdx in zones.indices) {
+        val zoneBounds = zones[zIdx]
+        val zoneArea = (zoneBounds.width.toLong() * zoneBounds.height.toLong()).coerceAtLeast(1L)
+        for (wIdx in candidates.indices) {
+          val (winBounds, pkg) = candidates[wIdx]
+          val area = computeIntersectionAreaBounds(winBounds, zoneBounds)
+          if (area <= 0L) continue
+          val winArea = (winBounds.width.toLong() * winBounds.height.toLong()).coerceAtLeast(1L)
+          val overlapPct = (area * 100L) / minOf(zoneArea, winArea)
+          if (overlapPct < 20L) continue
+
+          val zoneCenterInside =
+            zoneBounds.centerX in winBounds.left..winBounds.right &&
+              zoneBounds.centerY in winBounds.top..winBounds.bottom
+          val winCenterInside =
+            winBounds.centerX in zoneBounds.left..zoneBounds.right &&
+              winBounds.centerY in zoneBounds.top..zoneBounds.bottom
+          val browserBonus =
+            if (AutomationConfig.isBrowserPackage(pkg)) 80_000L
+            else if (pkg in AutomationConfig.INSTAGRAM_PACKAGES) 40_000L
+            else 0L
+          val centerBonus = (if (zoneCenterInside) 250_000L else 0L) + (if (winCenterInside) 250_000L else 0L)
+          pairs.add(PairScore(zIdx, wIdx, area + browserBonus + centerBonus))
+        }
+      }
+
+      val result = MutableList<Int?>(zones.size) { null }
+      val usedZones = mutableSetOf<Int>()
+      val usedWins = mutableSetOf<Int>()
+      for (pair in pairs.sortedByDescending { it.score }) {
+        if (pair.zoneIdx in usedZones || pair.winIdx in usedWins) continue
+        result[pair.zoneIdx] = pair.winIdx
+        usedZones.add(pair.zoneIdx)
+        usedWins.add(pair.winIdx)
+      }
+      return result
     }
 
     fun findBestMatchingWindow(
@@ -1165,7 +1305,7 @@ class MultiBotEngine(
         .maxByOrNull { idx ->
           val (winBounds, pkg) = candidates[idx]
           val area = computeIntersectionAreaBounds(winBounds, zoneBounds)
-          val browserBonus = if (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) 50_000L else 0L
+          val browserBonus = if (AutomationConfig.isBrowserPackage(pkg)) 50_000L else 0L
           area + browserBonus
         }
     }

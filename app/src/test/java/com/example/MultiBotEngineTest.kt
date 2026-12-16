@@ -122,4 +122,64 @@ class MultiBotEngineTest {
     assertNotNull(foundBackBtn)
     assertEquals(3, foundBackBtn!!.id)
   }
+
+  @Test
+  fun `assignWindowIndicesToZones assigns distinct windows even when zones slightly overlap`() {
+    val candidates =
+      listOf(
+        NodeBounds(0, 0, 1080, 2400) to "com.google.android.apps.nexuslauncher",
+        NodeBounds(0, 110, 535, 1340) to AutomationConfig.BRAVE_PACKAGE,
+        NodeBounds(525, 110, 1075, 1520) to "com.brave.browsep",
+      )
+    val zones =
+      listOf(
+        NodeBounds(10, 120, 560, 1320),
+        NodeBounds(500, 120, 1070, 1500),
+      )
+
+    val assigned = MultiBotEngine.assignWindowIndicesToZones(candidates, zones)
+    assertEquals(2, assigned.size)
+    assertEquals(1, assigned[0])
+    assertEquals(2, assigned[1])
+  }
+
+  @Test
+  fun `isBrowserPackage recognizes cloned browsers and excludes Instagram`() {
+    assertTrue(AutomationConfig.isBrowserPackage(AutomationConfig.BRAVE_PACKAGE))
+    assertTrue(AutomationConfig.isBrowserPackage("com.brave.browsep"))
+    assertTrue(AutomationConfig.isBrowserPackage("com.chrome.clone"))
+    assertTrue(AutomationConfig.isBrowserPackage("com.opera.browser"))
+    assertTrue(!AutomationConfig.isBrowserPackage(AutomationConfig.INSTAGRAM_PACKAGE))
+    assertTrue(!AutomationConfig.isBrowserPackage(AutomationConfig.INSTAGRAM_LITE_PACKAGE))
+  }
+
+  @Test
+  fun `analyzeScreen finds bottom-hugging Commencer button inside cloned browser floating window`() {
+    val zoneW = 540
+    val zoneH = 1200
+    val nodes =
+      listOf(
+        snapshot(1, text = "pr.social/tasks", viewId = "com.brave.browsep:id/url_bar", left = 80, top = 70, right = 420, bottom = 120),
+        snapshot(2, text = "Abonnement sur Instagram", left = 30, top = 340, right = 380, bottom = 390),
+        snapshot(3, text = "@btaylorambassador", left = 30, top = 395, right = 320, bottom = 435),
+        snapshot(4, text = "Le lien apparaît une fois la tâche commencée.", left = 30, top = 660, right = 500, bottom = 710),
+        snapshot(5, text = "Confirmez votre abonnement", left = 30, top = 800, right = 460, bottom = 845),
+        snapshot(6, text = "Commencer · $0.0022", left = 20, top = 1105, right = 520, bottom = 1200),
+      )
+
+    val decision =
+      com.example.automation.NodeCalibrator.analyzeScreen(
+        packageName = "com.brave.browsep",
+        nodes = nodes,
+        screenWidth = zoneW,
+        screenHeight = zoneH,
+        hasFollowedCurrentTask = false,
+        forceBrowserContext = true,
+      )
+
+    assertTrue(
+      "Expected TapStartTask for bottom-hugging Commencer button, got $decision",
+      decision is com.example.automation.ScreenDecision.TapStartTask,
+    )
+  }
 }

@@ -17,6 +17,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlin.coroutines.resume
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -30,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -213,7 +215,7 @@ class TaskPilotAccessibilityService :
             override fun getAllAppWindows(): List<WindowCandidate> {
               val all = runCatching { windows }.getOrNull().orEmpty()
               return all.mapNotNull { win ->
-                if (win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return@mapNotNull null
+                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
                 val root = runCatching { win.root }.getOrNull() ?: return@mapNotNull null
                 val pkg = runCatching { root.packageName?.toString() }.getOrNull().orEmpty()
                 if (
@@ -261,29 +263,45 @@ class TaskPilotAccessibilityService :
               )
             }
 
-            override fun dispatchTapRaw(
+            override suspend fun dispatchTapAndAwait(
               absX: Int,
               absY: Int,
               screenW: Int,
               screenH: Int,
               durationOverrideMs: Long?,
-            ): Boolean = dispatchTap(absX, absY, screenW, screenH, durationOverrideMs)
+            ): Boolean {
+              val curState = AutomationCoordinator.state.value
+              val humanMode = curState.humanModeEnabled
+              val perf = curState.performanceProfile
+              val maxJitterX = (screenW * 0.004f).toInt().coerceIn(1, 5)
+              val maxJitterY = (screenH * 0.002f).toInt().coerceIn(1, 3)
+              val jitterX = if (humanMode) Random.nextInt(-maxJitterX, maxJitterX + 1) else 0
+              val jitterY = if (humanMode) Random.nextInt(-maxJitterY, maxJitterY + 1) else 0
+              val clampedX = (absX + jitterX).coerceIn(2, (screenW - 2).coerceAtLeast(2))
+              val clampedY = (absY + jitterY).coerceIn(2, (screenH - 2).coerceAtLeast(2))
+              val path = Path().apply { moveTo(clampedX.toFloat(), clampedY.toFloat()) }
+              val strokeDurationMs = (durationOverrideMs ?: perf.tapGestureDurationMs).coerceAtLeast(35L)
+              val stroke = GestureDescription.StrokeDescription(path, 0L, strokeDurationMs)
+              val gesture = GestureDescription.Builder().addStroke(stroke).build()
+              return dispatchGestureAndAwait(gesture, timeoutMs = strokeDurationMs + 350L)
+            }
 
-            override fun dispatchSwipeRaw(
+            override suspend fun dispatchSwipeAndAwait(
               startX: Int,
               startY: Int,
               endX: Int,
               endY: Int,
               durationMs: Long,
             ): Boolean {
+              val safeDuration = durationMs.coerceAtLeast(80L)
               val path =
                 Path().apply {
                   moveTo(startX.toFloat(), startY.toFloat())
                   lineTo(endX.toFloat(), endY.toFloat())
                 }
-              val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(80L))
+              val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
               val gesture = GestureDescription.Builder().addStroke(stroke).build()
-              return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+              return dispatchGestureAndAwait(gesture, timeoutMs = safeDuration + 400L)
             }
 
             override fun performNodeClick(rawNode: AccessibilityNodeInfo?): Boolean =
@@ -3209,6 +3227,30 @@ class TaskPilotAccessibilityService :
         }
       }
     return runCatching { dispatchGesture(gesture, callback, null) }.getOrDefault(false)
+  }
+
+  private suspend fun dispatchGestureAndAwait(
+    gesture: GestureDescription,
+    timeoutMs: Long,
+  ): Boolean {
+    return withTimeoutOrNull(timeoutMs) {
+      suspendCancellableCoroutine { cont ->
+        val callback =
+          object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+              if (cont.isActive) cont.resume(true)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+              if (cont.isActive) cont.resume(false)
+            }
+          }
+        val started = runCatching { dispatchGesture(gesture, callback, null) }.getOrDefault(false)
+        if (!started && cont.isActive) {
+          cont.resume(false)
+        }
+      }
+    } ?: false
   }
 
   private fun performDoubleTap(x: Int, y: Int, screenW: Int, screenH: Int): Boolean {

@@ -30,6 +30,29 @@ object AutomationConfig {
   val SUPPORTED_BROWSER_PACKAGES =
     (CHROME_VARIANTS + BRAVE_VARIANTS + listOf("com.microsoft.emmx", "org.mozilla.firefox")).toSet()
 
+  fun isBrowserPackage(packageName: String?): Boolean {
+    if (packageName.isNullOrBlank()) return false
+    if (packageName in SUPPORTED_BROWSER_PACKAGES) return true
+    if (packageName in INSTAGRAM_PACKAGES) return false
+    val lower = packageName.lowercase()
+    return lower.contains("brave") ||
+      lower.contains("chrome") ||
+      lower.contains("chromium") ||
+      lower.contains("firefox") ||
+      lower.contains("mozilla") ||
+      lower.contains("emmx") ||
+      lower.contains("edge") ||
+      lower.contains("opera") ||
+      lower.contains("vivaldi") ||
+      lower.contains("kiwi") ||
+      lower.contains("duckduckgo") ||
+      lower.contains("sbrowser") ||
+      lower.contains("bromite") ||
+      lower.contains("cromite") ||
+      lower.contains("browser") ||
+      lower.contains("whale")
+  }
+
   const val DEFAULT_MAX_LOOPS_PER_CYCLE = 50
   const val COOLDOWN_DURATION_MS = 35L * 60L * 1000L // 35 minutes
   const val POST_VERIFY_WAIT_MS = 4_500L // ~4.5 seconds post-verify wait
@@ -74,11 +97,11 @@ object AutomationConfig {
   }
 
   fun displayNameForPackage(packageName: String?): String =
-    when (packageName) {
-      in BRAVE_VARIANTS -> "Brave"
-      in CHROME_VARIANTS -> "Chrome"
-      INSTAGRAM_LITE_PACKAGE -> "Instagram Lite"
-      INSTAGRAM_PACKAGE -> "Instagram"
+    when {
+      packageName in BRAVE_VARIANTS || packageName?.contains("brave", ignoreCase = true) == true -> "Brave"
+      packageName in CHROME_VARIANTS || packageName?.contains("chrome", ignoreCase = true) == true -> "Chrome"
+      packageName == INSTAGRAM_LITE_PACKAGE -> "Instagram Lite"
+      packageName == INSTAGRAM_PACKAGE -> "Instagram"
       else -> "Navigateur"
     }
 

@@ -158,6 +158,7 @@ object NodeCalibrator {
     preferInstagramLite: Boolean = false,
     expectedStage: TaskEventStage? = null,
     taskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
+    forceBrowserContext: Boolean = false,
   ): ScreenDecision {
     val strictVisible =
       nodes.filter {
@@ -170,7 +171,7 @@ object NodeCalibrator {
       }
 
     val isBrowserPackageOrUnknown =
-      packageName in AutomationConfig.SUPPORTED_BROWSER_PACKAGES || packageName.isBlank()
+      forceBrowserContext || AutomationConfig.isBrowserPackage(packageName) || packageName.isBlank()
 
     val hasViewportBodyContentInStrict =
       strictVisible.any { node ->
@@ -233,7 +234,7 @@ object NodeCalibrator {
     val hasPrModal = hasPrSocialModalMarkers(visibleNodes)
 
     val inInstagramBrowserTab =
-      (packageName in AutomationConfig.SUPPORTED_BROWSER_PACKAGES || packageName.isBlank()) &&
+      (forceBrowserContext || AutomationConfig.isBrowserPackage(packageName) || packageName.isBlank()) &&
         !hasPrModal &&
         visibleNodes.any {
           val t = it.normalizedText()
@@ -337,7 +338,8 @@ object NodeCalibrator {
     }
 
     val isBrowser =
-      packageName in AutomationConfig.SUPPORTED_BROWSER_PACKAGES ||
+      forceBrowserContext ||
+        AutomationConfig.isBrowserPackage(packageName) ||
         hasPrModal ||
         visibleNodes.any {
           val id = it.viewIdResourceName.orEmpty()
@@ -2275,8 +2277,8 @@ object NodeCalibrator {
           !isCompoundCancelWrapper &&
           matcher(label) &&
           node.bounds.top >= (screenHeight * 0.34f).toInt() &&
-          node.bounds.bottom <= (screenHeight * 0.992f).toInt() &&
-          node.bounds.centerY <= (screenHeight * 0.985f).toInt() &&
+          node.bounds.bottom <= screenHeight + 4 &&
+          node.bounds.centerY <= (screenHeight * 0.990f).toInt() &&
           node.bounds.height in minLineHeight..maxButtonContainerHeight
       }
       .mapNotNull { matched ->
@@ -2954,7 +2956,7 @@ object NodeCalibrator {
         packageName == "com.android.intentresolver" ||
         packageName == "com.huawei.android.internal.app" ||
         packageName == "com.miui.resolver"
-    val isBrowser = packageName in AutomationConfig.SUPPORTED_BROWSER_PACKAGES
+    val isBrowser = AutomationConfig.isBrowserPackage(packageName)
 
     val hasExplicitLeaveBrowserDialog =
       nodes.any {

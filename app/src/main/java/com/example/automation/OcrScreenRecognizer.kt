@@ -147,6 +147,8 @@ class OcrScreenRecognizer {
     ignoreOverlayRect: Rect? = null,
     expectedStage: TaskEventStage? = null,
     allowTopEdge: Boolean = false,
+    useCalibrationCache: Boolean = true,
+    forceBrowserContext: Boolean = false,
     onOcrError: ((String) -> Unit)? = null,
   ): OcrAnalysisResult? {
     if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
@@ -224,6 +226,8 @@ class OcrScreenRecognizer {
         pixelScanStridePx = stride,
         ignoreRect = paddedIgnore,
         expectedStage = expectedStage,
+        useCalibrationCache = useCalibrationCache,
+        forceBrowserContext = forceBrowserContext,
       )
     return OcrAnalysisResult(
       decision = decision,
@@ -505,7 +509,7 @@ class OcrScreenRecognizer {
     val w = bitmap.width
     val h = bitmap.height
     val startY = (h * 0.54f).toInt()
-    val endY = (h * 0.985f).toInt()
+    val endY = (h * 0.994f).toInt()
     val sampleXs =
       intArrayOf(
         (w * 0.20f).toInt(),
@@ -819,6 +823,8 @@ class OcrScreenRecognizer {
     pixelScanStridePx: Int,
     ignoreRect: Rect?,
     expectedStage: TaskEventStage? = null,
+    useCalibrationCache: Boolean = true,
+    forceBrowserContext: Boolean = false,
   ): Pair<ScreenDecision, Int?> {
     // 1. Primary calibrated analysis on OCR text lines
     val textDecision =
@@ -831,6 +837,7 @@ class OcrScreenRecognizer {
         preferInstagramLite = preferInstagramLite,
         expectedStage = expectedStage,
         taskType = taskType,
+        forceBrowserContext = forceBrowserContext,
       )
 
     val hasPrSocialModal = NodeCalibrator.hasPrSocialModalMarkers(ocrNodes)
@@ -1164,9 +1171,10 @@ class OcrScreenRecognizer {
           (NodeCalibrator.hasVerificationSubmittedMarkers(ocrNodes) ||
             allText.contains("ouvrir « mes tâches") ||
             (allText.contains("mes tâches") && allText.contains("tâche suivante")) ||
-            (CalibrationCache.matchesOrangeBand(CalibrationCache.nextTaskButton, centeredY, screenHeight) &&
+            (useCalibrationCache &&
+              CalibrationCache.matchesOrangeBand(CalibrationCache.nextTaskButton, centeredY, screenHeight) &&
               allText.contains("vérification"))) -> {
-          CalibrationCache.recordCacheHit()
+          if (useCalibrationCache) CalibrationCache.recordCacheHit()
           val confirmed = !NodeCalibrator.hasTaskFailedOrUnavailableMarkers(ocrNodes)
           return ScreenDecision.WaitAndTapNextTask(
             node = synthButton,
@@ -1177,7 +1185,8 @@ class OcrScreenRecognizer {
         }
 
         hasStep4Markers ||
-          (hasFollowedCurrentTask &&
+          (useCalibrationCache &&
+            hasFollowedCurrentTask &&
             !hasStep3Markers &&
             CalibrationCache.matchesOrangeBand(CalibrationCache.verifyButton, centeredY, screenHeight) &&
             allText.contains("annuler")) -> {
@@ -1211,7 +1220,7 @@ class OcrScreenRecognizer {
             return ScreenDecision.WaitingForScreen("Attente du lien Instagram…") to orangeBand.centerY
           }
           if (hasFollowedCurrentTask && allowVerifyStage) {
-            if (CalibrationCache.matchesOrangeBand(CalibrationCache.verifyButton, centeredY, screenHeight)) {
+            if (useCalibrationCache && CalibrationCache.matchesOrangeBand(CalibrationCache.verifyButton, centeredY, screenHeight)) {
               CalibrationCache.recordCacheHit()
             }
             return ScreenDecision.TapVerifySubscription(
@@ -1234,9 +1243,9 @@ class OcrScreenRecognizer {
           !hasStartCountdown &&
           (hasStep3Markers ||
             (!hasFollowedCurrentTask &&
-              CalibrationCache.matchesOrangeBand(CalibrationCache.startButton, centeredY, screenHeight) &&
+              (!useCalibrationCache || CalibrationCache.matchesOrangeBand(CalibrationCache.startButton, centeredY, screenHeight)) &&
               (allText.contains("récompense") || allText.contains("places")))) -> {
-          if (CalibrationCache.matchesOrangeBand(CalibrationCache.startButton, centeredY, screenHeight)) {
+          if (useCalibrationCache && CalibrationCache.matchesOrangeBand(CalibrationCache.startButton, centeredY, screenHeight)) {
             CalibrationCache.recordCacheHit()
           }
           return ScreenDecision.TapStartTask(synthButton, centeredX, centeredY, targetHandle, rewardUsd) to orangeBand.centerY
