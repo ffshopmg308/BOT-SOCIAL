@@ -2,6 +2,9 @@ name: Build PR BOT Release APK
 
 on:
   push:
+    branches:
+      - 'main'
+      - 'master'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -122,7 +125,6 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest \
             --tests "com.example.NodeCalibratorTest" \
-            --tests "com.example.MultiBotEngineTest" \
             --tests "com.example.PerformanceEngineTest" \
             --tests "com.example.ExampleUnitTest" \
             --no-daemon \

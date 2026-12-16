@@ -51,6 +51,14 @@ object AutomationCoordinator {
     repository = repo
     scope.launch {
       val saved = repo.settingsFlow.first()
+      val nextOpenCount = saved.appOpenCount + 1
+      repo.incrementAppOpenCount(nextOpenCount)
+      val now = System.currentTimeMillis()
+      val cooldownElapsed = (now - saved.lastDonationPopupAtMs) >= 6L * 60L * 60L * 1000L
+      val triggerOnLaunch =
+        !_state.value.isRunning &&
+          ((nextOpenCount == 2 && saved.lastDonationPopupAtMs == 0L) ||
+            (nextOpenCount >= 3 && nextOpenCount % 3 == 0 && cooldownElapsed))
       _state.update {
         it.copy(
           verifiedCount = saved.verifiedCount,
@@ -67,6 +75,8 @@ object AutomationCoordinator {
           navigationReturnMode = saved.navigationReturnMode,
           powerLevelPercent = saved.powerLevelPercent,
           fastDetectionBoost = saved.fastDetectionBoost,
+          lastDonationPopupAtMs = saved.lastDonationPopupAtMs,
+          shouldShowDonationPopup = triggerOnLaunch,
         )
       }
     }
@@ -261,8 +271,13 @@ object AutomationCoordinator {
   }
 
   fun stopAutomation() {
-    _state.update {
-      it.copy(
+    val now = System.currentTimeMillis()
+    _state.update { cur ->
+      val canPopAfterTasks =
+        cur.verifiedCount >= 10 &&
+          (cur.verifiedCount % 10 == 0 || cur.lastDonationPopupAtMs == 0L) &&
+          (now - cur.lastDonationPopupAtMs) >= 6L * 60L * 60L * 1000L
+      cur.copy(
         isRunning = false,
         isPaused = false,
         cooldownRemainingMs = 0L,
@@ -272,11 +287,27 @@ object AutomationCoordinator {
         pendingRewardUsd = 0.0,
         activeTargetHandle = null,
         phase = AutomationPhase.IDLE,
+        shouldShowDonationPopup = cur.shouldShowDonationPopup || canPopAfterTasks,
       )
     }
     log(LogLevel.INFO, "Automatisation arrêtée.")
     syncKeepAliveService()
     serviceBridge?.onStopRequested()
+  }
+
+  fun showDonationPopupNow() {
+    _state.update { it.copy(shouldShowDonationPopup = true) }
+  }
+
+  fun dismissDonationPopup() {
+    val now = System.currentTimeMillis()
+    _state.update {
+      it.copy(
+        shouldShowDonationPopup = false,
+        lastDonationPopupAtMs = now,
+      )
+    }
+    scope.launch { repository?.saveLastDonationPopupAt(now) }
   }
 
   fun openBrowserTest() {

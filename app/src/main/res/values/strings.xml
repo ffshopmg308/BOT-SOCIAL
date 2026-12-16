@@ -29,4 +29,8 @@
     <string name="beta_decline_exit">Refuser et sortir</string>
     <string name="keepalive_channel_name">PR BOT — Service actif</string>
     <string name="keepalive_channel_desc">Maintient PR BOT et le menu flottant OSD actifs pendant le passage entre navigateur et Instagram.</string>
+
+    <string name="donation_dialog_title">Faire un don au créateur</string>
+    <string name="donation_dialog_subtitle">PR BOT vous aide à automatiser vos tâches chaque jour ? Un petit geste soutient les mises à jour !</string>
+    <string name="support_creator_button">Faire un don au créateur</string>
 </resources>

@@ -639,13 +639,7 @@ class FloatingCounterOverlay(
       cycleValueText?.text = "${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
       rateValueText?.text = "${state.successRatePercent}%"
 
-      val multiBotCfg = MultiBotCoordinator.state.value
-      titleText?.text =
-        if (multiBotCfg.isMultiBotEnabled) {
-          "${AutomationConfig.appDisplayTitle()} • MULTI×${multiBotCfg.botCount}"
-        } else {
-          "${AutomationConfig.appDisplayTitle()} • OSD"
-        }
+      titleText?.text = "${AutomationConfig.appDisplayTitle()} • OSD"
 
       val stepLabel =
         when {
@@ -657,8 +651,6 @@ class FloatingCounterOverlay(
             "REPOS ${formatDuration(state.cooldownRemainingMs)}"
           state.phase == AutomationPhase.WAITING_POST_VERIFY ->
             "8/8 • Attente ${(state.postVerifyRemainingMs / 1000L) + 1}s"
-          multiBotCfg.isMultiBotEnabled ->
-            "MULTI-BOT • Tour ${multiBotCfg.activeTurnBotIndex + 1}/${multiBotCfg.botCount}"
           else -> osdPhaseLabel(state.phase, state.activeTaskType)
         }
       stepValueText?.text = "ÉTAPE : $stepLabel"
@@ -670,13 +662,11 @@ class FloatingCounterOverlay(
       val latencyTag =
         if (state.lastReactionLatencyMs > 0L) " • ${state.lastReactionLatencyMs}ms"
         else ""
+      val powerTag =
+        if (state.performanceProfile.isOverdrive) "⚡${state.powerLevelPercent}% OD"
+        else "⚡${state.powerLevelPercent}%"
       targetValueText?.text =
-        if (multiBotCfg.isMultiBotEnabled) {
-          val activeBot = multiBotCfg.botStates.getOrNull(multiBotCfg.activeTurnBotIndex)
-          "CIBLE : Bot ${multiBotCfg.activeTurnBotIndex + 1} (${activeBot?.verifiedCount ?: 0} ✓) • Web ⚡${state.powerLevelPercent}%"
-        } else {
-          "CIBLE : $handleTag • $browserTag • ⚡${state.powerLevelPercent}%$latencyTag"
-        }
+        "CIBLE : $handleTag • $browserTag • $powerTag$latencyTag"
 
       telemetryText?.text = "INFO  : ${state.hudTelemetry}"
 

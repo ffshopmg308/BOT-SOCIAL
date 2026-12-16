@@ -49,8 +49,6 @@ class TaskPilotAccessibilityService :
     CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + scopeExceptionHandler)
   private val ocrRecognizer = OcrScreenRecognizer()
   private var overlay: FloatingCounterOverlay? = null
-  private var zoneSelectorOverlay: ZoneSelectorOverlay? = null
-  private var multiBotEngine: MultiBotEngine? = null
   private var automationLoopJob: Job? = null
   private var overlayObserverJob: Job? = null
 
@@ -153,7 +151,6 @@ class TaskPilotAccessibilityService :
   override fun onServiceConnected() {
     super.onServiceConnected()
     AutomationCoordinator.init(applicationContext)
-    MultiBotCoordinator.init(applicationContext)
 
     overlay =
       FloatingCounterOverlay(
@@ -172,228 +169,6 @@ class TaskPilotAccessibilityService :
         onCloseClick = {
           AutomationCoordinator.closeOverlayFromHud()
         },
-      )
-
-    val zoneOverlay =
-      ZoneSelectorOverlay(
-        serviceContext = this,
-        screenDimensionsProvider = { getRealScreenDimensions() },
-        onConfirmZone = { botIndex, updatedZone ->
-          MultiBotCoordinator.confirmCurrentZone(botIndex, updatedZone)
-        },
-        onResetZone = { botIndex ->
-          MultiBotCoordinator.resetSingleZoneToDefault(botIndex)
-        },
-        onCancelConfig = {
-          MultiBotCoordinator.cancelZoneConfiguration()
-        },
-      )
-    zoneSelectorOverlay = zoneOverlay
-    MultiBotCoordinator.attachZoneBridge(
-      object : MultiBotCoordinator.ZoneConfigBridge {
-        override fun onShowZoneConfigurator(botIndex: Int, totalBots: Int, currentZone: BotZoneFraction) {
-          zoneOverlay.showForBot(botIndex, totalBots, currentZone)
-        }
-
-        override fun onHideZoneConfigurator() {
-          zoneOverlay.hide()
-        }
-      },
-    )
-
-    multiBotEngine =
-      MultiBotEngine(
-        ocrRecognizer = ocrRecognizer,
-        host =
-          object : MultiBotEngine.Host {
-            override fun getServiceContext(): Context = this@TaskPilotAccessibilityService
-
-            override fun getScreenDimensions(): Pair<Int, Int> = getRealScreenDimensions()
-
-            override fun getOverlayBounds(): Rect? = overlay?.getOverlayBounds()
-
-            override fun getAllAppWindows(): List<WindowCandidate> {
-              val all = runCatching { windows }.getOrNull().orEmpty()
-              return all.mapNotNull { win ->
-                if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
-                val root = runCatching { win.root }.getOrNull() ?: return@mapNotNull null
-                val pkg = runCatching { root.packageName?.toString() }.getOrNull().orEmpty()
-                if (
-                  pkg.isBlank() ||
-                    pkg == packageName ||
-                    pkg == "com.android.systemui" ||
-                    pkg.contains("inputmethod") ||
-                    pkg.contains("gboard")
-                ) {
-                  return@mapNotNull null
-                }
-                val rect = Rect()
-                runCatching { win.getBoundsInScreen(rect) }
-                if (rect.width() <= 0 || rect.height() <= 0) {
-                  runCatching { root.getBoundsInScreen(rect) }
-                }
-                if (rect.width() <= 0 || rect.height() <= 0) return@mapNotNull null
-                WindowCandidate(
-                  windowId = win.id,
-                  bounds = rect,
-                  isFocused = win.isFocused,
-                  packageName = pkg,
-                  root = root,
-                )
-              }
-            }
-
-            override fun captureWindowTree(
-              root: AccessibilityNodeInfo,
-              enhancedCompatibility: Boolean,
-            ): Pair<List<UiNodeSnapshot>, Map<Int, AccessibilityNodeInfo>> {
-              val tree = captureTree(root, enhancedCompatibility)
-              return tree.snapshots to tree.rawNodes
-            }
-
-            override suspend fun captureFullScreenBitmap(
-              onScreenshotError: (Int) -> Unit,
-              onOcrError: (String) -> Unit,
-            ): android.graphics.Bitmap? {
-              if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-              return ocrRecognizer.captureScreenBitmap(
-                service = this@TaskPilotAccessibilityService,
-                onScreenshotError = onScreenshotError,
-                onOcrError = onOcrError,
-              )
-            }
-
-            override suspend fun dispatchTapAndAwait(
-              absX: Int,
-              absY: Int,
-              screenW: Int,
-              screenH: Int,
-              durationOverrideMs: Long?,
-            ): Boolean {
-              val curState = AutomationCoordinator.state.value
-              val humanMode = curState.humanModeEnabled
-              val perf = curState.performanceProfile
-              val maxJitterX = (screenW * 0.004f).toInt().coerceIn(1, 5)
-              val maxJitterY = (screenH * 0.002f).toInt().coerceIn(1, 3)
-              val jitterX = if (humanMode) Random.nextInt(-maxJitterX, maxJitterX + 1) else 0
-              val jitterY = if (humanMode) Random.nextInt(-maxJitterY, maxJitterY + 1) else 0
-              val clampedX = (absX + jitterX).coerceIn(2, (screenW - 2).coerceAtLeast(2))
-              val clampedY = (absY + jitterY).coerceIn(2, (screenH - 2).coerceAtLeast(2))
-              val path = Path().apply { moveTo(clampedX.toFloat(), clampedY.toFloat()) }
-              val strokeDurationMs = (durationOverrideMs ?: perf.tapGestureDurationMs).coerceAtLeast(35L)
-              val stroke = GestureDescription.StrokeDescription(path, 0L, strokeDurationMs)
-              val gesture = GestureDescription.Builder().addStroke(stroke).build()
-              return dispatchGestureAndAwait(gesture, timeoutMs = strokeDurationMs + 350L)
-            }
-
-            override suspend fun dispatchSwipeAndAwait(
-              startX: Int,
-              startY: Int,
-              endX: Int,
-              endY: Int,
-              durationMs: Long,
-            ): Boolean {
-              val safeDuration = durationMs.coerceAtLeast(80L)
-              val path =
-                Path().apply {
-                  moveTo(startX.toFloat(), startY.toFloat())
-                  lineTo(endX.toFloat(), endY.toFloat())
-                }
-              val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
-              val gesture = GestureDescription.Builder().addStroke(stroke).build()
-              return dispatchGestureAndAwait(gesture, timeoutMs = safeDuration + 400L)
-            }
-
-            override fun performNodeClick(rawNode: AccessibilityNodeInfo?): Boolean =
-              performRawNodeClick(rawNode)
-
-            override fun pasteUrlIntoNode(
-              rawNode: AccessibilityNodeInfo,
-              screenW: Int,
-              screenH: Int,
-            ): Boolean = pasteUrlIntoChromeBar(rawNode, screenW, screenH)
-
-            override suspend fun navigateWindowToTasksUrl(
-              windowId: Int,
-              urlBar: UiNodeSnapshot,
-              zoneRect: Rect,
-              screenW: Int,
-              screenH: Int,
-            ): Boolean {
-              val absX =
-                (zoneRect.left + urlBar.bounds.centerX)
-                  .coerceIn(zoneRect.left + 8, (zoneRect.right - 8).coerceAtLeast(zoneRect.left + 8))
-              val absY =
-                (zoneRect.top + urlBar.bounds.centerY)
-                  .coerceIn(zoneRect.top + 8, (zoneRect.bottom - 8).coerceAtLeast(zoneRect.top + 8))
-              if (!dispatchTapAndAwait(absX, absY, screenW, screenH, durationOverrideMs = 35L)) {
-                return false
-              }
-              delay(160L)
-
-              val winRoot =
-                runCatching {
-                  val all = windows.orEmpty()
-                  val byId = all.firstOrNull { it.id == windowId }?.root
-                  byId ?: all.firstOrNull { it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }?.root
-                }.getOrNull() ?: return false
-
-              val tree = captureTree(winRoot, enhancedCompatibility = false)
-              val localSnaps = MultiBotEngine.filterAndTranslateNodesToZone(tree.snapshots, zoneRect)
-              val editSnap =
-                localSnaps.firstOrNull { snap ->
-                  val id = snap.viewIdResourceName.orEmpty().lowercase()
-                  (id.endsWith("url_bar") || id.endsWith("omnibox_text_input") || id.endsWith("location_bar")) &&
-                    (snap.bounds.top < (zoneRect.height() * 0.30f).toInt() || snap.bounds.bottom > (zoneRect.height() * 0.74f).toInt())
-                }
-              val rawBar = editSnap?.let { tree.rawNodes[it.id] } ?: return false
-
-              val setOk =
-                runCatching {
-                  rawBar.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                  val args =
-                    Bundle().apply {
-                      putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        AutomationConfig.TARGET_TASKS_URL,
-                      )
-                    }
-                  rawBar.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                }.getOrDefault(false)
-              if (!setOk) return false
-
-              val imeOk =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                  delay(50L)
-                  runCatching {
-                    rawBar.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                  }.getOrDefault(false)
-                } else {
-                  false
-                }
-
-              if (!imeOk) {
-                delay(150L)
-                val postTree = captureTree(winRoot, enhancedCompatibility = false)
-                val postSnaps = MultiBotEngine.filterAndTranslateNodesToZone(postTree.snapshots, zoneRect)
-                val suggestion =
-                  postSnaps.firstOrNull { snap ->
-                    val txt = snap.text?.lowercase().orEmpty()
-                    txt.contains("pr.social/tasks") &&
-                      snap.id != editSnap.id &&
-                      snap.bounds.top in (urlBar.bounds.bottom)..(zoneRect.height() * 0.65f).toInt()
-                  }
-                if (suggestion != null) {
-                  val sugX = (zoneRect.left + suggestion.bounds.centerX).coerceIn(zoneRect.left + 8, zoneRect.right - 8)
-                  val sugY = (zoneRect.top + suggestion.bounds.centerY).coerceIn(zoneRect.top + 8, zoneRect.bottom - 8)
-                  dispatchTapAndAwait(sugX, sugY, screenW, screenH, durationOverrideMs = 35L)
-                }
-              }
-              return true
-            }
-
-            override fun performGlobalBack(): Boolean = performBack3Button()
-          },
       )
 
     runCatching {
@@ -512,8 +287,6 @@ class TaskPilotAccessibilityService :
     automationLoopJob?.cancel()
     overlayObserverJob?.cancel()
     runCatching { overlay?.hide() }
-    runCatching { zoneSelectorOverlay?.hide() }
-    MultiBotCoordinator.detachZoneBridge()
     KeepAliveForegroundService.stop(applicationContext)
     PowerDispatcherManager.shutdown()
     AutomationCoordinator.detachService()
@@ -524,8 +297,6 @@ class TaskPilotAccessibilityService :
     automationLoopJob?.cancel()
     overlayObserverJob?.cancel()
     runCatching { overlay?.hide() }
-    runCatching { zoneSelectorOverlay?.hide() }
-    MultiBotCoordinator.detachZoneBridge()
     KeepAliveForegroundService.stop(applicationContext)
     PowerDispatcherManager.shutdown()
     AutomationCoordinator.detachService()
@@ -568,39 +339,30 @@ class TaskPilotAccessibilityService :
       "Moteur démarré (OCR ${if (startState.effectiveOcrEnabled) "actif" else "inactif"}, ${perf.modeLabel}).",
     )
 
-    val multiBotCfg = MultiBotCoordinator.state.value
-    if (multiBotCfg.isMultiBotEnabled) {
-      multiBotEngine?.resetAllSessions()
-      AutomationCoordinator.log(
-        LogLevel.INFO,
-        "Mode Multi-Bot Web activé (${multiBotCfg.botCount} fenêtres configurées).",
-      )
-    } else {
-      val preferred = startState.preferredBrowserPackage
-      val currentPkg = runCatching { findTargetWindowRoot()?.packageName?.toString() }.getOrNull().orEmpty()
-      when {
-        AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred) -> {
-          activeDetectedBrowserPkg = currentPkg
-        }
-        currentPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> {
-          activeDetectedBrowserPkg = currentPkg
-          val alignedPreferred =
-            when {
-              currentPkg in AutomationConfig.BRAVE_VARIANTS -> AutomationConfig.BRAVE_PACKAGE
-              currentPkg in AutomationConfig.CHROME_VARIANTS -> AutomationConfig.CHROME_PACKAGE
-              else -> currentPkg
-            }
-          if (alignedPreferred != preferred) {
-            AutomationCoordinator.updatePreferences(preferredBrowserPackage = alignedPreferred)
-            AutomationCoordinator.log(
-              LogLevel.INFO,
-              "Navigateur actif détecté : ${AutomationConfig.displayNameForPackage(currentPkg)}.",
-            )
+    val preferred = startState.preferredBrowserPackage
+    val currentPkg = runCatching { findTargetWindowRoot()?.packageName?.toString() }.getOrNull().orEmpty()
+    when {
+      AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred) -> {
+        activeDetectedBrowserPkg = currentPkg
+      }
+      currentPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> {
+        activeDetectedBrowserPkg = currentPkg
+        val alignedPreferred =
+          when {
+            currentPkg in AutomationConfig.BRAVE_VARIANTS -> AutomationConfig.BRAVE_PACKAGE
+            currentPkg in AutomationConfig.CHROME_VARIANTS -> AutomationConfig.CHROME_PACKAGE
+            else -> currentPkg
           }
+        if (alignedPreferred != preferred) {
+          AutomationCoordinator.updatePreferences(preferredBrowserPackage = alignedPreferred)
+          AutomationCoordinator.log(
+            LogLevel.INFO,
+            "Navigateur actif détecté : ${AutomationConfig.displayNameForPackage(currentPkg)}.",
+          )
         }
-        else -> {
-          launchBrowserToTasksUrl()
-        }
+      }
+      else -> {
+        launchBrowserToTasksUrl()
       }
     }
     startLoopIfNeeded()
@@ -625,7 +387,6 @@ class TaskPilotAccessibilityService :
     automationLoopJob = null
     activeDetectedBrowserPkg = null
     resetPerTaskState()
-    multiBotEngine?.resetAllSessions()
     initialStageSynced = false
     lastPromptTapTimeMs = 0L
     nextActionJitterMs = 0L
@@ -736,19 +497,7 @@ class TaskPilotAccessibilityService :
               continue
             }
 
-            if (MultiBotCoordinator.state.value.isMultiBotEnabled) {
-              val engine = multiBotEngine
-              if (engine != null) {
-                engine.runMultiBotTick(
-                  globalState = state,
-                  workDispatcher = PowerDispatcherManager.dispatcherFor(state.performanceProfile),
-                  onScreenshotError = { code -> recordScreenshotRateLimit(code) },
-                  onOcrError = { message -> recordOcrFailure(message) },
-                )
-              }
-            } else {
-              runSingleTick(state)
-            }
+            runSingleTick(state)
           } catch (ce: CancellationException) {
             throw ce
           } catch (t: Throwable) {
@@ -762,17 +511,14 @@ class TaskPilotAccessibilityService :
 
           val latestState = AutomationCoordinator.state.value
           val latestPerf = latestState.performanceProfile
-          val isMultiBot = MultiBotCoordinator.state.value.isMultiBotEnabled
           val pollDelay =
             when {
-              isMultiBot -> if (latestState.fastDetectionBoost) 85L else 125L
               System.currentTimeMillis() < returningViaRecentsUntilMs -> latestPerf.recentsPollMs
               else -> latestPerf.stepPollIntervalMs
             }
-          val floorDelay =
-            if (isMultiBot) 25L else latestPerf.loopFloorDelayMs.coerceAtLeast(5L)
+          val floorDelay = latestPerf.loopFloorDelayMs.coerceAtLeast(4L)
           delay(floorDelay)
-          val remainingWait = (pollDelay - floorDelay).coerceAtLeast(5L)
+          val remainingWait = (pollDelay - floorDelay).coerceAtLeast(4L)
           withTimeoutOrNull(remainingWait) {
             wakeSignal.receive()
           }
@@ -1044,9 +790,17 @@ class TaskPilotAccessibilityService :
         canRunOcr &&
         (pkg.isBlank() || (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES && !isBrowserOnIg))
       ) {
+        val overdriveOcrRatio =
+          ((perf.powerPercent - PerformanceEngine.STANDARD_MAX_POWER_PERCENT).coerceAtLeast(0)) / 50f
+        val baseReturnAdaptive =
+          if (overdriveOcrRatio > 0f && adaptiveMinOcrIntervalMs <= 600L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (adaptiveMinOcrIntervalMs * (1f - overdriveOcrRatio * 0.45f)).toLong().coerceAtLeast(250L)
+          } else {
+            adaptiveMinOcrIntervalMs
+          }
         val scaledAdaptiveReturn =
-          if (state.fastDetectionBoost) (adaptiveMinOcrIntervalMs * 0.80f).toLong().coerceAtLeast(360L)
-          else adaptiveMinOcrIntervalMs
+          if (state.fastDetectionBoost) (baseReturnAdaptive * 0.80f).toLong().coerceAtLeast(220L)
+          else baseReturnAdaptive
         val effectiveInterval = maxOf(perf.ocrThrottleMs, scaledAdaptiveReturn)
         if (now >= ocrRateLimitUntilMs && (now - lastScreenshotTimeMs) >= effectiveInterval) {
           lastScreenshotTimeMs = System.currentTimeMillis()
@@ -1183,15 +937,29 @@ class TaskPilotAccessibilityService :
           pkg in AutomationConfig.INSTAGRAM_PACKAGES ||
           treeDecision is ScreenDecision.WaitingForScreen)
 
+    val overdriveOcrRatio =
+      ((perf.powerPercent - PerformanceEngine.STANDARD_MAX_POWER_PERCENT).coerceAtLeast(0)) / 50f
+    val baseAdaptiveFloor =
+      if (overdriveOcrRatio > 0f && adaptiveMinOcrIntervalMs <= 600L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        (adaptiveMinOcrIntervalMs * (1f - overdriveOcrRatio * 0.45f)).toLong().coerceAtLeast(240L)
+      } else {
+        adaptiveMinOcrIntervalMs
+      }
     val scaledAdaptiveFloor =
-      if (state.fastDetectionBoost) (adaptiveMinOcrIntervalMs * 0.80f).toLong().coerceAtLeast(360L)
-      else adaptiveMinOcrIntervalMs
+      if (state.fastDetectionBoost) (baseAdaptiveFloor * 0.80f).toLong().coerceAtLeast(210L)
+      else baseAdaptiveFloor
     val effectiveOcrIntervalMs = maxOf(perf.ocrThrottleMs, scaledAdaptiveFloor)
     val ocrCooldownReady =
       now >= ocrRateLimitUntilMs &&
         (now - lastScreenshotTimeMs) >= effectiveOcrIntervalMs
 
-    val criticalOcrFloor = if (state.fastDetectionBoost) 300L else 380L
+    val criticalOcrFloor =
+      when {
+        perf.isOverdrive && state.fastDetectionBoost -> 210L
+        perf.isOverdrive -> 250L
+        state.fastDetectionBoost -> 300L
+        else -> 380L
+      }
     val forceCriticalStartOrVerifyOcr =
       (treeDecision is ScreenDecision.TapStartTask ||
         treeDecision is ScreenDecision.TapVerifySubscription) &&
@@ -1867,7 +1635,8 @@ class TaskPilotAccessibilityService :
           instagramProfileReadyAtMs = now
         }
         val settleSinceReady = now - instagramProfileReadyAtMs
-        if (settleSinceReady < 600L) {
+        val requiredProfileSettleMs = if (perf.isOverdrive) 300L else 550L
+        if (settleSinceReady < requiredProfileSettleMs) {
           AutomationCoordinator.updateTelemetry("Stabilisation du profil Instagram…")
           return
         }
@@ -2133,7 +1902,8 @@ class TaskPilotAccessibilityService :
         if (instagramMediaReadyAtMs == 0L) {
           instagramMediaReadyAtMs = now
         }
-        if (now - instagramMediaReadyAtMs < 550L) {
+        val requiredMediaSettleMs = if (perf.isOverdrive) 280L else 500L
+        if (now - instagramMediaReadyAtMs < requiredMediaSettleMs) {
           AutomationCoordinator.updateTelemetry("Stabilisation de la publication…")
           return
         }
@@ -2363,11 +2133,25 @@ class TaskPilotAccessibilityService :
           }
         } else {
           tooFastDetectedAtMs = 0L
-          if (verifyTapRetries == 0 && lastLinkTapTimeMs > 0L) {
-            val elapsedSinceLink = now - lastLinkTapTimeMs
-            val minTotalBeforeVerifyMs = 5_800L
-            if (elapsedSinceLink < minTotalBeforeVerifyMs) {
-              val remSec = ((minTotalBeforeVerifyMs - elapsedSinceLink) / 1000L) + 1L
+          if (verifyTapRetries == 0) {
+            val elapsedSinceLink = if (lastLinkTapTimeMs > 0L) now - lastLinkTapTimeMs else Long.MAX_VALUE
+            val lastActionAt = maxOf(lastFollowTapTimeMs, lastLikeTapTimeMs)
+            val elapsedSinceAction = if (lastActionAt > 0L) now - lastActionAt else Long.MAX_VALUE
+            val elapsedSinceIgEnter = if (firstEnteredInstagramMs > 0L) now - firstEnteredInstagramMs else Long.MAX_VALUE
+
+            val minTotalBeforeVerifyMs = 6_200L
+            val minAfterActionBeforeVerifyMs = 2_300L
+            val minAfterIgEnterMs = 4_500L
+
+            val remainingLink = (minTotalBeforeVerifyMs - elapsedSinceLink).coerceAtLeast(0L)
+            val remainingAction = (minAfterActionBeforeVerifyMs - elapsedSinceAction).coerceAtLeast(0L)
+            val remainingIg =
+              if (lastLinkTapTimeMs == 0L) (minAfterIgEnterMs - elapsedSinceIgEnter).coerceAtLeast(0L)
+              else 0L
+            val remainingGuardMs = maxOf(remainingLink, remainingAction, remainingIg)
+
+            if (remainingGuardMs > 0L) {
+              val remSec = (remainingGuardMs / 1000L) + 1L
               AutomationCoordinator.updateTelemetry("Attente anti « trop vite » (${remSec}s)…")
               return
             }

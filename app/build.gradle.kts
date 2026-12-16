@@ -28,7 +28,7 @@ android {
     (project.findProperty("APP_VERSION_CODE") as? String ?: System.getenv("APP_VERSION_CODE"))
       ?.trim()
       ?.toIntOrNull()
-      ?: 10
+      ?: 11
 
   val betaDisclaimerEnabled =
     (project.findProperty("BETA_DISCLAIMER_ENABLED") as? String

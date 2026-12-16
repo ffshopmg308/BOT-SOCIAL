@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
@@ -98,7 +98,7 @@ import com.example.ui.theme.WarmAmber
 @Composable
 fun TaskPilotDashboard(viewModel: MainViewModel) {
   val state by viewModel.state.collectAsStateWithLifecycle()
-  val multiBotState by viewModel.multiBotState.collectAsStateWithLifecycle()
+  val powerAnalysis by viewModel.powerAnalysis.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   var hasPromptedNotification by rememberSaveable { mutableStateOf(false) }
@@ -266,31 +266,6 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             ),
           modifier = Modifier.testTag("tab_tutorials"),
         )
-        NavigationBarItem(
-          selected = selectedTab == 3,
-          onClick = { selectedTab = 3 },
-          icon = {
-            BadgedBox(
-              badge = {
-                if (multiBotState.isMultiBotEnabled) {
-                  Badge(containerColor = TelemetryGreen)
-                }
-              },
-            ) {
-              Icon(Icons.Rounded.DashboardCustomize, contentDescription = "Multi-Bot")
-            }
-          },
-          label = { Text("Multi-Bot", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-          colors =
-            NavigationBarItemDefaults.colors(
-              selectedIconColor = ElectricOrange,
-              selectedTextColor = ElectricOrange,
-              indicatorColor = ElectricOrange.copy(alpha = 0.16f),
-              unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-          modifier = Modifier.testTag("tab_multibot"),
-        )
       }
     },
   ) { innerPadding ->
@@ -318,21 +293,6 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings(context) },
             onOpenOverlaySettings = { viewModel.openOverlaySettings(context) },
             onOpenSystemSettings = { viewModel.openSystemSettings(context) },
-          )
-        }
-        3 -> {
-          MultiBotScreen(
-            automationState = state,
-            multiBotState = multiBotState,
-            onToggleMultiBot = { viewModel.setMultiBotEnabled(it) },
-            onSelectBotCount = { viewModel.setMultiBotCount(it) },
-            onStartZoneConfig = { viewModel.startMultiBotZoneConfig() },
-            onCancelZoneConfig = { viewModel.cancelMultiBotZoneConfig() },
-            onResetZones = { viewModel.resetMultiBotZones() },
-            onStartAutomation = startAutomationWithKeepAlive,
-            onTogglePause = { viewModel.togglePause() },
-            onStopAutomation = { viewModel.stopAutomation() },
-            onNavigateBack = { selectedTab = 0 },
           )
         }
         else -> {
@@ -403,8 +363,11 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             item {
               PowerPerformanceCard(
                 state = state,
+                powerAnalysis = powerAnalysis,
                 onPowerLevelChange = { viewModel.setPowerLevelPercent(it) },
                 onFastDetectionBoostChange = { viewModel.setFastDetectionBoost(it) },
+                onRunSystemAnalysis = { viewModel.runSystemPowerAnalysis() },
+                onApplyMaxOverdrive = { targetPercent -> viewModel.applyMaxOverdrivePower(targetPercent) },
               )
             }
 
@@ -430,10 +393,28 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             }
 
             item {
-              Box(
+              Column(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
+                TextButton(
+                  onClick = { viewModel.showDonationPopup() },
+                  modifier = Modifier.height(48.dp).testTag("open_donation_popup_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = ElectricOrange,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    text = stringResource(R.string.support_creator_button),
+                    color = ElectricOrange,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
                 Text(
                   text = "Développé par Joh Nah",
                   style = MaterialTheme.typography.labelSmall,
@@ -444,6 +425,14 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
           }
         }
       }
+
+      CreatorDonationDialog(
+        visible = state.shouldShowDonationPopup,
+        onCopyNumber = { number ->
+          viewModel.copyTextToClipboard(context, "Don PR BOT Créateur", number)
+        },
+        onDismiss = { viewModel.dismissDonationPopup() },
+      )
     }
   }
 }
@@ -568,8 +557,8 @@ private fun CalibratedPipelineCard(currentPhase: AutomationPhase) {
       )
       PipelineStepRow(
         stepNumber = 2,
-        title = "Cliquer « Abonnement sur Instagram »",
-        detail = "Sélectionne la tâche en haut de liste",
+        title = "Cliquer « Abonnement / J'aime Instagram »",
+        detail = "Instagram uniquement (Abonnement & J'aime — sans GitHub/TikTok/Commentaires)",
         isActive = currentPhase == AutomationPhase.SELECTING_TASK,
       )
       PipelineStepRow(

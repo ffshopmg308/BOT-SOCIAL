@@ -1,10 +1,6 @@
 name: Build PR BOT Beta APK
 
 on:
-  push:
-    branches-ignore:
-      - 'backup/**'
-      - 'archive/**'
   workflow_dispatch:
 
 permissions:
@@ -121,11 +117,11 @@ jobs:
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
           ### Nouveautés & Correctifs inclus
-          - **Multi-Bot Web (Expérimental)** : nouvel onglet dédié pour activer le multi-fenêtre (2 à 6 bots), définir/redimensionner chaque zone écran pas-à-pas (`Bot 1 → Confirmer → Bot 2...`) et gérer le retour Web ciblé par fenêtre (sans modifier le mode normal).
-          - **Reprise « Tâche en cours → Continuer » & « Ouvrir l'autre tâche »** : détection prioritaire des bandeaux/modales de tâche déjà en cours, réouverture du lien `www.instagram.com` et vérification/exécution automatique.
+          - **Base b4 restaurée** : fonctionnement classique fiable en fenêtre unique (Chrome / Brave / Instagram / Instagram Lite).
+          - **Reprise « Tâche en cours → Continuer » & « Ouvrir l'autre tâche »** : détection prioritaire des bandeaux/modales de tâche déjà en cours et réouverture du lien `www.instagram.com`.
           - **Filtre strict Instagram uniquement (Abonnement & J'aime)** : exclusion des tâches GitHub (`Étoile sur GitHub`, suivi), TikTok, YouTube et commentaires Instagram.
-          - **Retour propre Web & Instagram Lite intacts** : fermeture d'onglet Web sans boucle et conservation complète du mode Instagram Lite (`S'abonner`/`Suivre`/`Follow`, double-tap, Récents/Back).
-          - **Option « Boost détection (+20%) » & Puissance** : scan/OCR optimisés et panneau OSD temps réel.
+          - **Analyseur Puissance Système + Overdrive jusqu'à 150 %** : benchmark OCR, va-et-vient et démarches avec garde anti-« Revérifier » avant chaque vérification.
+          - **Option « Boost détection (+20%) » & OSD temps réel** : scan/OCR optimisés et panneau OSD temps réel.
           EOF
 
           gh release create "${RELEASE_TAG}" "${APK_NAME}" \

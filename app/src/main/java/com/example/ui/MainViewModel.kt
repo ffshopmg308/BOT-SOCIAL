@@ -16,20 +16,23 @@ import androidx.lifecycle.AndroidViewModel
 import com.example.automation.AutomationConfig
 import com.example.automation.AutomationCoordinator
 import com.example.automation.AutomationState
-import com.example.automation.MultiBotConfigState
-import com.example.automation.MultiBotCoordinator
 import com.example.automation.NavigationReturnMode
+import com.example.automation.PerformanceEngine
+import com.example.automation.SystemPowerAnalysis
 import com.example.automation.TaskPilotAccessibilityService
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   val state: StateFlow<AutomationState> = AutomationCoordinator.state
-  val multiBotState: StateFlow<MultiBotConfigState> = MultiBotCoordinator.state
+  private val _powerAnalysis =
+    MutableStateFlow(PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = false))
+  val powerAnalysis: StateFlow<SystemPowerAnalysis> = _powerAnalysis.asStateFlow()
 
   init {
     AutomationCoordinator.init(application)
-    MultiBotCoordinator.init(application)
     refreshAccessibilityStatus()
   }
 
@@ -54,6 +57,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     if (enabled) {
       AutomationCoordinator.refreshOverlay()
     }
+    _powerAnalysis.value =
+      PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = false)
   }
 
   fun startAutomation() {
@@ -127,25 +132,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     AutomationCoordinator.updatePreferences(maxLoopsPerCycle = next)
   }
 
-  fun setMultiBotEnabled(enabled: Boolean) {
-    MultiBotCoordinator.setMultiBotEnabled(enabled)
-  }
-
-  fun setMultiBotCount(count: Int) {
-    MultiBotCoordinator.setBotCount(count)
-  }
-
-  fun startMultiBotZoneConfig() {
+  fun runSystemPowerAnalysis(): SystemPowerAnalysis {
     refreshAccessibilityStatus()
-    MultiBotCoordinator.startZoneConfiguration(0)
+    val analysis = PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = true)
+    _powerAnalysis.value = analysis
+    return analysis
   }
 
-  fun cancelMultiBotZoneConfig() {
-    MultiBotCoordinator.cancelZoneConfiguration()
+  fun applyMaxOverdrivePower(targetPercent: Int = PerformanceEngine.MAX_POWER_PERCENT) {
+    AutomationCoordinator.updatePreferences(
+      powerLevelPercent = targetPercent,
+      fastDetectionBoost = true,
+    )
+    _powerAnalysis.value =
+      PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = true)
   }
 
-  fun resetMultiBotZones() {
-    MultiBotCoordinator.resetAllZones()
+  fun showDonationPopup() {
+    AutomationCoordinator.showDonationPopupNow()
+  }
+
+  fun dismissDonationPopup() {
+    AutomationCoordinator.dismissDonationPopup()
+  }
+
+  fun copyTextToClipboard(context: Context, label: String, text: String): Boolean {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    return runCatching {
+      clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }.isSuccess
   }
 
   fun openAccessibilitySettings(context: Context) {

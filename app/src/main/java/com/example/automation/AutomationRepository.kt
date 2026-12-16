@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +30,8 @@ data class PersistedSettings(
   val navigationReturnMode: NavigationReturnMode = NavigationReturnMode.THREE_BUTTON_RECENTS,
   val powerLevelPercent: Int = PerformanceEngine.DEFAULT_POWER_PERCENT,
   val fastDetectionBoost: Boolean = false,
+  val appOpenCount: Int = 0,
+  val lastDonationPopupAtMs: Long = 0L,
 )
 
 class AutomationRepository(private val context: Context) {
@@ -48,6 +51,8 @@ class AutomationRepository(private val context: Context) {
     val NAVIGATION_RETURN_MODE = stringPreferencesKey("navigation_return_mode")
     val POWER_LEVEL_PERCENT = intPreferencesKey("power_level_percent")
     val FAST_DETECTION_BOOST = booleanPreferencesKey("fast_detection_boost")
+    val APP_OPEN_COUNT = intPreferencesKey("app_open_count")
+    val LAST_DONATION_POPUP_MS = longPreferencesKey("last_donation_popup_ms")
   }
 
   val settingsFlow: Flow<PersistedSettings> =
@@ -75,6 +80,8 @@ class AutomationRepository(private val context: Context) {
           (prefs[Keys.POWER_LEVEL_PERCENT] ?: PerformanceEngine.DEFAULT_POWER_PERCENT)
             .coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT),
         fastDetectionBoost = prefs[Keys.FAST_DETECTION_BOOST] ?: false,
+        appOpenCount = prefs[Keys.APP_OPEN_COUNT] ?: 0,
+        lastDonationPopupAtMs = prefs[Keys.LAST_DONATION_POPUP_MS] ?: 0L,
       )
     }
 
@@ -116,6 +123,18 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.POWER_LEVEL_PERCENT] =
         powerLevelPercent.coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT)
       prefs[Keys.FAST_DETECTION_BOOST] = fastDetectionBoost
+    }
+  }
+
+  suspend fun incrementAppOpenCount(nextCount: Int) {
+    context.dataStore.edit { prefs ->
+      prefs[Keys.APP_OPEN_COUNT] = nextCount
+    }
+  }
+
+  suspend fun saveLastDonationPopupAt(timestampMs: Long) {
+    context.dataStore.edit { prefs ->
+      prefs[Keys.LAST_DONATION_POPUP_MS] = timestampMs
     }
   }
 

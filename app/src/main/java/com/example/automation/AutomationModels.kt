@@ -102,6 +102,8 @@ data class AutomationState(
   val isLowRamDevice: Boolean = false,
   val lastReactionLatencyMs: Long = 0L,
   val isHudClosedByUser: Boolean = false,
+  val lastDonationPopupAtMs: Long = 0L,
+  val shouldShowDonationPopup: Boolean = false,
   val hudTelemetry: String = "Prêt — en attente de démarrage",
   val diagnosticWindowPkg: String = "—",
   val diagnosticWindowCount: Int = 0,

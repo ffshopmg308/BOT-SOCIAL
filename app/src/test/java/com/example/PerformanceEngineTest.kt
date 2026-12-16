@@ -64,4 +64,60 @@ class PerformanceEngineTest {
     assertTrue(boosted.useUrgentThreadPriority)
     assertTrue(boosted.modeLabel.contains("+20%"))
   }
+
+  @Test
+  fun `overdrive 150 percent surpasses 100 percent speed safely and boosts threads`() {
+    val standard100 = PerformanceEngine.computeProfile(rawPowerPercent = 100, cpuCores = 8, fastDetectionBoost = true)
+    val overdrive150 = PerformanceEngine.computeProfile(rawPowerPercent = 150, cpuCores = 8, fastDetectionBoost = true)
+
+    assertFalse(standard100.isOverdrive)
+    assertTrue(overdrive150.isOverdrive)
+    assertEquals(150, overdrive150.powerPercent)
+    assertTrue(overdrive150.stepPollIntervalMs < standard100.stepPollIntervalMs)
+    assertTrue(overdrive150.ocrThrottleMs < standard100.ocrThrottleMs)
+    assertTrue(overdrive150.returnSettlementMs < standard100.returnSettlementMs)
+    assertTrue(overdrive150.loopFloorDelayMs < standard100.loopFloorDelayMs)
+    assertTrue(overdrive150.workerThreads >= standard100.workerThreads)
+    assertTrue(overdrive150.modeLabel.contains("Overdrive"))
+  }
+
+  @Test
+  fun `system power analyzer scores OCR, round-trip navigation, and steps appropriately`() {
+    val highSpecState =
+      com.example.automation.AutomationState(
+        isAccessibilityEnabled = true,
+        isServiceConnected = true,
+        canRetrieveWindowContent = true,
+        canPerformGestures = true,
+        canTakeScreenshotCapability = true,
+        isOverlayPermissionGranted = true,
+        isBatteryOptimizationIgnored = true,
+        isOcrSupportedOnDevice = true,
+        ocrEnabled = true,
+        cpuCores = 8,
+        totalRamGb = 8.0,
+        isLowRamDevice = false,
+      )
+    val lowSpecState =
+      com.example.automation.AutomationState(
+        isAccessibilityEnabled = true,
+        isServiceConnected = true,
+        isOverlayPermissionGranted = false,
+        isBatteryOptimizationIgnored = false,
+        isOcrSupportedOnDevice = false,
+        cpuCores = 2,
+        totalRamGb = 1.5,
+        isLowRamDevice = true,
+      )
+
+    val highAnalysis = PerformanceEngine.analyzeSystemPower(highSpecState, measureBenchmark = true)
+    val lowAnalysis = PerformanceEngine.analyzeSystemPower(lowSpecState, measureBenchmark = false)
+
+    assertEquals(150, highAnalysis.recommendedMaxPowerPercent)
+    assertTrue(highAnalysis.overallScorePercent > lowAnalysis.overallScorePercent)
+    assertTrue(highAnalysis.ocrMetric.scorePercent > lowAnalysis.ocrMetric.scorePercent)
+    assertTrue(highAnalysis.roundTripMetric.scorePercent > lowAnalysis.roundTripMetric.scorePercent)
+    assertTrue(highAnalysis.workflowMetric.scorePercent > lowAnalysis.workflowMetric.scorePercent)
+    assertTrue(lowAnalysis.recommendedMaxPowerPercent < 150)
+  }
 }
