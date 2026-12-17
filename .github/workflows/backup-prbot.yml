@@ -127,9 +127,9 @@ jobs:
             exit 0
           fi
 
-          PRBOT_VERSION=$(python3 - << 'PY'
-          import re, subprocess
-          sha = "${PRBOT_SHA}"
+          PRBOT_VERSION=$(PRBOT_SHA="${PRBOT_SHA}" python3 - << 'PY'
+          import os, re, subprocess
+          sha = os.environ["PRBOT_SHA"]
           try:
               gradle = subprocess.check_output(
                   ["git", "show", f"{sha}:app/build.gradle.kts"],
@@ -166,7 +166,8 @@ jobs:
           if git ls-remote --exit-code --tags origin "${BACKUP_TAG}" >/dev/null 2>&1; then
             echo "Le tag ${BACKUP_TAG} existe déjà sur GitHub — conservé sans écrasement."
           else
-            git tag -a "${BACKUP_TAG}" "${PRBOT_SHA}" -m "Sauvegarde état complet PR BOT (${PRBOT_VERSION} — pr.social/tasks)"
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -f -a "${BACKUP_TAG}" "${PRBOT_SHA}" -m "Sauvegarde état complet PR BOT (${PRBOT_VERSION} — pr.social/tasks)"
             git push origin "refs/tags/${BACKUP_TAG}"
             echo "Tag permanent créé : ${BACKUP_TAG} -> ${PRBOT_SHA}"
           fi
@@ -293,7 +294,7 @@ jobs:
               --latest=false
           else
             gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
-              --target "backup-pr-bot-latest" \
+              --target "${PRBOT_SHA}" \
               --title "Sauvegarde complète PR BOT (${PRBOT_VERSION} — pr.social)" \
               --notes-file /tmp/backup_prbot_notes.md \
               --prerelease \

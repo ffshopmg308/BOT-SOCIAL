@@ -148,6 +148,7 @@ jobs:
           EOF
 
           gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
+            --target "${GITHUB_SHA}" \
             --title "${RELEASE_TITLE}" \
             --notes-file /tmp/beta_release_notes.md \
             --prerelease \

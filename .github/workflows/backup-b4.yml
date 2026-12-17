@@ -68,7 +68,19 @@ jobs:
                   stdout=subprocess.DEVNULL,
                   stderr=subprocess.DEVNULL,
               ).returncode == 0
-              return not has_engine and not has_screen
+              if has_engine or has_screen:
+                  return False
+              try:
+                  cfg = subprocess.check_output(
+                      ["git", "show", f"{sha}:app/src/main/java/com/example/automation/AutomationConfig.kt"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  if "turboabonnes.com" in cfg:
+                      return False
+              except Exception:
+                  pass
+              return True
 
           candidates = []
           manual_ref = os.environ.get("INPUT_REF", "").strip()
@@ -147,7 +159,8 @@ jobs:
           if git ls-remote --exit-code --tags origin "${BACKUP_TAG}" >/dev/null 2>&1; then
             echo "Le tag ${BACKUP_TAG} existe déjà sur GitHub — conservé sans écrasement."
           else
-            git tag -a "${BACKUP_TAG}" "${B4_SHA}" -m "Sauvegarde PR BOT b4 (sans multi-fenêtre)"
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -f -a "${BACKUP_TAG}" "${B4_SHA}" -m "Sauvegarde PR BOT b4 (sans multi-fenêtre)"
             git push origin "refs/tags/${BACKUP_TAG}"
             echo "Tag permanent créé : ${BACKUP_TAG} -> ${B4_SHA}"
           fi
@@ -270,7 +283,7 @@ jobs:
               --latest=false
           else
             gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
-              --target "backup-b4-sans-multifenetre" \
+              --target "${B4_SHA}" \
               --title "Sauvegarde PR BOT b4 (Sans Multi-Fenêtre)" \
               --notes-file /tmp/backup_b4_notes.md \
               --prerelease \
