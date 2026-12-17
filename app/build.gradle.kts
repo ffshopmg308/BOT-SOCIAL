@@ -39,7 +39,7 @@ android {
       ?: betaSuffix.isNotEmpty()
 
   defaultConfig {
-    applicationId = "com.aistudio.taskpilot.vxrqkm"
+    applicationId = "com.aistudio.turbautom.k7m9qx"
     minSdk = 25
     targetSdk = 36
     versionCode = appVersionCode

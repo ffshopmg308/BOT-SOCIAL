@@ -230,7 +230,7 @@ fun PrBotSplashOverlay(
           contentAlignment = Alignment.Center,
         ) {
           Image(
-            painter = painterResource(id = R.drawable.ic_taskpilot_icon_1797016567128),
+            painter = painterResource(id = R.drawable.turbautom_icon_1797538105007),
             contentDescription = "Turbautom",
             modifier = Modifier.fillMaxSize(),
           )

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_taskpilot_icon_1797016567128"
+        android:drawable="@drawable/turbautom_icon_1797538105007"
         android:gravity="center" />
 </layer-list>

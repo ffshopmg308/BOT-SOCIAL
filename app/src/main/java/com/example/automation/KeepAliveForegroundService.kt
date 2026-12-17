@@ -243,7 +243,7 @@ class KeepAliveForegroundService : Service() {
   }
 
   companion object {
-    private const val CHANNEL_ID = "prbot_keepalive_channel"
+    private const val CHANNEL_ID = "turbautom_keepalive_channel"
     private const val NOTIFICATION_ID = 4107
     private const val ACTION_STOP = "com.example.automation.ACTION_STOP_KEEPALIVE"
 
