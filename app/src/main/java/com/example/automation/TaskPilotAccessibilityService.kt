@@ -341,32 +341,24 @@ class TaskPilotAccessibilityService :
 
     val preferred = startState.preferredBrowserPackage
     val currentPkg = runCatching { findTargetWindowRoot()?.packageName?.toString() }.getOrNull().orEmpty()
-    when {
-      AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred) -> {
-        activeDetectedBrowserPkg = currentPkg
-      }
-      currentPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> {
-        activeDetectedBrowserPkg = currentPkg
-        val alignedPreferred =
-          when {
-            currentPkg in AutomationConfig.BRAVE_VARIANTS -> AutomationConfig.BRAVE_PACKAGE
-            currentPkg in AutomationConfig.CHROME_VARIANTS -> AutomationConfig.CHROME_PACKAGE
-            else -> currentPkg
-          }
-        if (alignedPreferred != preferred) {
-          AutomationCoordinator.updatePreferences(preferredBrowserPackage = alignedPreferred)
-          AutomationCoordinator.log(
-            LogLevel.INFO,
-            "Navigateur actif détecté : ${AutomationConfig.displayNameForPackage(currentPkg)}.",
-          )
-        }
-      }
-      else -> {
-        launchBrowserToTasksUrl()
-      }
+    if (AutomationConfig.isPackageInPreferredFamily(currentPkg, preferred)) {
+      activeDetectedBrowserPkg = currentPkg
+    } else {
+      // Strictly launch the user's selected browser instead of hijacking another open browser
+      launchBrowserToTasksUrl()
     }
     startLoopIfNeeded()
   }
+
+  private fun isKnownBrowserPkg(
+    pkg: String,
+    state: AutomationState = AutomationCoordinator.state.value,
+  ): Boolean =
+    AutomationConfig.isRuntimeBrowserPackage(
+      packageName = pkg,
+      installedBrowsers = state.installedBrowsers,
+      preferredPackage = state.preferredBrowserPackage,
+    )
 
   override fun onPauseToggled(paused: Boolean) {
     KeepAliveForegroundService.syncWithState(applicationContext, AutomationCoordinator.state.value)
@@ -642,7 +634,7 @@ class TaskPilotAccessibilityService :
     if (initialStageSynced && currentEventStage == TaskEventStage.RETURN_TO_BROWSER) {
       if (now < returningViaRecentsUntilMs) {
         val activePkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-        if (activePkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) {
+        if (isKnownBrowserPkg(activePkg, state)) {
           returningViaRecentsUntilMs = 0L
           recentsSwitchAttempts = 0
           returnBrowserSettlingUntilMs = now + maxOf(350L, perf.returnSettlementMs * 2L)
@@ -714,7 +706,7 @@ class TaskPilotAccessibilityService :
       AutomationCoordinator.updateTelemetry("Fenêtre masquée — lecture écran OCR…")
     }
 
-    if (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) {
+    if (isKnownBrowserPkg(pkg, state)) {
       activeDetectedBrowserPkg = pkg
     }
     if (pkg in AutomationConfig.INSTAGRAM_PACKAGES) {
@@ -759,14 +751,14 @@ class TaskPilotAccessibilityService :
       pkg in AutomationConfig.INSTAGRAM_PACKAGES ||
         (!isOnPrSocial &&
           (isOnInstagramBrowserScreen(captured.snapshots, screenH) ||
-            (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES &&
+            (isKnownBrowserPkg(pkg, state) &&
               (NodeCalibrator.hasInstagramProfileStructure(captured.snapshots, screenH) ||
                 (state.activeTaskType == InstagramTaskType.LIKE_POST &&
                   NodeCalibrator.hasInstagramMediaStructure(captured.snapshots, screenH))))))
 
     if (isBrowserOnIg) {
       hasEnteredInstagramForTask = true
-      if (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) {
+      if (isKnownBrowserPkg(pkg, state)) {
         enteredWebInstagramForTask = true
       }
       if (firstEnteredInstagramMs == 0L) {
@@ -779,7 +771,7 @@ class TaskPilotAccessibilityService :
     if (initialStageSynced && currentEventStage == TaskEventStage.RETURN_TO_BROWSER) {
       var backSafelyInBrowser = isOnPrSocial
       if (!backSafelyInBrowser &&
-        pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES &&
+        isKnownBrowserPkg(pkg, state) &&
         !isBrowserOnIg &&
         captured.snapshots.isNotEmpty() &&
         (!canRunOcr || !enteredWebInstagramForTask)
@@ -788,7 +780,7 @@ class TaskPilotAccessibilityService :
       }
       if (!backSafelyInBrowser &&
         canRunOcr &&
-        (pkg.isBlank() || (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES && !isBrowserOnIg))
+        (pkg.isBlank() || (isKnownBrowserPkg(pkg, state) && !isBrowserOnIg))
       ) {
         val overdriveOcrRatio =
           ((perf.powerPercent - PerformanceEngine.STANDARD_MAX_POWER_PERCENT).coerceAtLeast(0)) / 50f
@@ -816,6 +808,7 @@ class TaskPilotAccessibilityService :
                   preferInstagramLite = preferIgLite,
                   isReturningViaRecents = false,
                   preferredBrowserPackage = state.preferredBrowserPackage,
+                  preferredBrowserLabel = state.activeBrowserDisplayName,
                   taskType = state.activeTaskType,
                   pixelScanStridePx = perf.pixelScanStridePx,
                   ignoreOverlayRect = overlay?.getOverlayBounds(),
@@ -836,7 +829,7 @@ class TaskPilotAccessibilityService :
                   NodeCalibrator.hasInstagramProfileStructure(returnOcr.ocrNodes, screenH) ||
                   (state.activeTaskType == InstagramTaskType.LIKE_POST &&
                     NodeCalibrator.hasInstagramMediaStructure(returnOcr.ocrNodes, screenH)))
-            if (ocrPrSocial || (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES && !ocrStillOnIg && captured.snapshots.isNotEmpty())) {
+            if (ocrPrSocial || (isKnownBrowserPkg(pkg, state) && !ocrStillOnIg && captured.snapshots.isNotEmpty())) {
               backSafelyInBrowser = true
               precomputedOcrResult = returnOcr
             }
@@ -852,7 +845,7 @@ class TaskPilotAccessibilityService :
         val returnRetryDelay =
           when {
             pkg.isBlank() && canRunOcr -> maxOf(1_200L, perf.returnSettlementMs * 3L)
-            pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES && !isOnPrSocial -> maxOf(450L, perf.returnSettlementMs * 2L)
+            isKnownBrowserPkg(pkg, state) && !isOnPrSocial -> maxOf(450L, perf.returnSettlementMs * 2L)
             else -> maxOf(850L, perf.returnSettlementMs * 3L)
           }
         if (now - lastActionTimeMs >= returnRetryDelay) {
@@ -933,7 +926,7 @@ class TaskPilotAccessibilityService :
       canRunOcr &&
         (root == null ||
           captured.snapshots.isEmpty() ||
-          pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES ||
+          isKnownBrowserPkg(pkg, state) ||
           pkg in AutomationConfig.INSTAGRAM_PACKAGES ||
           treeDecision is ScreenDecision.WaitingForScreen)
 
@@ -986,6 +979,7 @@ class TaskPilotAccessibilityService :
                 preferInstagramLite = preferIgLite,
                 isReturningViaRecents = false,
                 preferredBrowserPackage = state.preferredBrowserPackage,
+                preferredBrowserLabel = state.activeBrowserDisplayName,
                 recentlyTappedFollow = recentlyTappedFollow,
                 lastFollowTapY = lastFollowTapY,
                 recentlyTappedLike = recentlyTappedLike,
@@ -2526,7 +2520,7 @@ class TaskPilotAccessibilityService :
           awaitingProfileLinkAfterStart = false
           returningViaRecentsUntilMs = 0L
           AutomationCoordinator.log(LogLevel.WARNING, "↻ Blocage détecté (${currentEventStage.name}) — resynchronisation auto…")
-          if (pkg !in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) {
+          if (!isKnownBrowserPkg(pkg, state)) {
             bringBrowserToFront(state.preferredBrowserPackage)
           }
           advanceEventStage(TaskEventStage.SELECT_TASK)
@@ -2539,7 +2533,7 @@ class TaskPilotAccessibilityService :
             now - lastSwipeUpTimeMs >= 2_800L &&
             !isOnInstagramScreen &&
             isOnPrSocialScreen &&
-            (pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES || (pkg.isBlank() && ocrSawPrSocial)) &&
+            (isKnownBrowserPkg(pkg, state) || (pkg.isBlank() && ocrSawPrSocial)) &&
             (!activeBanner.hasBanner || activeBanner.isNonInstagram) &&
             !NodeCalibrator.hasPrSocialModalMarkers(combinedInspectionNodes)
         ) {
@@ -2573,7 +2567,7 @@ class TaskPilotAccessibilityService :
     followReturnAttempts++
     AutomationCoordinator.updatePhase(AutomationPhase.RETURNING_TO_CHROME)
     val isInExternalIgApp = pkg in AutomationConfig.INSTAGRAM_PACKAGES
-    val isInWebIg = pkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES && !isKnownPrSocial && (isInBrowserOnIg || enteredWebInstagramForTask)
+    val isInWebIg = isKnownBrowserPkg(pkg, state) && !isKnownPrSocial && (isInBrowserOnIg || enteredWebInstagramForTask)
     val useRecentsSwitch =
       (isInExternalIgApp || (pkg.isBlank() && hasEnteredInstagramForTask && !isKnownPrSocial && !isInWebIg && followReturnAttempts == 1)) &&
         followReturnAttempts == 1 &&
@@ -2585,11 +2579,11 @@ class TaskPilotAccessibilityService :
       if (openedRecents) {
         returningViaRecentsUntilMs = System.currentTimeMillis() + 2_600L
         recentsSwitchAttempts = 0
-        val browserLabel = AutomationConfig.displayNameForPackage(state.preferredBrowserPackage)
+        val browserLabel = state.activeBrowserDisplayName
         AutomationCoordinator.log(LogLevel.INFO, "→ Retour $browserLabel (Récents)")
         delay(maxOf(220L, perf.returnSettlementMs))
         val recentsPkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-        if (recentsPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES) {
+        if (isKnownBrowserPkg(recentsPkg, state)) {
           returningViaRecentsUntilMs = 0L
           returnBrowserSettlingUntilMs = System.currentTimeMillis() + maxOf(350L, perf.returnSettlementMs * 2L)
         } else {
@@ -2656,6 +2650,7 @@ class TaskPilotAccessibilityService :
         preferredBrowserPackage = state.preferredBrowserPackage,
         screenWidth = screenW,
         screenHeight = screenH,
+        preferredBrowserLabel = state.activeBrowserDisplayName,
       )
 
     if (treeCard == null) {
@@ -2677,6 +2672,7 @@ class TaskPilotAccessibilityService :
             preferredBrowserPackage = state.preferredBrowserPackage,
             screenWidth = screenW,
             screenHeight = screenH,
+            preferredBrowserLabel = state.activeBrowserDisplayName,
           )
         if (match != null) {
           treeCard = match
@@ -2709,6 +2705,7 @@ class TaskPilotAccessibilityService :
                 hasFollowedCurrentTask = true,
                 isReturningViaRecents = true,
                 preferredBrowserPackage = state.preferredBrowserPackage,
+                preferredBrowserLabel = state.activeBrowserDisplayName,
                 pixelScanStridePx = perf.pixelScanStridePx,
                 ignoreOverlayRect = overlay?.getOverlayBounds(),
                 expectedStage = TaskEventStage.RETURN_TO_BROWSER,
@@ -2755,7 +2752,7 @@ class TaskPilotAccessibilityService :
       returnBrowserSettlingUntilMs = clickedAt + maxOf(420L, perf.returnSettlementMs * 2L)
       AutomationCoordinator.log(
         LogLevel.INFO,
-        "Bascule directe vers ${AutomationConfig.displayNameForPackage(state.preferredBrowserPackage)}.",
+        "Bascule directe vers ${state.activeBrowserDisplayName}.",
       )
       bringBrowserToFront(state.preferredBrowserPackage)
       lastDecisionKind = "recents"
@@ -2807,9 +2804,8 @@ class TaskPilotAccessibilityService :
     if (NodeCalibrator.hasPrSocialModalMarkers(snapshots)) return true
     val hasIgUrlBar =
       snapshots.any {
-        val id = it.viewIdResourceName.orEmpty()
         val l = NodeCalibrator.normalize(it.text)
-        (id.endsWith("url_bar") || id.endsWith("omnibox_text_input") || id.endsWith("location_bar")) &&
+        NodeCalibrator.isBrowserAddressBarNode(it, screenH) &&
           (l.contains("instagram.com") || l.contains("ig.me"))
       }
     if (hasIgUrlBar) return false
@@ -2881,13 +2877,15 @@ class TaskPilotAccessibilityService :
           }
       }.getOrDefault(emptyList())
 
+    val currentState = AutomationCoordinator.state.value
     val appPreferred =
       candidates
         .filter { (win, _, _) -> win.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         .maxByOrNull { (win, _, rootPkg) ->
           when {
-            rootPkg in AutomationConfig.INSTAGRAM_PACKAGES -> 4
-            rootPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> 3
+            rootPkg in AutomationConfig.INSTAGRAM_PACKAGES -> 5
+            AutomationConfig.isPackageInPreferredFamily(rootPkg, currentState.preferredBrowserPackage) -> 4
+            isKnownBrowserPkg(rootPkg, currentState) -> 3
             win.isActive -> 2
             else -> 1
           }
@@ -2901,8 +2899,9 @@ class TaskPilotAccessibilityService :
           }
           .maxByOrNull { (win, _, rootPkg) ->
             when {
-              rootPkg in AutomationConfig.INSTAGRAM_PACKAGES -> 4
-              rootPkg in AutomationConfig.SUPPORTED_BROWSER_PACKAGES -> 3
+              rootPkg in AutomationConfig.INSTAGRAM_PACKAGES -> 5
+              AutomationConfig.isPackageInPreferredFamily(rootPkg, currentState.preferredBrowserPackage) -> 4
+              isKnownBrowserPkg(rootPkg, currentState) -> 3
               win.isActive -> 2
               else -> 1
             }
@@ -2941,6 +2940,10 @@ class TaskPilotAccessibilityService :
     screenH: Int,
   ): Boolean {
     return runCatching {
+      val editable =
+        urlBar.isEditable ||
+          urlBar.className?.toString()?.contains("EditText", ignoreCase = true) == true
+      if (!editable) return false
       urlBar.performAction(AccessibilityNodeInfo.ACTION_CLICK)
       val args = Bundle().apply {
         putCharSequence(
@@ -2963,9 +2966,10 @@ class TaskPilotAccessibilityService :
   private fun launchBrowserToTasksUrl() {
     val launchNow = System.currentTimeMillis()
     ocrRateLimitUntilMs = maxOf(ocrRateLimitUntilMs, launchNow + 750L)
-    val preferred = AutomationCoordinator.state.value.preferredBrowserPackage
+    val state = AutomationCoordinator.state.value
+    val preferred = state.preferredBrowserPackage
     val targetPkg = resolveInstalledBrowserPackage(preferred)
-    val browserName = AutomationConfig.displayNameForPackage(targetPkg ?: preferred)
+    val browserName = AutomationConfig.displayNameForPackage(targetPkg ?: preferred, state.installedBrowsers)
     AutomationCoordinator.log(LogLevel.INFO, "Ouverture de $browserName → pr.social/tasks")
 
     val intent =
@@ -2987,7 +2991,7 @@ class TaskPilotAccessibilityService :
 
   private fun bringBrowserToFront(preferred: String) {
     val targetPkg =
-      activeDetectedBrowserPkg?.takeIf { it in AutomationConfig.SUPPORTED_BROWSER_PACKAGES }
+      activeDetectedBrowserPkg?.takeIf { AutomationConfig.isPackageInPreferredFamily(it, preferred) }
         ?: resolveInstalledBrowserPackage(preferred)
         ?: return
     val launchIntent =

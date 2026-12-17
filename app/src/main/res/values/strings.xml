@@ -1,9 +1,9 @@
 <resources>
     <string name="app_name">PR BOT</string>
     <string name="accessibility_service_label">PR BOT Automatisation</string>
-    <string name="accessibility_service_description">Permet à PR BOT de lire les boutons à l\'écran dans Chrome/Brave et Instagram et d\'effectuer des clics automatiques calibrés sur pr.social/tasks.</string>
+    <string name="accessibility_service_description">Permet à PR BOT de lire les boutons à l\'écran dans votre navigateur et Instagram et d\'effectuer des clics automatiques calibrés sur pr.social/tasks.</string>
 
-    <string name="hero_subtitle">Automatisation calibrée • Chrome &amp; Instagram</string>
+    <string name="hero_subtitle">Automatisation calibrée • Navigateur &amp; Instagram</string>
     <string name="status_accessibility_active">Accessibilité active</string>
     <string name="status_accessibility_inactive">Accessibilité requise</string>
     <string name="action_enable_accessibility">Activer l\'accessibilité</string>

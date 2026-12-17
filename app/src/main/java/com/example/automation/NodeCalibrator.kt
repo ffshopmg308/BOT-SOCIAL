@@ -364,9 +364,8 @@ object NodeCalibrator {
         AutomationConfig.isBrowserPackage(packageName) ||
         hasPrModal ||
         visibleNodes.any {
-          val id = it.viewIdResourceName.orEmpty()
           val l = it.normalizedLabel()
-          id.contains("url_bar") ||
+          isBrowserAddressBarNode(it, screenHeight) ||
             l.contains("pr.social") ||
             l.contains(".social/tasks") ||
             l.contains("abonnement sur instagram") ||
@@ -882,11 +881,36 @@ object NodeCalibrator {
     }
   }
 
+  fun isBrowserAddressBarNode(
+    node: UiNodeSnapshot,
+    screenHeight: Int,
+  ): Boolean {
+    val id = node.viewIdResourceName?.lowercase().orEmpty()
+    if (id.isEmpty()) return false
+    val matchesKnownId =
+      id.endsWith("url_bar") ||
+        id.endsWith("omnibox_text_input") ||
+        id.endsWith("location_bar") ||
+        id.endsWith("mozac_browser_toolbar_url_view") ||
+        id.endsWith("url_bar_title") ||
+        id.endsWith("location_bar_edit_text") ||
+        id.endsWith("omnibartextinput") ||
+        id.endsWith("omnibar_text_input") ||
+        id.endsWith("url_field") ||
+        id.endsWith("address_bar") ||
+        id.endsWith("url_edit")
+    if (!matchesKnownId) return false
+    if (screenHeight <= 0) return true
+    return node.bounds.top < (screenHeight * 0.24f).toInt() ||
+      node.bounds.bottom > (screenHeight * 0.82f).toInt()
+  }
+
   fun findBrowserInRecents(
     nodes: List<UiNodeSnapshot>,
     preferredBrowserPackage: String,
     screenWidth: Int,
     screenHeight: Int,
+    preferredBrowserLabel: String? = null,
   ): ScreenDecision.TapRecentsBrowserCard? {
     val visible =
       nodes.filter {
@@ -899,9 +923,14 @@ object NodeCalibrator {
       }
     if (visible.isEmpty()) return null
 
-    val targetKeyword =
-      if (preferredBrowserPackage in AutomationConfig.BRAVE_VARIANTS) "brave" else "chrome"
-    val displayName = AutomationConfig.displayNameForPackage(preferredBrowserPackage)
+    val keywords = AutomationConfig.browserKeywordsForPackage(preferredBrowserPackage, preferredBrowserLabel)
+    val fallbackName = AutomationConfig.displayNameForPackage(preferredBrowserPackage)
+    val displayName =
+      if (fallbackName == "Navigateur" && !preferredBrowserLabel.isNullOrBlank()) {
+        preferredBrowserLabel
+      } else {
+        fallbackName
+      }
     val nodeMap = visible.associateBy { it.id }
 
     val matchingLabels =
@@ -910,13 +939,16 @@ object NodeCalibrator {
         val inCenterLane =
           node.bounds.centerX in (screenWidth * 0.14f).toInt()..(screenWidth * 0.86f).toInt() ||
             node.bounds.width >= (screenWidth * 0.35f).toInt()
-        (l == targetKeyword ||
-          l.startsWith("$targetKeyword ") ||
-          l.startsWith("$targetKeyword,") ||
+        val matchesKeyword =
+          keywords.any { kw ->
+            l == kw ||
+              l.startsWith("$kw ") ||
+              l.startsWith("$kw,") ||
+              l.contains(kw)
+          }
+        (matchesKeyword ||
           l.contains("pr.social") ||
-          l.contains("tâches") ||
-          (targetKeyword == "brave" && l.contains("brave")) ||
-          (targetKeyword == "chrome" && l.contains("chrome"))) &&
+          l.contains("tâches")) &&
           inCenterLane &&
           !l.contains("instagram") &&
           node.bounds.top in (screenHeight * 0.03f).toInt()..(screenHeight * 0.88f).toInt() &&
@@ -927,7 +959,16 @@ object NodeCalibrator {
       matchingLabels.maxByOrNull { node ->
         var score = 50
         val l = node.normalizedLabel()
-        if (l == targetKeyword) score += 120
+        val primaryKw = keywords.firstOrNull()
+        if (primaryKw != null && l == primaryKw) {
+          score += 120
+        } else if (keywords.any { l == it }) {
+          score += 105
+        } else if (keywords.any { l.startsWith("$it ") || l.startsWith("$it,") }) {
+          score += 80
+        } else if (keywords.any { l.contains(it) }) {
+          score += 55
+        }
         if (l.contains("pr.social")) score += 90
         if (node.bounds.height >= (screenHeight * 0.18f).toInt()) score += 80
         // Prefer card centered horizontally in Recents carousel
@@ -1810,11 +1851,7 @@ object NodeCalibrator {
     fallbackTaskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
   ): ScreenDecision {
     val urlBar =
-      nodes.firstOrNull {
-        val id = it.viewIdResourceName.orEmpty()
-        (id.endsWith("url_bar") || id.endsWith("omnibox_text_input") || id.endsWith("location_bar")) &&
-          (it.bounds.top < (screenHeight * 0.22f).toInt() || it.bounds.bottom > (screenHeight * 0.85f).toInt())
-      }
+      nodes.firstOrNull { isBrowserAddressBarNode(it, screenHeight) }
 
     val urlText = urlBar?.normalizedText().orEmpty()
     val hasPrSocialContent =
@@ -2434,7 +2471,7 @@ object NodeCalibrator {
       nodes
         .filter { node ->
           if (urlBar != null && node.id == urlBar.id) return@filter false
-          if (node.viewIdResourceName?.let { it.endsWith("url_bar") || it.endsWith("omnibox_text_input") || it.endsWith("location_bar") } == true) {
+          if (isBrowserAddressBarNode(node, screenHeight)) {
             return@filter false
           }
           val combined = node.normalizedLabel()

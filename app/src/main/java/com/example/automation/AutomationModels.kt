@@ -33,7 +33,7 @@ enum class TaskEventStage(val stepIndex: Int, val label: String) {
 enum class NavigationReturnMode(val label: String, val description: String) {
   THREE_BUTTON_RECENTS(
     label = "Navigation 3 boutons (Récents)",
-    description = "Ouvre les Applis récentes (bouton ▢) et clique Brave/Chrome",
+    description = "Ouvre les Applis récentes (bouton ▢) et clique votre navigateur choisi",
   ),
   THREE_BUTTON_BACK(
     label = "Navigation 3 boutons (Retour)",
@@ -52,6 +52,11 @@ enum class LogLevel {
   WARNING,
   ERROR,
 }
+
+data class InstalledBrowserInfo(
+  val packageName: String,
+  val label: String,
+)
 
 data class AutomationLogEntry(
   val id: Long,
@@ -92,6 +97,7 @@ data class AutomationState(
   val activeTaskType: InstagramTaskType = InstagramTaskType.FOLLOW_ACCOUNT,
   val activeTargetHandle: String? = null,
   val preferredBrowserPackage: String = AutomationConfig.CHROME_PACKAGE,
+  val installedBrowsers: List<InstalledBrowserInfo> = emptyList(),
   val showOverlayWhenIdle: Boolean = true,
   val ocrEnabled: Boolean = AutomationConfig.isOcrSupportedOnDevice(),
   val humanModeEnabled: Boolean = true,
@@ -127,6 +133,9 @@ data class AutomationState(
 
   val performanceProfile: PerformanceProfile
     get() = PerformanceEngine.computeProfile(powerLevelPercent, cpuCores, fastDetectionBoost)
+
+  val activeBrowserDisplayName: String
+    get() = AutomationConfig.displayNameForPackage(preferredBrowserPackage, installedBrowsers)
 
   val formattedHardwareSummary: String
     get() =

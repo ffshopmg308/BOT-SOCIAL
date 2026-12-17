@@ -36,10 +36,15 @@ object AutomationCoordinator {
     val appCtx = context.applicationContext
     appContext = appCtx
     val igLiteInstalled = AutomationConfig.isInstagramLiteInstalled(appCtx)
+    val installedBrowsers = AutomationConfig.detectInstalledBrowsers(appCtx)
     val hw = PerformanceEngine.detectDeviceHardware(appCtx)
-    _state.update {
-      it.copy(
+    _state.update { cur ->
+      val resolvedPreferred =
+        resolvePreferredBrowserFromInstalled(appCtx, cur.preferredBrowserPackage, installedBrowsers)
+      cur.copy(
         isInstagramLiteInstalled = igLiteInstalled,
+        installedBrowsers = installedBrowsers,
+        preferredBrowserPackage = resolvedPreferred,
         cpuCores = hw.cpuCores,
         totalRamGb = hw.totalRamGb,
         isLowRamDevice = hw.isLowRamDevice,
@@ -59,6 +64,8 @@ object AutomationCoordinator {
         !_state.value.isRunning &&
           ((nextOpenCount == 2 && saved.lastDonationPopupAtMs == 0L) ||
             (nextOpenCount >= 3 && nextOpenCount % 3 == 0 && cooldownElapsed))
+      val resolvedSavedBrowser =
+        resolvePreferredBrowserFromInstalled(appCtx, saved.preferredBrowserPackage, installedBrowsers)
       _state.update {
         it.copy(
           verifiedCount = saved.verifiedCount,
@@ -67,7 +74,7 @@ object AutomationCoordinator {
           totalCyclesCompleted = saved.totalCyclesCompleted,
           totalEarnedUsd = saved.totalEarnedUsd,
           maxLoopsPerCycle = saved.maxLoopsPerCycle,
-          preferredBrowserPackage = saved.preferredBrowserPackage,
+          preferredBrowserPackage = resolvedSavedBrowser,
           showOverlayWhenIdle = saved.showOverlayWhenIdle,
           ocrEnabled = if (it.isOcrSupportedOnDevice) saved.ocrEnabled else false,
           humanModeEnabled = saved.humanModeEnabled,
@@ -85,15 +92,35 @@ object AutomationCoordinator {
   fun refreshDeviceEnvironment(context: Context) {
     val appCtx = context.applicationContext
     val igLiteInstalled = AutomationConfig.isInstagramLiteInstalled(appCtx)
+    val installedBrowsers = AutomationConfig.detectInstalledBrowsers(appCtx)
     val hw = PerformanceEngine.detectDeviceHardware(appCtx)
-    _state.update {
-      it.copy(
+    _state.update { cur ->
+      val resolvedPreferred =
+        resolvePreferredBrowserFromInstalled(appCtx, cur.preferredBrowserPackage, installedBrowsers)
+      cur.copy(
         isInstagramLiteInstalled = igLiteInstalled,
+        installedBrowsers = installedBrowsers,
+        preferredBrowserPackage = resolvedPreferred,
         cpuCores = hw.cpuCores,
         totalRamGb = hw.totalRamGb,
         isLowRamDevice = hw.isLowRamDevice,
       )
     }
+  }
+
+  private fun resolvePreferredBrowserFromInstalled(
+    context: Context,
+    preferred: String,
+    installedBrowsers: List<InstalledBrowserInfo>,
+  ): String {
+    if (installedBrowsers.any { it.packageName == preferred }) return preferred
+    if (preferred.isNotBlank() && AutomationConfig.isPackageLaunchableOrViewable(context, preferred)) {
+      return preferred
+    }
+    installedBrowsers
+      .firstOrNull { AutomationConfig.isPackageInPreferredFamily(it.packageName, preferred) }
+      ?.let { return it.packageName }
+    return installedBrowsers.firstOrNull()?.packageName ?: preferred
   }
 
   fun attachService(bridge: ServiceControlBridge) {
@@ -511,7 +538,10 @@ object AutomationCoordinator {
     val sb = StringBuilder()
     sb.appendLine("=== DIAGNOSTIC ${AutomationConfig.appDisplayTitle()} ===")
     sb.appendLine("Android: ${s.androidRelease} (API ${s.androidSdkInt}) • ${s.formattedHardwareSummary}")
-    sb.appendLine("Navigateur cible: ${AutomationConfig.displayNameForPackage(s.preferredBrowserPackage)} (${s.preferredBrowserPackage})")
+    sb.appendLine("Navigateur cible: ${s.activeBrowserDisplayName} (${s.preferredBrowserPackage})")
+    if (s.installedBrowsers.isNotEmpty()) {
+      sb.appendLine("Navigateurs installés: ${s.installedBrowsers.joinToString { "${it.label} (${it.packageName})" }}")
+    }
     sb.appendLine("Accessibilité activée: ${s.isAccessibilityEnabled} • Service lié: ${s.isServiceConnected}")
     sb.appendLine("Capacités service: contenuFenêtre=${s.canRetrieveWindowContent}, gestes=${s.canPerformGestures}, captureOCR=${s.canTakeScreenshotCapability}")
     sb.appendLine("Superposition OSD: ${s.isOverlayPermissionGranted} • Notifications: ${s.isNotificationPermissionGranted}")

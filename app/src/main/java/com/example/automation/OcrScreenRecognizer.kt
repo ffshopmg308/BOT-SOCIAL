@@ -69,6 +69,7 @@ class OcrScreenRecognizer {
     preferInstagramLite: Boolean = false,
     isReturningViaRecents: Boolean = false,
     preferredBrowserPackage: String = AutomationConfig.CHROME_PACKAGE,
+    preferredBrowserLabel: String? = null,
     recentlyTappedFollow: Boolean = false,
     lastFollowTapY: Int = -1,
     recentlyTappedLike: Boolean = false,
@@ -97,6 +98,7 @@ class OcrScreenRecognizer {
         preferInstagramLite = preferInstagramLite,
         isReturningViaRecents = isReturningViaRecents,
         preferredBrowserPackage = preferredBrowserPackage,
+        preferredBrowserLabel = preferredBrowserLabel,
         recentlyTappedFollow = recentlyTappedFollow,
         lastFollowTapY = lastFollowTapY,
         recentlyTappedLike = recentlyTappedLike,
@@ -135,6 +137,7 @@ class OcrScreenRecognizer {
     preferInstagramLite: Boolean = false,
     isReturningViaRecents: Boolean = false,
     preferredBrowserPackage: String = AutomationConfig.CHROME_PACKAGE,
+    preferredBrowserLabel: String? = null,
     recentlyTappedFollow: Boolean = false,
     lastFollowTapY: Int = -1,
     recentlyTappedLike: Boolean = false,
@@ -194,6 +197,7 @@ class OcrScreenRecognizer {
           preferredBrowserPackage = preferredBrowserPackage,
           screenWidth = actualW,
           screenHeight = actualH,
+          preferredBrowserLabel = preferredBrowserLabel,
         )
       if (recentsHit != null) {
         return OcrAnalysisResult(

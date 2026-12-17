@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,12 +23,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stop
@@ -137,7 +141,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
     topBar = {
       TopAppBar(
         title = {
-          val browserName = AutomationConfig.displayNameForPackage(state.preferredBrowserPackage)
+          val browserName = state.activeBrowserDisplayName
           Column {
             Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -181,7 +185,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
           }
         },
         actions = {
-          val browserName = AutomationConfig.displayNameForPackage(state.preferredBrowserPackage)
+          val browserName = state.activeBrowserDisplayName
           FilledTonalButton(
             onClick = { viewModel.openBrowserPreview(context) },
             colors =
@@ -198,7 +202,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
               modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text(browserName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(browserName, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
@@ -358,7 +362,12 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
 
             item { MetricsStrip(state = state) }
 
-            item { CalibratedPipelineCard(currentPhase = state.phase) }
+            item {
+              CalibratedPipelineCard(
+                currentPhase = state.phase,
+                browserName = state.activeBrowserDisplayName,
+              )
+            }
 
             item {
               PowerPerformanceCard(
@@ -375,6 +384,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
               CalibrationSettingsCard(
                 state = state,
                 onSelectBrowser = { viewModel.selectBrowser(it) },
+                onRefreshBrowsers = { viewModel.refreshAccessibilityStatus() },
                 onSelectNavigationMode = { viewModel.setNavigationReturnMode(it) },
                 onToggleInstagramLite = { viewModel.setUseInstagramLiteIfAvailable(it) },
                 onToggleOverlay = { viewModel.setShowOverlayWhenIdle(it) },
@@ -519,7 +529,10 @@ private fun ControlActionBar(
 }
 
 @Composable
-private fun CalibratedPipelineCard(currentPhase: AutomationPhase) {
+private fun CalibratedPipelineCard(
+  currentPhase: AutomationPhase,
+  browserName: String,
+) {
   Surface(
     shape = RoundedCornerShape(20.dp),
     color = SlateSurface,
@@ -551,8 +564,8 @@ private fun CalibratedPipelineCard(currentPhase: AutomationPhase) {
 
       PipelineStepRow(
         stepNumber = 1,
-        title = "Ouvrir navigateur → pr.social/tasks",
-        detail = "Lance Brave ou Chrome selon votre sélection",
+        title = "Ouvrir $browserName → pr.social/tasks",
+        detail = "Travaille exclusivement dans le navigateur installé sélectionné",
         isActive = currentPhase == AutomationPhase.OPENING_CHROME,
       )
       PipelineStepRow(
@@ -582,7 +595,7 @@ private fun CalibratedPipelineCard(currentPhase: AutomationPhase) {
       PipelineStepRow(
         stepNumber = 6,
         title = "Vérifier « Suivi(e) » → Retour 3 boutons",
-        detail = "Passe par Récents (▢) vers Brave/Chrome après IG Lite/IG",
+        detail = "Passe par Récents (▢) vers $browserName après IG Lite/IG",
         isActive =
           currentPhase == AutomationPhase.VERIFYING_FOLLOWED ||
             currentPhase == AutomationPhase.RETURNING_TO_CHROME,
@@ -606,10 +619,12 @@ private fun CalibratedPipelineCard(currentPhase: AutomationPhase) {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalibrationSettingsCard(
   state: AutomationState,
   onSelectBrowser: (String) -> Unit,
+  onRefreshBrowsers: () -> Unit,
   onSelectNavigationMode: (NavigationReturnMode) -> Unit,
   onToggleInstagramLite: (Boolean) -> Unit,
   onToggleOverlay: (Boolean) -> Unit,
@@ -634,34 +649,91 @@ private fun CalibrationSettingsCard(
         color = MaterialTheme.colorScheme.onSurface,
       )
 
-      Text(
-        text = "Navigateur cible",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-          selected = state.preferredBrowserPackage == AutomationConfig.CHROME_PACKAGE,
-          onClick = { onSelectBrowser(AutomationConfig.CHROME_PACKAGE) },
-          label = { Text("Chrome") },
-          colors =
-            FilterChipDefaults.filterChipColors(
-              selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
-              selectedLabelColor = ElectricOrange,
-            ),
-          modifier = Modifier.testTag("browser_chrome_chip"),
-        )
-        FilterChip(
-          selected = state.preferredBrowserPackage == AutomationConfig.BRAVE_PACKAGE,
-          onClick = { onSelectBrowser(AutomationConfig.BRAVE_PACKAGE) },
-          label = { Text("Brave") },
-          colors =
-            FilterChipDefaults.filterChipColors(
-              selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
-              selectedLabelColor = ElectricOrange,
-            ),
-          modifier = Modifier.testTag("browser_brave_chip"),
-        )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Navigateur installé sur l'appareil",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text =
+              if (state.installedBrowsers.isNotEmpty()) {
+                "${state.installedBrowsers.size} détecté(s) — le bot travaille dans ${state.activeBrowserDisplayName}"
+              } else {
+                "Aucun navigateur détecté — sélection manuelle (${state.activeBrowserDisplayName})"
+              },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        IconButton(
+          onClick = onRefreshBrowsers,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("refresh_browsers_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Actualiser les navigateurs installés",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+
+      val browserOptions =
+        if (state.installedBrowsers.isNotEmpty()) {
+          state.installedBrowsers
+        } else {
+          listOf(
+            com.example.automation.InstalledBrowserInfo(AutomationConfig.CHROME_PACKAGE, "Chrome"),
+            com.example.automation.InstalledBrowserInfo(AutomationConfig.BRAVE_PACKAGE, "Brave"),
+          )
+        }
+
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        browserOptions.forEach { browser ->
+          val isSelected = state.preferredBrowserPackage == browser.packageName
+          FilterChip(
+            selected = isSelected,
+            onClick = { onSelectBrowser(browser.packageName) },
+            leadingIcon =
+              if (isSelected) {
+                {
+                  Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              } else null,
+            label = {
+              Text(
+                text = browser.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
+                selectedLabelColor = ElectricOrange,
+                selectedLeadingIconColor = ElectricOrange,
+              ),
+            modifier =
+              Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("browser_chip_${browser.packageName}"),
+          )
+        }
       }
 
       HorizontalDivider(color = SlateBorder)

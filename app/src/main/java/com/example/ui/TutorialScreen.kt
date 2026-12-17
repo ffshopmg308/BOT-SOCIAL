@@ -127,8 +127,8 @@ fun TutorialsTabContent(
           steps =
             listOf(
               "• Activez la « Navigation à 3 boutons » (◁ Retour • ○ Accueil • ▢ Récents) dans Paramètres → Système → Gestes / Mode de navigation.",
-              "• PR BOT laisse toujours le navigateur gérer l'ouverture : si Brave/Chrome redirige vers Instagram Lite, PR BOT y clique « Suivre » puis revient par Récents (▢) vers votre navigateur.",
-              "• Pour un mode 100% Web (sans appli IG), désactivez « Ouvrir les liens compatibles » dans les infos d'Instagram et les liens externes dans Brave : PR BOT restera dans le navigateur.",
+              "• PR BOT laisse toujours votre navigateur choisi gérer l'ouverture : s'il redirige vers Instagram Lite, PR BOT y clique « Suivre » puis revient par Récents (▢) vers votre navigateur.",
+              "• Pour un mode 100% Web (sans appli IG), désactivez « Ouvrir les liens compatibles » dans les infos d'Instagram et les liens externes dans votre navigateur : PR BOT restera dans le navigateur.",
             ),
           actionButtons = {
             FilledTonalButton(
@@ -155,8 +155,8 @@ fun TutorialsTabContent(
           title = "3. Comment lancer une session",
           steps =
             listOf(
-              "1) Connectez-vous à https://pr.social/tasks dans Brave ou Chrome et connectez votre compte Instagram / Instagram Lite.",
-              "2) Dans l'onglet Contrôle, choisissez votre navigateur (Brave ou Chrome) et réglez la limite de boucle (50 tâches vérifiées par cycle).",
+              "1) Connectez-vous à https://pr.social/tasks dans l'un de vos navigateurs installés (Chrome, Brave, Samsung Internet, Firefox, Edge, Opera, etc.) et connectez votre compte Instagram.",
+              "2) Dans l'onglet Contrôle (section Calibration & Cycle), choisissez le navigateur installé où le bot doit travailler et réglez la limite de boucle.",
               "3) Note : les tâches « Toutes les places sont prises » sont sautées sans augmenter le compteur de boucle (1/50).",
               "4) Appuyez sur « Démarrer l'automatisation » (ou sur ▶ depuis le menu flottant).",
             ),
