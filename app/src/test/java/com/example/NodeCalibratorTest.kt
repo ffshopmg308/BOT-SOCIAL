@@ -2992,7 +2992,141 @@ class NodeCalibratorTest {
       )
     assertTrue("Aligned Suivi(e) next to Contacter must verify follow instead of tapping suggestion Suivre, got $alignedDecision", alignedDecision is ScreenDecision.FollowVerified)
   }
+
+  @Test
+  fun `TurboAbonnes list ignores header banners and selects Follow or Like IG task`() {
+    val listNodes =
+      listOf(
+        node(1, text = "app.turboabonnes.com/tasks?net=instagram", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "10 likes", left = 200, top = 300, right = 450, bottom = 350),
+        node(3, text = "2 / 20 tâches", left = 680, top = 300, right = 940, bottom = 350),
+        node(4, text = "NOUVELLE", left = 90, top = 510, right = 260, bottom = 560),
+        node(5, text = "Premium : 0,014 € par abonn...", left = 280, top = 510, right = 860, bottom = 560),
+        node(6, text = "S'abonner sur Instag...", left = 220, top = 1040, right = 780, bottom = 1120),
+        node(7, text = "J'aime sur Instag...", left = 220, top = 1280, right = 780, bottom = 1360),
+      )
+
+    val followDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = listNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Expected TapSubscriptionTask, got $followDecision", followDecision is ScreenDecision.TapSubscriptionTask)
+    assertEquals(InstagramTaskType.FOLLOW_ACCOUNT, (followDecision as ScreenDecision.TapSubscriptionTask).taskType)
+    assertEquals(1080, followDecision.tapY)
+
+    val likeOnlyNodes =
+      listNodes.filter { it.id != 6 }
+    val likeDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = likeOnlyNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Expected TapSubscriptionTask LIKE_POST, got $likeDecision", likeDecision is ScreenDecision.TapSubscriptionTask)
+    assertEquals(InstagramTaskType.LIKE_POST, (likeDecision as ScreenDecision.TapSubscriptionTask).taskType)
+  }
+
+  @Test
+  fun `TurboAbonnes active modal ignores user account handle and opens target link or verifies`() {
+    val step4Modal =
+      listOf(
+        node(1, text = "app.turboabonnes.com", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "Termine ou annule d'abord ta tâche en cours.", left = 80, top = 520, right = 940, bottom = 570, clickable = false),
+        node(3, text = "S'abonner sur Instagram", left = 190, top = 900, right = 780, bottom = 950, clickable = false),
+        node(4, text = "@bobmusic.fr", left = 190, top = 960, right = 540, bottom = 1005, clickable = false),
+        node(5, text = "DEPUIS LE COMPTE", left = 540, top = 1130, right = 880, bottom = 1165, clickable = false),
+        node(6, text = "@joh_nah_308", left = 540, top = 1180, right = 840, bottom = 1225, clickable = false),
+        node(7, text = "https://www.instagram.com/bobmusic.fr/", left = 80, top = 1480, right = 820, bottom = 1560),
+        node(8, text = "Vérifier mon abonnement", left = 60, top = 1900, right = 1020, bottom = 2030),
+      )
+
+    val beforeFollowDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = step4Modal,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Before follow must open profile link, got $beforeFollowDecision", beforeFollowDecision is ScreenDecision.TapProfileLink)
+    assertEquals("@bobmusic.fr", (beforeFollowDecision as ScreenDecision.TapProfileLink).targetHandle)
+
+    val afterFollowDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = step4Modal,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = true,
+        expectedStage = TaskEventStage.VERIFY_SUBSCRIPTION,
+      )
+    assertTrue("After follow must tap Verify directly, got $afterFollowDecision", afterFollowDecision is ScreenDecision.TapVerifySubscription)
+  }
+
+  @Test
+  fun `TurboAbonnes post-verify modal extracts euro reward ignoring Premium banner and waits countdown`() {
+    val postVerifyModal =
+      listOf(
+        node(1, text = "app.turboabonnes.com", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "Premium : 0,014 € par abonn...", left = 260, top = 510, right = 860, bottom = 560, clickable = false),
+        node(3, text = "C'est noté, on vérifie bientôt", left = 140, top = 1520, right = 940, bottom = 1580, clickable = false),
+        node(4, text = "+0,0022 € en attente · on vérifie sur Instagram dans 3 à 5 minutes", left = 90, top = 1610, right = 990, bottom = 1690, clickable = false),
+        node(5, text = "+1 Points une fois validée · Encore 18 tâches → récompenses débloquées", left = 90, top = 1760, right = 990, bottom = 1880, clickable = false),
+        node(6, text = "Prochaine tâche dans 3 s", left = 60, top = 1970, right = 1020, bottom = 2090),
+      )
+
+    val extractedEur = NodeCalibrator.extractRewardUsd(postVerifyModal, h)
+    assertEquals(0.0022, extractedEur ?: -1.0, 0.00001)
+
+    val waitDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = postVerifyModal,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = true,
+      )
+    assertTrue("Expected WaitAndTapNextTask, got $waitDecision", waitDecision is ScreenDecision.WaitAndTapNextTask)
+    assertTrue((waitDecision as ScreenDecision.WaitAndTapNextTask).isConfirmedVerification)
+  }
+
+  @Test
+  fun `TurboAbonnes top full-task toast yields DismissFullTaskNotice then selects next task when debounced`() {
+    val topFullToastList =
+      listOf(
+        node(1, text = "app.turboabonnes.com", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "Toutes les places sont prises", left = 140, top = 260, right = 940, bottom = 340, clickable = false),
+        node(3, text = "S'abonner sur Instag...", left = 220, top = 1120, right = 780, bottom = 1200),
+      )
+
+    val toastDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = topFullToastList,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+        ignoreFullTaskToast = false,
+      )
+    assertTrue("Expected DismissFullTaskNotice when toast active, got $toastDecision", toastDecision is ScreenDecision.DismissFullTaskNotice)
+    assertTrue(!(toastDecision as ScreenDecision.DismissFullTaskNotice).hasOpenModal)
+
+    val nextTaskDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = topFullToastList,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+        ignoreFullTaskToast = true,
+      )
+    assertTrue("Expected TapSubscriptionTask when toast already handled, got $nextTaskDecision", nextTaskDecision is ScreenDecision.TapSubscriptionTask)
+  }
 }
-
-
 

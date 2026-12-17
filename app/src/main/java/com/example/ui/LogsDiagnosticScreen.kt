@@ -431,7 +431,7 @@ private fun PermissionsAuditCard(
         onFixClick = if (!state.isAccessibilityEnabled) onOpenAccessibilitySettings else null,
       )
       PermissionAuditRow(
-        label = "Service lié (PR BOT)",
+        label = "Service lié (Turbautom)",
         detail = if (state.isServiceConnected) "Connecté au système" else "Désactivez puis réactivez dans Accessibilité",
         ok = state.isServiceConnected,
         onFixClick = if (!state.isServiceConnected) onOpenAccessibilitySettings else null,

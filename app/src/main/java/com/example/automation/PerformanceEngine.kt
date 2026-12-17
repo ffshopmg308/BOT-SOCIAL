@@ -268,7 +268,7 @@ object PerformanceEngine {
     if (!state.isLowRamDevice) workflowScore += 8
     val clampedWorkflow = workflowScore.coerceIn(25, 100)
     val workflowDetail =
-      "${state.cpuCores} CPU (${state.performanceProfile.workerThreads}T) • Cycle ${state.performanceProfile.loopFloorDelayMs} ms • Attente Vérif ≥ 6,2 s"
+      "${state.cpuCores} CPU (${state.performanceProfile.workerThreads}T) • Cycle ${state.performanceProfile.loopFloorDelayMs} ms • Vérif directe"
 
     val overall = ((clampedOcrScore + clampedRoundTrip + clampedWorkflow) / 3f).roundToInt().coerceIn(25, 100)
 
@@ -284,13 +284,13 @@ object PerformanceEngine {
     val bottleneck =
       when {
         !state.isAccessibilityEnabled || !state.isServiceConnected ->
-          "Activez l'accessibilité PR BOT pour exploiter l'Overdrive."
+          "Activez l'accessibilité Turbautom pour exploiter l'Overdrive."
         !state.isBatteryOptimizationIgnored ->
           "Désactivez l'optimisation batterie pour éviter les ralentissements lors des va-et-vient."
         state.isOcrSupportedOnDevice && !state.effectiveOcrEnabled ->
           "Activez la reconnaissance OCR + Couleur pour accélérer la détection sur Instagram."
         recommendedMaxPower >= 150 ->
-          "Matériel optimal : vous pouvez pousser jusqu'à 150% Overdrive (+garde anti-Revérifier active)."
+          "Matériel optimal : vous pouvez pousser jusqu'à 150% Overdrive (vérification directe TurboAbonnés)."
         else ->
           "Profil recommandé : ${recommendedMaxPower}% pour un équilibre optimal vitesse/stabilité."
       }
@@ -388,7 +388,7 @@ object PowerDispatcherManager {
             }
             runnable.run()
           },
-          "prbot-worker-${threadCounter.getAndIncrement()}",
+          "turbautom-worker-${threadCounter.getAndIncrement()}",
         ).apply {
           isDaemon = true
           priority = if (urgent) Thread.MAX_PRIORITY else (Thread.NORM_PRIORITY + 1)

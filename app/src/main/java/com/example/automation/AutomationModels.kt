@@ -12,9 +12,9 @@ enum class AutomationPhase(val label: String) {
   VERIFYING_FOLLOWED("Vérification « Suivi(e) »"),
   RETURNING_TO_CHROME("Retour via Récents / 3 boutons"),
   VERIFYING_SUBSCRIPTION("Clic sur « Vérifier mon abonnement »"),
-  WAITING_POST_VERIFY("Attente 5 s avant tâche suivante"),
+  WAITING_POST_VERIFY("Attente 3 s avant tâche suivante"),
   CLICKING_NEXT_TASK("Clic sur « Tâche suivante »"),
-  SKIPPING_FULL_TASK("Places prises → « Tâche suivante »"),
+  SKIPPING_FULL_TASK("Places prises → autre tâche"),
   COOLDOWN_PAUSE("Pause 35 min (50 boucles atteintes)"),
   PAUSED("En pause"),
   ERROR("Intervention requise"),
@@ -27,7 +27,7 @@ enum class TaskEventStage(val stepIndex: Int, val label: String) {
   FOLLOW_PROFILE(4, "Suivi sur Instagram"),
   RETURN_TO_BROWSER(5, "Retour au navigateur"),
   VERIFY_SUBSCRIPTION(6, "Vérification abonnement"),
-  POST_VERIFY_AND_NEXT(7, "Attente 5 s & suivante"),
+  POST_VERIFY_AND_NEXT(7, "Attente 3 s & suivante"),
 }
 
 enum class NavigationReturnMode(val label: String, val description: String) {
@@ -120,7 +120,7 @@ data class AutomationState(
   val logs: List<AutomationLogEntry> = emptyList(),
 ) {
   val formattedEarningsUsd: String
-    get() = String.format(java.util.Locale.US, "$%.4f", totalEarnedUsd)
+    get() = String.format(java.util.Locale.FRANCE, "%.4f €", totalEarnedUsd)
 
   val successRatePercent: Int
     get() {

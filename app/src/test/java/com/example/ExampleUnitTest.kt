@@ -24,6 +24,9 @@ class ExampleUnitTest {
   fun betaDisclaimerFlag_matchesBuildConfig() {
     assertEquals(BuildConfig.BETA_DISCLAIMER_ENABLED, AutomationConfig.IS_BETA_RELEASE)
     assertEquals(BuildConfig.BETA_BUILD_TAG.isNotEmpty(), AutomationConfig.IS_BETA_RELEASE)
+    assertEquals("https://app.turboabonnes.com/tasks?net=instagram", AutomationConfig.TARGET_TASKS_URL)
+    assertTrue(AutomationConfig.isTargetTasksDomain("app.turboabonnes.com/tasks?net=instagram"))
+    assertTrue(AutomationConfig.appDisplayTitle().startsWith("Turbautom"))
   }
 
   @Test

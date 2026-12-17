@@ -231,7 +231,7 @@ fun PrBotSplashOverlay(
         ) {
           Image(
             painter = painterResource(id = R.drawable.ic_taskpilot_icon_1797016567128),
-            contentDescription = "PR BOT",
+            contentDescription = "Turbautom",
             modifier = Modifier.fillMaxSize(),
           )
         }
@@ -239,7 +239,7 @@ fun PrBotSplashOverlay(
         Spacer(Modifier.height(26.dp))
 
         Text(
-          text = "PR BOT",
+          text = "Turbautom",
           fontFamily = SpaceGroteskFontFamily,
           fontWeight = FontWeight.Bold,
           fontSize = 42.sp,
@@ -268,7 +268,7 @@ fun PrBotSplashOverlay(
         Spacer(Modifier.height(14.dp))
 
         Text(
-          text = "Automatisation Chrome & Instagram",
+          text = "Automatisation TurboAbonnés & Instagram",
           style = MaterialTheme.typography.bodyMedium,
           color = TextSecondary,
           modifier = Modifier.alpha(titleAlpha.value),

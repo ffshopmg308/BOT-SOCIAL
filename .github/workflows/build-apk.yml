@@ -1,13 +1,17 @@
-name: Build PR BOT Beta APK
+name: Build Turbautom Beta APK
 
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-pr-bot-prerelease
+  group: build-turbautom-prerelease
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +31,7 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next beta build number (b5+)
+      - name: Compute next Turbautom beta build number (b1+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -46,18 +50,24 @@ jobs:
           for r in releases:
               if not r.get("isPrerelease"):
                   continue
-              for field in (r.get("tagName") or "", r.get("name") or ""):
-                  for m in re.finditer(r"(?:^|[^a-zA-Z0-9])b(\d+)(?=$|[^a-zA-Z0-9])", field):
-                      max_b = max(max_b, int(m.group(1)))
-          print(max(5, max_b + 1))
+              tname = (r.get("tagName") or "").strip().lower()
+              rname = (r.get("name") or "").strip().lower()
+              if not (tname.startswith("turbautom-beta-b") or "turbautom" in rname):
+                  continue
+              for field in (tname, rname):
+                  m = re.search(r"turbautom-beta-b(\d+)|\bturbautom\s+b(\d+)", field)
+                  if m:
+                      num = int(m.group(1) or m.group(2))
+                      max_b = max(max_b, num)
+          print(max(1, max_b + 1))
           PY
           )
           BETA_TAG="b${NEXT_NUM}"
           echo "BETA_TAG=${BETA_TAG}" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=pr-bot-beta-${BETA_TAG}" >> "$GITHUB_ENV"
-          echo "APK_NAME=PR-BOT-${BETA_TAG}.apk" >> "$GITHUB_ENV"
-          echo "RELEASE_TITLE=Bot pr bug fix for tester — PR BOT ${BETA_TAG}" >> "$GITHUB_ENV"
-          echo "Version bêta calculée : ${BETA_TAG}"
+          echo "RELEASE_TAG=turbautom-beta-${BETA_TAG}" >> "$GITHUB_ENV"
+          echo "APK_NAME=Turbautom-${BETA_TAG}.apk" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=Turbautom ${BETA_TAG} — Pré-release (TurboAbonnés)" >> "$GITHUB_ENV"
+          echo "Version bêta Turbautom calculée : ${BETA_TAG}"
 
       - name: Generate release keystore
         env:
@@ -67,7 +77,18 @@ jobs:
           keytool -genkey -v -keystore my-upload-key.jks \
             -storepass "$KEY_PASS" -alias upload -keypass "$KEY_PASS" \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=PR BOT,O=PR BOT,C=FR"
+            -dname "CN=Turbautom,O=Turbautom,C=FR"
+
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.NodeCalibratorTest" \
+            --tests "com.example.PerformanceEngineTest" \
+            --tests "com.example.ExampleUnitTest" \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2
 
       - name: Build Release APK (${{ env.BETA_TAG }})
         env:
@@ -89,42 +110,44 @@ jobs:
         run: |
           test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PR-BOT-${{ env.BETA_TAG }}
-          path: ${{ env.APK_NAME }}
+          name: Turbautom-${{ env.BETA_TAG }}
+          path: |
+            ${{ env.APK_NAME }}
+            ${{ env.APK_NAME }}.sha256
 
-      - name: Publish new beta pre-release (preserve b2 and existing releases)
+      - name: Publish new Turbautom beta pre-release (preserve all PR BOT releases)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Conserve toutes les pré-releases existantes (dont pr-bot-beta-b2) et publie la nouvelle pré-release (${RELEASE_TAG})
-
           COMMIT_SHORT=$(git rev-parse --short HEAD)
           COMMIT_MSG=$(git log -1 --pretty=%s)
+          APK_SHA256=$(cut -d' ' -f1 "${APK_NAME}.sha256")
 
           cat > /tmp/beta_release_notes.md << EOF
           ## ${RELEASE_TITLE}
 
-          Version **Bêta Test (${BETA_TAG})** de l'application Android **PR BOT ${BETA_TAG}** — APK prêt à installer : \`${APK_NAME}\`.
-          Les pré-releases précédentes (dont \`pr-bot-beta-b2\`) sont conservées sans suppression.
+          Version **Pré-release (${BETA_TAG})** de l'application Android **Turbautom ${BETA_TAG}** dédiée à **TurboAbonnés** (\`https://app.turboabonnes.com/tasks?net=instagram\`).
+          Toutes les releases et pré-releases précédentes de **PR BOT** restent intégralement conservées.
 
           ### Informations du build bêta
-          - **Build bêta** : \`${BETA_TAG}\` (nom affiché sur le téléphone : \`PR BOT ${BETA_TAG}\`)
+          - **Build bêta** : \`${BETA_TAG}\` (nom affiché : \`Turbautom ${BETA_TAG}\`, avertissement bêta activé)
           - **Fichier APK** : \`${APK_NAME}\`
+          - **SHA-256** : \`${APK_SHA256}\`
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
-          ### Nouveautés & Correctifs inclus
-          - **Base b4 restaurée** : fonctionnement classique fiable en fenêtre unique (Chrome / Brave / Instagram / Instagram Lite).
-          - **Reprise « Tâche en cours → Continuer » & « Ouvrir l'autre tâche »** : détection prioritaire des bandeaux/modales de tâche déjà en cours et réouverture du lien `www.instagram.com`.
-          - **Filtre strict Instagram uniquement (Abonnement & J'aime)** : exclusion des tâches GitHub (`Étoile sur GitHub`, suivi), TikTok, YouTube et commentaires Instagram.
-          - **Analyseur Puissance Système + Overdrive jusqu'à 150 %** : benchmark OCR, va-et-vient et démarches avec garde anti-« Revérifier » avant chaque vérification.
-          - **Option « Boost détection (+20%) » & OSD temps réel** : scan/OCR optimisés et panneau OSD temps réel.
+          ### Spécificités TurboAbonnés & fonctionnalités conservées
+          - **Vérification directe ultra-rapide** : suppression de l'attente anti-« Revérifier » (TurboAbonnés accepte la validation directement).
+          - **Gestion du bandeau « Toutes les places sont prises » en haut d'écran** : comptage propre et sélection immédiate d'une autre tâche Instagram.
+          - **Support multi-navigateurs complet** : détection de tous les navigateurs installés, IG & IG Lite, 3 boutons Récents/Retour.
+          - **Filtre strict Instagram (Abonnement & J'aime)**, **Overdrive 150 %**, **Boost détection (+20 %)**, **OSD flottant** et **Popup Don Créateur (\`0345132836\` — \`ANDRIATAHINARIVELO\`)**.
           EOF
 
-          gh release create "${RELEASE_TAG}" "${APK_NAME}" \
+          gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
             --title "${RELEASE_TITLE}" \
             --notes-file /tmp/beta_release_notes.md \
             --prerelease \

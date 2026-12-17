@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">PR BOT</string>
-    <string name="accessibility_service_label">PR BOT Automatisation</string>
-    <string name="accessibility_service_description">Permet à PR BOT de lire les boutons à l\'écran dans votre navigateur et Instagram et d\'effectuer des clics automatiques calibrés sur pr.social/tasks.</string>
+    <string name="app_name">Turbautom</string>
+    <string name="accessibility_service_label">Turbautom Automatisation</string>
+    <string name="accessibility_service_description">Permet à Turbautom de lire les boutons à l\'écran dans votre navigateur et Instagram et d\'effectuer des clics automatiques calibrés sur app.turboabonnes.com/tasks?net=instagram.</string>
 
     <string name="hero_subtitle">Automatisation calibrée • Navigateur &amp; Instagram</string>
     <string name="status_accessibility_active">Accessibilité active</string>
@@ -23,14 +23,14 @@
     <string name="beta_badge_label">VERSION BÊTA</string>
     <string name="beta_pill_short">BÊTA</string>
     <string name="beta_disclaimer_title">Version Bêta — Avertissement</string>
-    <string name="beta_disclaimer_body">Vous êtes sur une version bêta de PR BOT. Des bugs, ralentissements ou erreurs d\'automatisation peuvent encore survenir pendant les tests.</string>
+    <string name="beta_disclaimer_body">Vous êtes sur une pré-release bêta de Turbautom (TurboAbonnés). Des bugs, ralentissements ou erreurs d\'automatisation peuvent encore survenir pendant les tests.</string>
     <string name="beta_disclaimer_note">Pour accéder au bot, confirmez que vous comprenez et acceptez ces conditions de version bêta.</string>
     <string name="beta_accept_enter">Accepter et entrer</string>
     <string name="beta_decline_exit">Refuser et sortir</string>
-    <string name="keepalive_channel_name">PR BOT — Service actif</string>
-    <string name="keepalive_channel_desc">Maintient PR BOT et le menu flottant OSD actifs pendant le passage entre navigateur et Instagram.</string>
+    <string name="keepalive_channel_name">Turbautom — Service actif</string>
+    <string name="keepalive_channel_desc">Maintient Turbautom et le menu flottant OSD actifs pendant le passage entre navigateur et Instagram.</string>
 
     <string name="donation_dialog_title">Faire un don au créateur</string>
-    <string name="donation_dialog_subtitle">PR BOT vous aide à automatiser vos tâches chaque jour ? Un petit geste soutient les mises à jour !</string>
+    <string name="donation_dialog_subtitle">Turbautom vous aide à automatiser vos tâches chaque jour ? Un petit geste soutient les mises à jour !</string>
     <string name="support_creator_button">Faire un don au créateur</string>
 </resources>

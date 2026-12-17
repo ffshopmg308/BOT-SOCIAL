@@ -50,7 +50,7 @@ class KeepAliveForegroundService : Service() {
       AutomationCoordinator.setKeepAliveServiceActive(false)
       AutomationCoordinator.log(
         LogLevel.WARNING,
-        "Service arrière-plan bloqué par Android — désactivez l'optimisation batterie pour PR BOT.",
+        "Service arrière-plan bloqué par Android — désactivez l'optimisation batterie pour Turbautom.",
       )
       stopSelf()
       return
@@ -192,10 +192,10 @@ class KeepAliveForegroundService : Service() {
     val title =
       when {
         state.isRunning && !state.isPaused ->
-          "PR BOT actif • ${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
+          "Turbautom actif • ${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
         state.isRunning && state.isPaused ->
-          "PR BOT en pause • ${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
-        else -> "PR BOT prêt • Menu flottant OSD"
+          "Turbautom en pause • ${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
+        else -> "Turbautom prêt • Menu flottant OSD"
       }
     val content =
       when {
@@ -223,7 +223,7 @@ class KeepAliveForegroundService : Service() {
         wakeLock
           ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
-            "PRBOT:AutomationWakeLock",
+            "Turbautom:AutomationWakeLock",
           )?.apply {
             setReferenceCounted(false)
             wakeLock = this

@@ -176,7 +176,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
               }
             }
             Text(
-              text = "Pilote $browserName • pr.social/tasks",
+              text = "Pilote $browserName • app.turboabonnes.com",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -439,7 +439,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
       CreatorDonationDialog(
         visible = state.shouldShowDonationPopup,
         onCopyNumber = { number ->
-          viewModel.copyTextToClipboard(context, "Don PR BOT Créateur", number)
+          viewModel.copyTextToClipboard(context, "Don Turbautom Créateur", number)
         },
         onDismiss = { viewModel.dismissDonationPopup() },
       )
@@ -564,14 +564,14 @@ private fun CalibratedPipelineCard(
 
       PipelineStepRow(
         stepNumber = 1,
-        title = "Ouvrir $browserName → pr.social/tasks",
+        title = "Ouvrir $browserName → app.turboabonnes.com",
         detail = "Travaille exclusivement dans le navigateur installé sélectionné",
         isActive = currentPhase == AutomationPhase.OPENING_CHROME,
       )
       PipelineStepRow(
         stepNumber = 2,
-        title = "Cliquer « Abonnement / J'aime Instagram »",
-        detail = "Instagram uniquement (Abonnement & J'aime — sans GitHub/TikTok/Commentaires)",
+        title = "Cliquer « S'abonner / J'aime Instagram »",
+        detail = "Instagram uniquement (Abonnement & J'aime — sans TikTok/Commentaires)",
         isActive = currentPhase == AutomationPhase.SELECTING_TASK,
       )
       PipelineStepRow(
@@ -608,8 +608,8 @@ private fun CalibratedPipelineCard(
       )
       PipelineStepRow(
         stepNumber = 8,
-        title = "Attendre 5 s → « Tâche suivante »",
-        detail = "Les « Places prises » sont sautées sans compter dans la boucle",
+        title = "Attendre 3 s → « Tâche suivante → »",
+        detail = "Les alertes « Toutes les places prises » en haut sont sautées sans compter",
         isActive =
           currentPhase == AutomationPhase.WAITING_POST_VERIFY ||
             currentPhase == AutomationPhase.CLICKING_NEXT_TASK ||

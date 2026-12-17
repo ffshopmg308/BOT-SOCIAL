@@ -293,7 +293,7 @@ class FloatingCounterOverlay(
         setPadding(0, dp(6), 0, dp(4))
       }
 
-    val earningsCol = makeMetricBadge(uiCtx, "GAINS", "$0.0000", "#4ADE80", weight = 1.56f)
+    val earningsCol = makeMetricBadge(uiCtx, "GAINS", "0,0000 €", "#4ADE80", weight = 1.56f)
     val verifiedCol = makeMetricBadge(uiCtx, "VÉRIF.", "0", "#22C55E", weight = 0.80f)
     val cycleCol = makeMetricBadge(uiCtx, "BOUCLE", "0/50", "#38BDF8", weight = 0.94f)
     val rateCol = makeMetricBadge(uiCtx, "TAUX", "100%", "#F59E0B", weight = 0.84f)

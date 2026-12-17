@@ -73,11 +73,11 @@ fun TutorialsTabContent(
           title = "1. Installation & Permissions (Android 7.1 à 16)",
           steps =
             listOf(
-              "1) Installez l'APK PR BOT et autorisez l'installation depuis cette source si demandé.",
-              "2) Sur Android 13 à 16 : si Accessibilité est grisé (Paramètre restreint), ouvrez Paramètres du téléphone → Applications → PR BOT → menu ⋮ (en haut à droite) → Autoriser les paramètres restreints.",
-              "3) Activez « PR BOT Automatisation » dans Accessibilité pour autoriser les clics, le menu flottant et les retours automatiques.",
+              "1) Installez l'APK Turbautom et autorisez l'installation depuis cette source si demandé.",
+              "2) Sur Android 13 à 16 : si Accessibilité est grisé (Paramètre restreint), ouvrez Paramètres du téléphone → Applications → Turbautom → menu ⋮ (en haut à droite) → Autoriser les paramètres restreints.",
+              "3) Activez « Turbautom Automatisation » dans Accessibilité pour autoriser les clics, le menu flottant et les retours automatiques.",
               "4) Sur Android 8 à 16, autorisez « Superposer aux autres applis » pour le menu flottant OSD (automatique via Accessibilité sur Android 7.1).",
-              "5) Réglez la batterie de PR BOT sur « Sans restriction / Ne pas optimiser » (Xiaomi, Samsung, Oppo, Tecno/Infinix) afin d'éviter la fermeture du service et du menu flottant.",
+              "5) Réglez la batterie de Turbautom sur « Sans restriction / Ne pas optimiser » (Xiaomi, Samsung, Oppo, Tecno/Infinix) afin d'éviter la fermeture du service et du menu flottant.",
             ),
           actionButtons = {
             val showOverlayBtn =
@@ -127,8 +127,8 @@ fun TutorialsTabContent(
           steps =
             listOf(
               "• Activez la « Navigation à 3 boutons » (◁ Retour • ○ Accueil • ▢ Récents) dans Paramètres → Système → Gestes / Mode de navigation.",
-              "• PR BOT laisse toujours votre navigateur choisi gérer l'ouverture : s'il redirige vers Instagram Lite, PR BOT y clique « Suivre » puis revient par Récents (▢) vers votre navigateur.",
-              "• Pour un mode 100% Web (sans appli IG), désactivez « Ouvrir les liens compatibles » dans les infos d'Instagram et les liens externes dans votre navigateur : PR BOT restera dans le navigateur.",
+              "• Turbautom laisse toujours votre navigateur choisi gérer l'ouverture : s'il redirige vers Instagram Lite, Turbautom y clique « Suivre » puis revient par Récents (▢) vers votre navigateur.",
+              "• Pour un mode 100% Web (sans appli IG), désactivez « Ouvrir les liens compatibles » dans les infos d'Instagram et les liens externes dans votre navigateur : Turbautom restera dans le navigateur.",
             ),
           actionButtons = {
             FilledTonalButton(
@@ -155,9 +155,9 @@ fun TutorialsTabContent(
           title = "3. Comment lancer une session",
           steps =
             listOf(
-              "1) Connectez-vous à https://pr.social/tasks dans l'un de vos navigateurs installés (Chrome, Brave, Samsung Internet, Firefox, Edge, Opera, etc.) et connectez votre compte Instagram.",
+              "1) Connectez-vous à https://app.turboabonnes.com/tasks?net=instagram dans l'un de vos navigateurs installés (Chrome, Brave, Samsung Internet, Firefox, Edge, Opera, etc.) et connectez votre compte Instagram.",
               "2) Dans l'onglet Contrôle (section Calibration & Cycle), choisissez le navigateur installé où le bot doit travailler et réglez la limite de boucle.",
-              "3) Note : les tâches « Toutes les places sont prises » sont sautées sans augmenter le compteur de boucle (1/50).",
+              "3) Note : sur TurboAbonnés, l'alerte « Toutes les places sont prises » s'affiche en haut d'écran et est contournée sans augmenter le compteur de boucle (1/50).",
               "4) Appuyez sur « Démarrer l'automatisation » (ou sur ▶ depuis le menu flottant).",
             ),
         )

@@ -15,20 +15,20 @@ android {
   val betaSuffix =
     (project.findProperty("BETA_SUFFIX") as? String ?: System.getenv("BETA_SUFFIX"))
       ?.trim()
-      .orEmpty()
-      .replace("\"", "")
+      ?.replace("\"", "")
+      ?: "b1"
 
   val appVersionName =
     (project.findProperty("APP_VERSION_NAME") as? String ?: System.getenv("APP_VERSION_NAME"))
       ?.trim()
       ?.takeIf { it.isNotEmpty() }
-      ?: "0.1.4"
+      ?: "0.1.0"
 
   val appVersionCode =
     (project.findProperty("APP_VERSION_CODE") as? String ?: System.getenv("APP_VERSION_CODE"))
       ?.trim()
       ?.toIntOrNull()
-      ?: 11
+      ?: 12
 
   val betaDisclaimerEnabled =
     (project.findProperty("BETA_DISCLAIMER_ENABLED") as? String
@@ -47,11 +47,11 @@ android {
     if (betaSuffix.isNotEmpty()) {
       versionNameSuffix = "-$betaSuffix"
     }
-    // Désactivé (false) automatiquement pour la release officielle 0.1.4+, actif (true) sur builds bêta
+    // Actif (true) par défaut sur pré-release Turbautom b1+
     buildConfigField("boolean", "BETA_DISCLAIMER_ENABLED", betaDisclaimerEnabled.toString())
     buildConfigField("String", "BETA_BUILD_TAG", "\"$betaSuffix\"")
     manifestPlaceholders["appLabel"] =
-      if (betaSuffix.isNotEmpty()) "PR BOT $betaSuffix" else "PR BOT"
+      if (betaSuffix.isNotEmpty()) "Turbautom $betaSuffix" else "Turbautom"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

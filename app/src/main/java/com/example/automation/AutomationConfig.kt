@@ -12,9 +12,14 @@ object AutomationConfig {
   val BETA_BUILD_TAG: String = BuildConfig.BETA_BUILD_TAG
 
   fun appDisplayTitle(): String =
-    if (BETA_BUILD_TAG.isNotBlank()) "PR BOT $BETA_BUILD_TAG" else "PR BOT"
+    if (BETA_BUILD_TAG.isNotBlank()) "Turbautom $BETA_BUILD_TAG" else "Turbautom"
 
-  const val TARGET_TASKS_URL = "https://pr.social/tasks"
+  const val TARGET_TASKS_URL = "https://app.turboabonnes.com/tasks?net=instagram"
+
+  fun isTargetTasksDomain(normalizedText: String): Boolean =
+    normalizedText.contains("turboabonnes.com") ||
+      normalizedText.contains("turboabonnes") ||
+      normalizedText.contains("pr.social")
   const val CHROME_PACKAGE = "com.android.chrome"
   const val BRAVE_PACKAGE = "com.brave.browser"
   const val BRAVE_BETA_PACKAGE = "com.brave.browser_beta"
@@ -114,7 +119,7 @@ object AutomationConfig {
 
   const val DEFAULT_MAX_LOOPS_PER_CYCLE = 50
   const val COOLDOWN_DURATION_MS = 35L * 60L * 1000L // 35 minutes
-  const val POST_VERIFY_WAIT_MS = 4_500L // ~4.5 seconds post-verify wait
+  const val POST_VERIFY_WAIT_MS = 3_200L // ~3.2s ("Prochaine tâche dans 3 s")
   const val ACTION_COOLDOWN_MS = 650L // Fast debounce between automated actions
   const val HUMAN_JITTER_MAX_MS = 280L // Subtle random extra delay when human mode is active
   const val STEP_POLL_INTERVAL_MS = 450L // Fast tree poll; OCR internally throttles to >= 700ms

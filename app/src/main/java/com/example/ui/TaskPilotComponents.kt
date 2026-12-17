@@ -134,11 +134,11 @@ fun AccessibilityBannerCard(
             text =
               when {
                 fullyReady ->
-                  "PR BOT peut lire l'écran, piloter Chrome/Brave/Instagram et afficher le compteur flottant."
+                  "Turbautom peut lire l'écran, piloter votre navigateur/Instagram et afficher le compteur flottant."
                 isEnabled && !isServiceConnected ->
-                  "Le paramètre est coché mais Android n'a pas démarré le service : désactivez puis réactivez PR BOT Automatisation."
+                  "Le paramètre est coché mais Android n'a pas démarré le service : désactivez puis réactivez Turbautom Automatisation."
                 else ->
-                  "Paramètres → Accessibilité → PR BOT Automatisation → Activer pour autoriser les clics."
+                  "Paramètres → Accessibilité → Turbautom Automatisation → Activer pour autoriser les clics."
               },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -380,7 +380,7 @@ fun BatteryOptimizationBannerCard(
           )
           Text(
             text =
-              "Réglez la batterie de PR BOT sur « Sans restriction » / « Ne pas optimiser » pour éviter la fermeture du bot et du menu flottant par le système.",
+              "Réglez la batterie de Turbautom sur « Sans restriction » / « Ne pas optimiser » pour éviter la fermeture du bot et du menu flottant par le système.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -607,7 +607,7 @@ fun HeroTelemetryCard(state: AutomationState) {
                     "Attente calibrée : ${(state.postVerifyRemainingMs / 1000L) + 1} s"
                   !state.activeTargetHandle.isNullOrBlank() ->
                     "Profil ciblé : ${state.activeTargetHandle}"
-                  else -> "Cible : pr.social/tasks"
+                  else -> "Cible : app.turboabonnes.com"
                 }
               Text(
                 text = subDetail,

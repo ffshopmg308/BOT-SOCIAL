@@ -245,7 +245,7 @@ object AutomationCoordinator {
       }
       log(
         LogLevel.ERROR,
-        "Service d'accessibilité activé mais non lié par Android — désactivez puis réactivez PR BOT dans Paramètres → Accessibilité.",
+        "Service d'accessibilité activé mais non lié par Android — désactivez puis réactivez Turbautom dans Paramètres → Accessibilité.",
       )
       return
     }

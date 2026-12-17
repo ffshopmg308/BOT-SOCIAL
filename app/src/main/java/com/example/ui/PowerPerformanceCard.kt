@@ -467,9 +467,9 @@ fun PowerPerformanceCard(
         Text(
           text =
             if (perf.isOverdrive) {
-              "Mode Overdrive actif (${perf.workerThreads} threads, OCR accéléré) • Attente anti-« Revérifier » maintenue avant chaque clic sur « Vérifier »."
+              "Mode Overdrive actif (${perf.workerThreads} threads, OCR accéléré) • Vérification directe rapide sur TurboAbonnés."
             } else {
-              "Poussez au-delà de 100% (jusqu'à 150% Overdrive) et lancez l'analyse système tout en évitant l'erreur « Revérifier »."
+              "Poussez au-delà de 100% (jusqu'à 150% Overdrive) et lancez l'analyse système pour accélérer TurboAbonnés."
             },
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,

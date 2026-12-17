@@ -1,4 +1,14 @@
-# Historique des versions — PR BOT
+# Historique des versions — Turbautom
+
+## Turbautom-b1 (Pré-release TurboAbonnés)
+- **Nouvelle cible TurboAbonnés (`https://app.turboabonnes.com/tasks?net=instagram`)** :
+  - Prise en charge complète de l'interface TurboAbonnés : cartes de tâches *« S'abonner sur Instagram »* / *« J'aime sur Instagram »*, badges de récompense en euros (`€`), boutons dégradés indigo→ambre (*« Commencer »*, *« Vérifier mon abonnement »*, *« Tâche suivante → »*), compte à rebours *« Prochaine tâche dans 3 s »* et popup *« Le lien n'ouvre pas la bonne page ? → Garder la tâche »*.
+  - **Vérification directe ultra-rapide** : suppression du délai anti-« Revérifier », TurboAbonnés acceptant la validation immédiatement au retour dans le navigateur.
+  - **Gestion du bandeau haut « Toutes les places sont prises »** : détection sans bouton adjacent, décompte propre dans `Places prises` et sélection immédiate d'une autre tâche Instagram.
+  - **Avertissement bêta activé**, **multi-navigateurs installés**, **Overdrive 150 %**, **Boost détection (+20 %)**, **OSD flottant** et **Popup Don Créateur (`0345132836` — `ANDRIATAHINARIVELO`)**.
+
+---
+# Historique des versions — PR BOT (Archive)
 
 ## Prbot-pre1-bfvr-fusion (Release Unifiée Brave / Web & IG Lite)
 - **Correction de l'inactivité sur Brave / `pr.social/tasks`** :

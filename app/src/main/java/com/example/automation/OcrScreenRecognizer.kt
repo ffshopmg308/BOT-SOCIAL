@@ -57,7 +57,7 @@ class OcrScreenRecognizer {
 
   private val screenshotExecutor =
     java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-      Thread(runnable, "prbot-screenshot").apply { isDaemon = true }
+      Thread(runnable, "turbautom-screenshot").apply { isDaemon = true }
     }
 
   suspend fun captureAndAnalyze(
@@ -81,6 +81,7 @@ class OcrScreenRecognizer {
     pixelScanStridePx: Int = 3,
     ignoreOverlayRect: Rect? = null,
     expectedStage: TaskEventStage? = null,
+    ignoreFullTaskToast: Boolean = false,
     onScreenshotError: ((Int) -> Unit)? = null,
     onOcrError: ((String) -> Unit)? = null,
   ): OcrAnalysisResult? {
@@ -111,6 +112,7 @@ class OcrScreenRecognizer {
         ignoreOverlayRect = ignoreOverlayRect,
         expectedStage = expectedStage,
         allowTopEdge = false,
+        ignoreFullTaskToast = ignoreFullTaskToast,
         onOcrError = onOcrError,
       )
     } finally {
@@ -152,6 +154,7 @@ class OcrScreenRecognizer {
     allowTopEdge: Boolean = false,
     useCalibrationCache: Boolean = true,
     forceBrowserContext: Boolean = false,
+    ignoreFullTaskToast: Boolean = false,
     onOcrError: ((String) -> Unit)? = null,
   ): OcrAnalysisResult? {
     if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
@@ -232,6 +235,7 @@ class OcrScreenRecognizer {
         expectedStage = expectedStage,
         useCalibrationCache = useCalibrationCache,
         forceBrowserContext = forceBrowserContext,
+        ignoreFullTaskToast = ignoreFullTaskToast,
       )
     return OcrAnalysisResult(
       decision = decision,
@@ -529,16 +533,32 @@ class OcrScreenRecognizer {
     var y = startY
     while (y < endY) {
       var orangeHits = 0
+      var turboLeftHits = 0
+      var turboRightHits = 0
+      var turboMidHits = 0
+      var creamHits = 0
       var visibleSamples = 0
       for (x in sampleXs) {
         if (ignoreRect?.contains(x, y) == true) continue
         visibleSamples++
-        if (isPrSocialOrange(bitmap.getPixel(x, y))) {
+        val px = bitmap.getPixel(x, y)
+        if (isPaleCreamCardPixel(px)) {
+          creamHits++
+        }
+        if (isPrSocialOrange(px)) {
           orangeHits++
+        } else {
+          if (isTurboGradientLeft(px)) turboLeftHits++
+          if (isTurboGradientRight(px)) turboRightHits++
+          if (isTurboGradientMid(px)) turboMidHits++
         }
       }
       val minNeeded = if (visibleSamples >= 4) 4 else maxOf(2, visibleSamples - 1)
-      if (orangeHits >= minNeeded) {
+      val turboGradientHits = turboLeftHits + turboMidHits + turboRightHits
+      val isActionRow =
+        orangeHits >= minNeeded ||
+          (creamHits == 0 && turboLeftHits >= 1 && turboRightHits >= 1 && turboGradientHits >= maxOf(3, visibleSamples - 1))
+      if (isActionRow) {
         if (bandStart == -1) bandStart = y
       } else if (bandStart != -1) {
         val bandHeight = y - bandStart
@@ -685,6 +705,34 @@ class OcrScreenRecognizer {
     return r >= 180 && g in 50..150 && b <= 70 && (r - b) >= 120
   }
 
+  private fun isPaleCreamCardPixel(pixel: Int): Boolean {
+    val r = Color.red(pixel)
+    val g = Color.green(pixel)
+    val b = Color.blue(pixel)
+    return r > 218 && g > 208 && b > 175
+  }
+
+  private fun isTurboGradientLeft(pixel: Int): Boolean {
+    val r = Color.red(pixel)
+    val g = Color.green(pixel)
+    val b = Color.blue(pixel)
+    return b >= 145 && r in 55..175 && g in 65..175 && (b - r) >= 22
+  }
+
+  private fun isTurboGradientRight(pixel: Int): Boolean {
+    val r = Color.red(pixel)
+    val g = Color.green(pixel)
+    val b = Color.blue(pixel)
+    return r >= 170 && g in 110..215 && b <= 145 && (r - b) >= 48 && !isPaleCreamCardPixel(pixel)
+  }
+
+  private fun isTurboGradientMid(pixel: Int): Boolean {
+    val r = Color.red(pixel)
+    val g = Color.green(pixel)
+    val b = Color.blue(pixel)
+    return !isPaleCreamCardPixel(pixel) && r >= 90 && g in 75..190 && b in 75..195
+  }
+
   private fun isInstagramBlue(pixel: Int): Boolean {
     val r = Color.red(pixel)
     val g = Color.green(pixel)
@@ -829,6 +877,7 @@ class OcrScreenRecognizer {
     expectedStage: TaskEventStage? = null,
     useCalibrationCache: Boolean = true,
     forceBrowserContext: Boolean = false,
+    ignoreFullTaskToast: Boolean = false,
   ): Pair<ScreenDecision, Int?> {
     // 1. Primary calibrated analysis on OCR text lines
     val textDecision =
@@ -842,6 +891,7 @@ class OcrScreenRecognizer {
         expectedStage = expectedStage,
         taskType = taskType,
         forceBrowserContext = forceBrowserContext,
+        ignoreFullTaskToast = ignoreFullTaskToast,
       )
 
     val hasPrSocialModal = NodeCalibrator.hasPrSocialModalMarkers(ocrNodes)
@@ -849,7 +899,7 @@ class OcrScreenRecognizer {
     val effectiveOnPrSocial =
       (isOnPrSocialHint ||
         hasPrSocialModal ||
-        ocrNodes.any { NodeCalibrator.normalize(it.text).contains("pr.social") }) &&
+        ocrNodes.any { AutomationConfig.isTargetTasksDomain(NodeCalibrator.normalize(it.text)) }) &&
         packageName !in AutomationConfig.INSTAGRAM_PACKAGES
 
     val ocrLooksLikeIg =
@@ -976,6 +1026,7 @@ class OcrScreenRecognizer {
       textDecision is ScreenDecision.TapRetryStartTask ||
       textDecision is ScreenDecision.TapKeepTask ||
       textDecision is ScreenDecision.DismissWrongTaskModal ||
+      (textDecision is ScreenDecision.DismissFullTaskNotice && !ignoreFullTaskToast) ||
       textDecision is ScreenDecision.AlertInstagramBlockedOrLogin
     ) {
       return textDecision to null
@@ -1022,11 +1073,17 @@ class OcrScreenRecognizer {
         allText.contains("ouvrir l'autre tache")
     val hasStartCountdown =
       ocrNodes.any { NodeCalibrator.isStartCountdownLabel(NodeCalibrator.normalize(it.text)) }
+    val hasNextTaskCountdown =
+      ocrNodes.any { NodeCalibrator.isNextTaskCountdownLabel(NodeCalibrator.normalize(it.text)) }
     val hasStep3Markers =
       !hasOtherTaskModal &&
         (allText.contains("le lien apparaît une fois") ||
           allText.contains("le lien apparait une fois") ||
+          allText.contains("le lien s'ouvre une fois") ||
+          allText.contains("le lien s’ouvre une fois") ||
           allText.contains("places restantes") ||
+          allText.contains("ouvre le profil et abonne-toi") ||
+          allText.contains("ouvre la publication et aime") ||
           ocrNodes.any { NodeCalibrator.isStartActionLabel(NodeCalibrator.normalize(it.text)) })
 
     val hasStep4Markers =
@@ -1037,20 +1094,28 @@ class OcrScreenRecognizer {
       } ||
         allText.contains("vérifier mon abonnement") ||
         allText.contains("verifier mon abonnement") ||
+        allText.contains("confirme ton abonnement") ||
         allText.contains("vérifier mon j'aime") ||
         allText.contains("verifier mon j'aime") ||
         allText.contains("vérifier mon j’aime") ||
         allText.contains("verifier mon j’aime") ||
         allText.contains("confirmez votre j'aime") ||
         allText.contains("confirmez votre j’aime") ||
+        allText.contains("confirme ton j'aime") ||
+        allText.contains("confirme ton j’aime") ||
         allText.contains("revérifier") ||
         allText.contains("reverifier") ||
         allText.contains("un peu trop vite") ||
         allText.contains("annuler la tâche") ||
         allText.contains("annuler la tache") ||
+        allText.contains("termine ou annule d'abord") ||
+        allText.contains("termine ou annule d’abord") ||
+        allText.contains("depuis le compte") ||
         allText.contains("le lien ne fonctionne pas") ||
+        allText.contains("le lien ne marche pas") ||
         (ocrNodes.any {
-          NodeCalibrator.normalize(it.text) == "en cours" &&
+          val n = NodeCalibrator.normalize(it.text)
+          (n == "en cours" || n.startsWith("en cours ·") || n.startsWith("en cours ")) &&
             it.bounds.top >= (screenHeight * 0.24f).toInt()
         } && !hasStep3Markers)
 
@@ -1167,21 +1232,40 @@ class OcrScreenRecognizer {
           return ScreenDecision.TapOpenOtherTask(synthButton, centeredX, centeredY) to orangeBand.centerY
         }
 
-        NodeCalibrator.hasTaskFailedOrUnavailableMarkers(ocrNodes) ||
-          allText.contains("toutes les places sont prises") ||
-          allText.contains("dernière place") ->
-          return ScreenDecision.TapNextTaskImmediate(synthButton, centeredX, centeredY) to orangeBand.centerY
+        !ignoreFullTaskToast &&
+          (NodeCalibrator.hasTaskFailedOrUnavailableMarkers(ocrNodes) ||
+            allText.contains("toutes les places sont prises") ||
+            allText.contains("dernière place")) -> {
+          val nextNode =
+            ocrNodes.firstOrNull {
+              NodeCalibrator.isNextTaskActionLabel(NodeCalibrator.normalize(it.text)) &&
+                it.bounds.top >= (screenHeight * 0.42f).toInt()
+            }
+          if (nextNode != null) {
+            return ScreenDecision.TapNextTaskImmediate(synthButton, centeredX, centeredY) to orangeBand.centerY
+          }
+          val modalOpen = NodeCalibrator.hasOpenModalWithoutFullToast(ocrNodes)
+          val closeBtn =
+            if (modalOpen) NodeCalibrator.findModalCloseButton(ocrNodes, screenWidth, screenHeight) else null
+          return ScreenDecision.DismissFullTaskNotice(
+            closeNode = closeBtn,
+            tapX = closeBtn?.bounds?.centerX ?: (screenWidth * 0.92f).toInt(),
+            tapY = closeBtn?.bounds?.centerY ?: (screenHeight * 0.36f).toInt(),
+            hasOpenModal = modalOpen,
+          ) to orangeBand.centerY
+        }
 
         !tooFastOcr &&
           (expectedStage == null ||
             expectedStage == TaskEventStage.VERIFY_SUBSCRIPTION ||
             expectedStage == TaskEventStage.POST_VERIFY_AND_NEXT) &&
           (NodeCalibrator.hasVerificationSubmittedMarkers(ocrNodes) ||
+            hasNextTaskCountdown ||
             allText.contains("ouvrir « mes tâches") ||
-            (allText.contains("mes tâches") && allText.contains("tâche suivante")) ||
+            (allText.contains("mes tâches") && (allText.contains("tâche suivante") || hasNextTaskCountdown)) ||
             (useCalibrationCache &&
               CalibrationCache.matchesOrangeBand(CalibrationCache.nextTaskButton, centeredY, screenHeight) &&
-              allText.contains("vérification"))) -> {
+              (allText.contains("vérification") || allText.contains("on vérifie") || hasNextTaskCountdown))) -> {
           if (useCalibrationCache) CalibrationCache.recordCacheHit()
           val confirmed = !NodeCalibrator.hasTaskFailedOrUnavailableMarkers(ocrNodes)
           return ScreenDecision.WaitAndTapNextTask(

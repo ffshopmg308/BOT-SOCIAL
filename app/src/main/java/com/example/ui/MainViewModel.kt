@@ -86,7 +86,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val report = AutomationCoordinator.buildDiagnosticReport()
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
     return runCatching {
-      clipboard.setPrimaryClip(ClipData.newPlainText("PR BOT Diagnostic", report))
+      clipboard.setPrimaryClip(ClipData.newPlainText("Turbautom Diagnostic", report))
     }.isSuccess
   }
 
