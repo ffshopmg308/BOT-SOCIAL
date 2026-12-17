@@ -152,8 +152,11 @@ jobs:
           if git ls-remote --exit-code --heads origin "${BACKUP_BRANCH}" >/dev/null 2>&1; then
             echo "La branche ${BACKUP_BRANCH} existe déjà sur GitHub — conservée sans écrasement."
           else
-            git push origin "${B4_SHA}:refs/heads/${BACKUP_BRANCH}"
-            echo "Branche permanente créée : ${BACKUP_BRANCH} -> ${B4_SHA}"
+            if git push origin "${B4_SHA}:refs/heads/${BACKUP_BRANCH}"; then
+              echo "Branche permanente créée : ${BACKUP_BRANCH} -> ${B4_SHA}"
+            else
+              echo "::warning::Push direct de la branche ${BACKUP_BRANCH} refusé par GITHUB_TOKEN (commits contenant .github/workflows). La sauvegarde complète reste assurée par la release et son tag immuable."
+            fi
           fi
 
           if git ls-remote --exit-code --tags origin "${BACKUP_TAG}" >/dev/null 2>&1; then
@@ -161,8 +164,11 @@ jobs:
           else
             git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               tag -f -a "${BACKUP_TAG}" "${B4_SHA}" -m "Sauvegarde PR BOT b4 (sans multi-fenêtre)"
-            git push origin "refs/tags/${BACKUP_TAG}"
-            echo "Tag permanent créé : ${BACKUP_TAG} -> ${B4_SHA}"
+            if git push origin "refs/tags/${BACKUP_TAG}"; then
+              echo "Tag permanent créé : ${BACKUP_TAG} -> ${B4_SHA}"
+            else
+              echo "::warning::Push git du tag ${BACKUP_TAG} refusé par GITHUB_TOKEN — le tag sera créé automatiquement par gh release create sur ${B4_SHA}."
+            fi
           fi
 
       - name: Create source archive ZIP from b4 commit

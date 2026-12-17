@@ -88,7 +88,9 @@ jobs:
             --tests "com.example.ExampleUnitTest" \
             --no-daemon \
             --no-configuration-cache \
-            --max-workers=2
+            --max-workers=2 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Build Release APK (${{ env.BETA_TAG }})
         env:
