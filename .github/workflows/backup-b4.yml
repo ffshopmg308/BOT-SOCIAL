@@ -35,8 +35,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check if immutable backup release already exists
+        id: check_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_REFRESH: ${{ inputs.force_refresh_release }}
+        run: |
+          if [ "${FORCE_REFRESH}" != "true" ] && gh release view "backup-b4-sans-multifenetre" >/dev/null 2>&1; then
+            echo "La release de sauvegarde backup-b4-sans-multifenetre existe déjà — exécution ignorée pour préserver l'archive."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Resolve pre-Multi-Bot b4 commit (sans multifenêtre)
         id: resolve
+        if: steps.check_release.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_REF: ${{ inputs.b4_ref }}
@@ -155,7 +169,7 @@ jobs:
             if git push origin "${B4_SHA}:refs/heads/${BACKUP_BRANCH}"; then
               echo "Branche permanente créée : ${BACKUP_BRANCH} -> ${B4_SHA}"
             else
-              echo "::warning::Push direct de la branche ${BACKUP_BRANCH} refusé par GITHUB_TOKEN (commits contenant .github/workflows). La sauvegarde complète reste assurée par la release et son tag immuable."
+              echo "::notice::Push direct de la branche ${BACKUP_BRANCH} refusé par GITHUB_TOKEN (commits contenant .github/workflows). La sauvegarde complète reste assurée par la release backup-b4-sans-multifenetre et le tag existant."
             fi
           fi
 
@@ -167,7 +181,8 @@ jobs:
             if git push origin "refs/tags/${BACKUP_TAG}"; then
               echo "Tag permanent créé : ${BACKUP_TAG} -> ${B4_SHA}"
             else
-              echo "::warning::Push git du tag ${BACKUP_TAG} refusé par GITHUB_TOKEN — le tag sera créé automatiquement par gh release create sur ${B4_SHA}."
+              git tag -d "${BACKUP_TAG}" >/dev/null 2>&1 || true
+              echo "::notice::Push git du tag ${BACKUP_TAG} refusé par GITHUB_TOKEN — tag local nettoyé; création via gh release create."
             fi
           fi
 
@@ -258,6 +273,8 @@ jobs:
           fi
 
           COMMIT_MSG=$(git show -s --format="%h — %s" "${B4_SHA}")
+          EXISTING_TAGS=$(git tag --points-at "${B4_SHA}" | paste -sd ', ' - || true)
+          TAG_LINE="${EXISTING_TAGS:-aucun tag existant}"
           SOURCE_SHA256=$(cut -d' ' -f1 "${SOURCE_ZIP}.sha256")
           APK_LINE=""
           FILES=("${SOURCE_ZIP}" "${SOURCE_ZIP}.sha256")
@@ -273,12 +290,14 @@ jobs:
 
           Archive permanente de l'état **b4 (mono-fenêtre classique, avant ajout du mode Multi-Bot)** pour pouvoir le restaurer, le recompiler ou le réinstaller à tout moment sans jamais l'écraser.
 
-          - **Branche Git sauvegardée** : \`backup/b4-sans-multifenetre\`
-          - **Tag Git sauvegardé** : \`backup-b4-sans-multifenetre\`
-          - **Commit exact** : \`${COMMIT_MSG}\`
+          - **Release de sauvegarde** : \`${BACKUP_RELEASE}\`
+          - **Tags Git existants sur ce commit** : \`${TAG_LINE}\`
+          - **Commit exact de l'archive** : \`${COMMIT_MSG}\` (\`${B4_SHA}\`)
           - **Archive source** : \`${SOURCE_ZIP}\` (SHA-256 : \`${SOURCE_SHA256}\`)
           ${APK_LINE}
           EOF
+
+          git tag -d "${BACKUP_RELEASE}" >/dev/null 2>&1 || true
 
           if gh release view "${BACKUP_RELEASE}" >/dev/null 2>&1; then
             gh release upload "${BACKUP_RELEASE}" "${FILES[@]}" --clobber
@@ -288,10 +307,19 @@ jobs:
               --prerelease \
               --latest=false
           else
-            gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
+            if ! gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
               --target "${B4_SHA}" \
               --title "Sauvegarde PR BOT b4 (Sans Multi-Fenêtre)" \
               --notes-file /tmp/backup_b4_notes.md \
               --prerelease \
-              --latest=false
+              --latest=false; then
+              echo "::notice::gh release create avec --target ${B4_SHA} refusé par GITHUB_TOKEN. Repli automatique sur --target ${GITHUB_SHA} (l'archive ZIP et l'APK restent exactement ceux de ${B4_SHA})."
+              git tag -d "${BACKUP_RELEASE}" >/dev/null 2>&1 || true
+              gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
+                --target "${GITHUB_SHA}" \
+                --title "Sauvegarde PR BOT b4 (Sans Multi-Fenêtre)" \
+                --notes-file /tmp/backup_b4_notes.md \
+                --prerelease \
+                --latest=false
+            fi
           fi
