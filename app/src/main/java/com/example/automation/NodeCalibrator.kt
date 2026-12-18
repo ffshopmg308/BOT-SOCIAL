@@ -93,6 +93,7 @@ sealed class ScreenDecision {
     val tapX: Int,
     val tapY: Int,
     val isConfirmedVerification: Boolean = true,
+    val isCountdownActive: Boolean = false,
   ) : ScreenDecision()
 
   data class TapNextTaskImmediate(
@@ -193,6 +194,7 @@ object NodeCalibrator {
             l.contains("j'aime sur instag") ||
             l.contains("j’aime sur instag") ||
             l.contains("aimer sur instag") ||
+            l.contains("liker sur instag") ||
             isStartActionLabel(l) ||
             isVerifyActionLabel(l) ||
             isRetryStartLabel(l) ||
@@ -390,6 +392,7 @@ object NodeCalibrator {
             l.contains("j'aime sur instag") ||
             l.contains("j’aime sur instag") ||
             l.contains("aimer sur instag") ||
+            l.contains("liker sur instag") ||
             l.contains("tâche en cours") ||
             l.contains("tache en cours") ||
             l.contains("meilleure récompense") ||
@@ -441,6 +444,8 @@ object NodeCalibrator {
       "clubhouse",
       "rumble",
       "vk.com",
+      "douyin",
+      "kwai",
     )
 
   private val nonFollowTaskKeywords =
@@ -461,8 +466,11 @@ object NodeCalibrator {
       "partager ",
       "repost sur",
       "vues sur",
+      "vues à récupérer",
+      "vues a recuperer",
       "regarder ",
       "watch ",
+      "voir sur ",
       "sauvegarder",
       "enregistrer",
       "sondage",
@@ -541,14 +549,36 @@ object NodeCalibrator {
     if (withoutHandle.isEmpty()) return false
     if (nonInstagramPlatformKeywords.any { withoutHandle.contains(it) }) return true
     if (nonFollowTaskKeywords.any { withoutHandle.contains(it) }) return true
-    for (prefix in listOf("abonnement sur ", "s'abonner sur ", "s’abonner sur ", "j'aime sur ", "j’aime sur ", "aimer sur ", "étoile sur ", "etoile sur ", "suivre sur ", "commentaire sur ")) {
+    for (prefix in listOf(
+      "abonnement sur ",
+      "s'abonner sur ",
+      "s’abonner sur ",
+      "j'aime sur ",
+      "j’aime sur ",
+      "aimer sur ",
+      "liker sur ",
+      "étoile sur ",
+      "etoile sur ",
+      "suivre sur ",
+      "regarder sur ",
+      "voir sur ",
+      "vues sur ",
+      "partager sur ",
+      "commentaire sur ",
+    )) {
       val idx = withoutHandle.indexOf(prefix)
       if (idx >= 0) {
         val after = withoutHandle.substring(idx + prefix.length).trim()
         if (after.isNotEmpty() && !after.startsWith("instag")) {
           return true
         }
-        if (prefix.startsWith("étoile") || prefix.startsWith("etoile") || prefix.startsWith("commentaire")) {
+        if (prefix.startsWith("étoile") ||
+          prefix.startsWith("etoile") ||
+          prefix.startsWith("commentaire") ||
+          prefix.startsWith("regarder") ||
+          prefix.startsWith("voir") ||
+          prefix.startsWith("vues")
+        ) {
           return true
         }
       }
@@ -591,12 +621,20 @@ object NodeCalibrator {
           l.contains("confirmez votre j’aime") ||
           l.contains("confirme ton j'aime") ||
           l.contains("confirme ton j’aime") ||
+          l.contains("confirmez votre like") ||
+          l.contains("confirme ton like") ||
           l.contains("vérifier mon j'aime") ||
           l.contains("verifier mon j'aime") ||
           l.contains("vérifier mon j’aime") ||
           l.contains("verifier mon j’aime") ||
+          l.contains("vérifier mon like") ||
+          l.contains("verifier mon like") ||
+          l.contains("vérifier le like") ||
+          l.contains("verifier le like") ||
           l.contains("ouvrez la publication et aimez-la") ||
           l.contains("ouvre la publication et aime") ||
+          l.contains("ouvre la publication et like") ||
+          l.contains("like-la depuis") ||
           l.contains("aimez la publication") ||
           l.contains("aime la publication")
       ) {
@@ -642,7 +680,7 @@ object NodeCalibrator {
         ?: (screenHeight * 0.24f).toInt()
 
     val headerMinTop = maxOf((screenHeight * 0.24f).toInt(), bannerBottomLimit)
-    val headerMaxTop = (screenHeight * 0.62f).toInt()
+    val headerMaxTop = (screenHeight * 0.82f).toInt()
 
     val hasExplicitInstagramModalBody =
       nodes.any { node ->
@@ -654,16 +692,24 @@ object NodeCalibrator {
             l.contains("confirmez votre j’aime") ||
             l.contains("confirme ton j'aime") ||
             l.contains("confirme ton j’aime") ||
+            l.contains("confirmez votre like") ||
+            l.contains("confirme ton like") ||
             l.contains("vérifier mon abonnement") ||
             l.contains("verifier mon abonnement") ||
             l.contains("vérifier mon j'aime") ||
             l.contains("verifier mon j'aime") ||
             l.contains("vérifier mon j’aime") ||
             l.contains("verifier mon j’aime") ||
+            l.contains("vérifier mon like") ||
+            l.contains("verifier mon like") ||
+            l.contains("vérifier le like") ||
+            l.contains("verifier le like") ||
             l.contains("ouvrez le profil et suivez-le") ||
             l.contains("ouvre le profil et abonne-toi") ||
             l.contains("ouvrez la publication et aimez-la") ||
-            l.contains("ouvre la publication et aime"))
+            l.contains("ouvre la publication et aime") ||
+            l.contains("ouvre la publication et like") ||
+            l.contains("on vérifie sur instagram"))
       } ||
         (nodes.any { node ->
           val l = node.normalizedLabel()
@@ -682,6 +728,22 @@ object NodeCalibrator {
               isInstagramLikeRowLabel(l) ||
               l.contains("on vérifie sur instagram")) &&
               node.bounds.top in (screenHeight * 0.28f).toInt()..(screenHeight * 0.78f).toInt()
+          }) ||
+        (nodes.any { node ->
+          val l = node.normalizedLabel()
+          !node.isClickable &&
+            !l.endsWith("...") &&
+            !l.endsWith("…") &&
+            node.bounds.top in headerMinTop..(screenHeight * 0.56f).toInt() &&
+            (isInstagramFollowRowLabel(l) || isInstagramLikeRowLabel(l))
+        } &&
+          nodes.none { node ->
+            val l = node.normalizedLabel()
+            val clean = stripTaskHandleSuffix(l)
+            node.bounds.top in headerMinTop..(screenHeight * 0.56f).toInt() &&
+              !l.startsWith("@") &&
+              !AutomationConfig.isTargetTasksDomain(l) &&
+              containsNonInstagramTaskKeyword(clean)
           })
 
     // Explicit non-Instagram or non-Follow/Like markers inside the open modal always win,
@@ -704,6 +766,8 @@ object NodeCalibrator {
             !l.contains("vous avez une autre tache") &&
             !l.contains("supprime les likes") &&
             !l.contains("les tâches de likes tiktok sont fermées") &&
+            !l.contains("vues à récupérer") &&
+            !l.contains("vues a recuperer") &&
             containsNonInstagramTaskKeyword(clean) &&
             (clean.contains("abonnement sur") ||
               clean.contains("s'abonner sur") ||
@@ -711,6 +775,10 @@ object NodeCalibrator {
               clean.contains("j'aime sur") ||
               clean.contains("j’aime sur") ||
               clean.contains("aimer sur") ||
+              clean.contains("liker sur") ||
+              clean.contains("regarder sur") ||
+              clean.contains("voir sur") ||
+              clean.contains("vues sur") ||
               clean.contains("commentaire") ||
               clean.contains("étoile") ||
               clean.contains("etoile") ||
@@ -732,6 +800,7 @@ object NodeCalibrator {
           (l.contains("confirmez votre étoile") ||
             l.contains("confirmez votre etoile") ||
             l.contains("confirmez votre commentaire") ||
+            l.contains("confirme ton commentaire") ||
             l.contains("vérifier mon commentaire") ||
             l.contains("verifier mon commentaire") ||
             l.contains("vérifier mon étoile") ||
@@ -740,6 +809,10 @@ object NodeCalibrator {
             l.contains("ouvrez le depot") ||
             l.contains("ouvrez la vidéo") ||
             l.contains("ouvrez la video") ||
+            l.contains("ouvre la vidéo") ||
+            l.contains("ouvre la video") ||
+            l.contains("ouvre tiktok") ||
+            l.contains("ouvre youtube") ||
             l.contains("laissez un commentaire") ||
             l.contains("github.com/") ||
             l.contains("tiktok.com/") ||
@@ -781,6 +854,10 @@ object NodeCalibrator {
       normalized.contains("verifier mon j'aime") ||
       normalized.contains("vérifier mon j’aime") ||
       normalized.contains("verifier mon j’aime") ||
+      normalized.contains("vérifier mon like") ||
+      normalized.contains("verifier mon like") ||
+      normalized.contains("vérifier le like") ||
+      normalized.contains("verifier le like") ||
       normalized == "revérifier" ||
       normalized == "reverifier" ||
       normalized.startsWith("revérifier ") ||
@@ -840,12 +917,19 @@ object NodeCalibrator {
         l.contains("confirmez votre j’aime") ||
         l.contains("confirme ton j'aime") ||
         l.contains("confirme ton j’aime") ||
+        l.contains("confirmez votre like") ||
+        l.contains("confirme ton like") ||
         l.contains("vérifier mon j'aime") ||
         l.contains("verifier mon j'aime") ||
         l.contains("vérifier mon j’aime") ||
         l.contains("verifier mon j’aime") ||
+        l.contains("vérifier mon like") ||
+        l.contains("verifier mon like") ||
+        l.contains("vérifier le like") ||
+        l.contains("verifier le like") ||
         l.contains("ouvrez la publication et aimez-la") ||
         l.contains("ouvre la publication et aime") ||
+        l.contains("ouvre la publication et like") ||
         l.contains("ouvre le profil et abonne-toi") ||
         l.contains("impossible de commencer") ||
         isRetryStartLabel(l) ||
@@ -923,6 +1007,10 @@ object NodeCalibrator {
         l.contains("confirme ton abonnement") ||
         l.contains("confirme ton j'aime") ||
         l.contains("confirme ton j’aime") ||
+        l.contains("confirme ton like") ||
+        l.contains("garde le j'aime") ||
+        l.contains("garde le suivi") ||
+        l.contains("pas de capture") ||
         l == "en cours" ||
         l.startsWith("en cours ·") ||
         l.startsWith("en cours ")
@@ -952,6 +1040,11 @@ object NodeCalibrator {
         l.contains("j'aime non trouvé") ||
         l.contains("j'aime non trouve") ||
         l.contains("j’aime non trouvé") ||
+        l.contains("like non trouvé") ||
+        l.contains("like non trouve") ||
+        l.contains("like introuvable") ||
+        l.contains("like non détecté") ||
+        l.contains("like non detecte") ||
         l.contains("like not found") ||
         l.contains("vous n'êtes pas abonné") ||
         l.contains("vous n’êtes pas abonné") ||
@@ -2002,9 +2095,11 @@ object NodeCalibrator {
             l.contains("j'aime sur instag") ||
             l.contains("j’aime sur instag") ||
             l.contains("aimer sur instag") ||
+            l.contains("liker sur instag") ||
             l.contains("ouvrez le profil et suivez-le") ||
             l.contains("ouvre le profil et abonne-toi") ||
             l.contains("ouvrez la publication et aimez-la") ||
+            l.contains("ouvre la publication et like") ||
             l.contains("les mieux payées") ||
             l.contains("meilleure récompense") ||
             l.contains("meilleure recompense") ||
@@ -2205,6 +2300,7 @@ object NodeCalibrator {
                 tapX = nextOrCountdownButton.bounds.centerX,
                 tapY = nextOrCountdownButton.bounds.centerY,
                 isConfirmedVerification = isVerificationSubmitted,
+                isCountdownActive = nextTaskButton == null && countdownNextTaskButton != null,
               )
             verifyButton != null ->
               ScreenDecision.TapVerifySubscription(
@@ -2236,6 +2332,7 @@ object NodeCalibrator {
                 tapX = nextOrCountdownButton.bounds.centerX,
                 tapY = nextOrCountdownButton.bounds.centerY,
                 isConfirmedVerification = isVerificationSubmitted,
+                isCountdownActive = nextTaskButton == null && countdownNextTaskButton != null,
               )
             verifyButton != null && !isVerificationSubmitted ->
               ScreenDecision.TapVerifySubscription(
@@ -2329,6 +2426,40 @@ object NodeCalibrator {
               )
             }
           } else {
+            val hasConfirmedPostVerifySheet =
+              nodes.any {
+                val l = it.normalizedLabel()
+                l.contains("c'est noté") ||
+                  l.contains("c'est note") ||
+                  l.contains("on vérifie bientôt") ||
+                  l.contains("on verifie bientot") ||
+                  isNextTaskCountdownLabel(l)
+              }
+            if ((hasConfirmedPostVerifySheet || (isVerificationSubmitted && hasFollowedCurrentTask)) &&
+              !tooFastDetected &&
+              verifyButton == null &&
+              disabledVerifyButton == null &&
+              nextOrCountdownButton != null
+            ) {
+              return ScreenDecision.WaitAndTapNextTask(
+                node = nextOrCountdownButton,
+                tapX = nextOrCountdownButton.bounds.centerX,
+                tapY = nextOrCountdownButton.bounds.centerY,
+                isConfirmedVerification = isVerificationSubmitted,
+                isCountdownActive = nextTaskButton == null && countdownNextTaskButton != null,
+              )
+            }
+            if (verifyButton != null) {
+              return ScreenDecision.TapVerifySubscription(
+                node = verifyButton,
+                tapX = verifyButton.bounds.centerX,
+                tapY = verifyButton.bounds.centerY,
+                isTooFastRetry = tooFastDetected || verifyButton.normalizedLabel().contains("revérifier") || verifyButton.normalizedLabel().contains("reverifier"),
+              )
+            }
+            if (disabledVerifyButton != null) {
+              return ScreenDecision.WaitingForScreen("« Vérifier » gris — vérification en cours…")
+            }
             if (retryStartButton != null) {
               return ScreenDecision.TapRetryStartTask(
                 node = retryStartButton,
@@ -2374,6 +2505,7 @@ object NodeCalibrator {
         tapX = nextOrCountdownButton.bounds.centerX,
         tapY = nextOrCountdownButton.bounds.centerY,
         isConfirmedVerification = isVerificationSubmitted,
+        isCountdownActive = nextTaskButton == null && countdownNextTaskButton != null,
       )
     }
 
@@ -2492,6 +2624,7 @@ object NodeCalibrator {
         rawNormalized.contains("j'aime sur instag") ||
         rawNormalized.contains("j’aime sur instag") ||
         rawNormalized.contains("aimer sur instag") ||
+        rawNormalized.contains("liker sur instag") ||
         rawNormalized.contains("ouvrir dans instagram") ||
         rawNormalized.contains("utiliser instagram lite") ||
         AutomationConfig.isTargetTasksDomain(rawNormalized)
@@ -2642,6 +2775,7 @@ object NodeCalibrator {
             l.contains("ouvre le profil et abonne-toi") ||
             l.contains("ouvrez la publication et aimez-la") ||
             l.contains("ouvre la publication et aime") ||
+            l.contains("ouvre la publication et like") ||
             l.contains("open profile") ||
             l.contains("open post")
         }
@@ -2686,7 +2820,9 @@ object NodeCalibrator {
           l.contains("confirmez votre j'aime") ||
           l.contains("confirmez votre j’aime") ||
           l.contains("confirme ton j'aime") ||
-          l.contains("confirme ton j’aime")
+          l.contains("confirme ton j’aime") ||
+          l.contains("confirmez votre like") ||
+          l.contains("confirme ton like")
       }
     if (!hasActiveTaskContext || verifyButton == null) return null
 
@@ -2701,7 +2837,9 @@ object NodeCalibrator {
             l.contains("confirmez votre j'aime") ||
             l.contains("confirmez votre j’aime") ||
             l.contains("confirme ton j'aime") ||
-            l.contains("confirme ton j’aime")
+            l.contains("confirme ton j’aime") ||
+            l.contains("confirmez votre like") ||
+            l.contains("confirme ton like")
         }
         ?.bounds
         ?.top ?: verifyButton.bounds.top
@@ -2954,7 +3092,7 @@ object NodeCalibrator {
         .filter { node ->
           val l = node.normalizedLabel()
           node.bounds.top >= (screenHeight * 0.70f).toInt() &&
-            (l == "accueil" || l == "vues" || l == "mes tâches" || l == "mes taches" || l == "portefeuille")
+            (l == "accueil" || l == "vues" || l == "mes tâches" || l == "mes taches" || l == "portefeuille" || l == "plus")
         }
         .minOfOrNull { it.bounds.top }
     val maxRowBottom =

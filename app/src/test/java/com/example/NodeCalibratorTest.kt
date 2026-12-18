@@ -3128,5 +3128,125 @@ class NodeCalibratorTest {
       )
     assertTrue("Expected TapSubscriptionTask when toast already handled, got $nextTaskDecision", nextTaskDecision is ScreenDecision.TapSubscriptionTask)
   }
+
+  @Test
+  fun `TurboAbonnes Like modal opens publication link then taps Verifier mon like after like`() {
+    val likeModalNodes =
+      listOf(
+        node(1, text = "app.turboabonnes.com/tasks?net=instagram", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "Liker sur Instagram", left = 240, top = 640, right = 780, bottom = 710, clickable = false),
+        node(3, text = "post de @naomielaur...", left = 540, top = 740, right = 940, bottom = 790, clickable = false),
+        node(4, text = "DEPUIS LE COMPTE", left = 370, top = 880, right = 620, bottom = 920, clickable = false),
+        node(5, text = "@joh_nah_308", left = 370, top = 930, right = 650, bottom = 980, clickable = false),
+        node(6, text = "Ouvre la publication et like-la depuis @joh_nah_308.", left = 160, top = 1150, right = 940, bottom = 1240, clickable = false),
+        node(7, text = "instagram.com/p/DhBAjC...", left = 90, top = 1320, right = 670, bottom = 1400),
+        node(8, text = "2", left = 110, top = 1540, right = 175, bottom = 1605, clickable = false),
+        node(9, text = "Confirme ton like", left = 200, top = 1540, right = 640, bottom = 1605, clickable = false),
+        node(10, text = "Pas de capture. On vérifie sur Instagram dans 3 à 5 minutes. Garde le j'aime, sinon la tâche n'est pas payée.", left = 110, top = 1630, right = 960, bottom = 1760, clickable = false),
+        node(11, text = "Vérifier mon like", left = 60, top = 1920, right = 1020, bottom = 2060),
+      )
+
+    val beforeLike =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = likeModalNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Expected TapProfileLink for Like modal before liking, got $beforeLike", beforeLike is ScreenDecision.TapProfileLink)
+
+    val afterLike =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = likeModalNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = true,
+        expectedStage = TaskEventStage.VERIFY_SUBSCRIPTION,
+      )
+    assertTrue("Expected TapVerifySubscription for Verifier mon like, got $afterLike", afterLike is ScreenDecision.TapVerifySubscription)
+  }
+
+  @Test
+  fun `TurboAbonnes post-verify modal with 100 vues and Tache suivante overrides SELECT_TASK and tracks countdown`() {
+    val countdownNodes =
+      listOf(
+        node(1, text = "app.turboabonnes.com", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "Liker sur Instagram", left = 220, top = 620, right = 780, bottom = 690, clickable = false),
+        node(3, text = "C'est noté, on vérifie bientôt", left = 140, top = 1520, right = 940, bottom = 1580, clickable = false),
+        node(4, text = "+0,0009 € en attente · on vérifie sur Instagram dans 3 à 5 minutes", left = 90, top = 1620, right = 990, bottom = 1710, clickable = false),
+        node(5, text = "100 vues à récupérer", left = 110, top = 1780, right = 970, bottom = 1880),
+        node(6, text = "Prochaine tâche dans 1 s", left = 60, top = 1960, right = 1020, bottom = 2090),
+      )
+
+    val countdownDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = countdownNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = true,
+        expectedStage = TaskEventStage.SELECT_TASK,
+      )
+    assertTrue("Expected WaitAndTapNextTask even under SELECT_TASK, got $countdownDecision", countdownDecision is ScreenDecision.WaitAndTapNextTask)
+    assertTrue((countdownDecision as ScreenDecision.WaitAndTapNextTask).isCountdownActive)
+
+    val readyNodes =
+      countdownNodes.dropLast(1) +
+        node(6, text = "Tâche suivante →", left = 60, top = 1960, right = 1020, bottom = 2090)
+
+    val readyDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = readyNodes,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = true,
+        expectedStage = TaskEventStage.SELECT_TASK,
+      )
+    assertTrue("Expected WaitAndTapNextTask when Tache suivante ready, got $readyDecision", readyDecision is ScreenDecision.WaitAndTapNextTask)
+    assertTrue(!(readyDecision as ScreenDecision.WaitAndTapNextTask).isCountdownActive)
+  }
+
+  @Test
+  fun `TurboAbonnes non-Instagram modal and task rows with 100 vues or TikTok are excluded`() {
+    val nonIgList =
+      listOf(
+        node(1, text = "app.turboabonnes.com/tasks", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "S'abonner sur TikTok", left = 220, top = 980, right = 780, bottom = 1060),
+        node(3, text = "Liker sur YouTube", left = 220, top = 1200, right = 780, bottom = 1280),
+        node(4, text = "100 vues à récupérer", left = 220, top = 1420, right = 780, bottom = 1500),
+      )
+
+    val listDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = nonIgList,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Must never tap TikTok/YouTube/100 vues row, got $listDecision", listDecision is ScreenDecision.WaitingForScreen)
+
+    val compactNonIgModal =
+      listOf(
+        node(1, text = "app.turboabonnes.com", viewId = "com.android.chrome:id/url_bar", left = 120, top = 120, right = 820, bottom = 210),
+        node(2, text = "Liker sur Tik...", left = 220, top = 1540, right = 780, bottom = 1610, clickable = false),
+        node(3, text = "100 vues à récupérer", left = 180, top = 1720, right = 900, bottom = 1790, clickable = false),
+        node(4, text = "Commencer · 0,0015 €", left = 60, top = 1940, right = 1020, bottom = 2080),
+      )
+
+    val modalDecision =
+      NodeCalibrator.analyzeScreen(
+        packageName = AutomationConfig.CHROME_PACKAGE,
+        nodes = compactNonIgModal,
+        screenWidth = w,
+        screenHeight = h,
+        hasFollowedCurrentTask = false,
+      )
+    assertTrue("Expected DismissWrongTaskModal for non-IG modal, got $modalDecision", modalDecision is ScreenDecision.DismissWrongTaskModal)
+  }
 }
+
 

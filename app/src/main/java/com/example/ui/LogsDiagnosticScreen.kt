@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -208,7 +209,7 @@ fun LogsDiagnosticTabContent(
                     selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
                     selectedLabelColor = ElectricOrange,
                   ),
-                modifier = Modifier.testTag("filter_logs_all"),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("filter_logs_all"),
               )
               val alertCount = state.logs.count { it.level == LogLevel.WARNING || it.level == LogLevel.ERROR }
               FilterChip(
@@ -220,7 +221,7 @@ fun LogsDiagnosticTabContent(
                     selectedContainerColor = WarmAmber.copy(alpha = 0.2f),
                     selectedLabelColor = WarmAmber,
                   ),
-                modifier = Modifier.testTag("filter_logs_alerts"),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("filter_logs_alerts"),
               )
               val successCount = state.logs.count { it.level == LogLevel.SUCCESS }
               FilterChip(
@@ -232,7 +233,7 @@ fun LogsDiagnosticTabContent(
                     selectedContainerColor = TelemetryGreen.copy(alpha = 0.2f),
                     selectedLabelColor = TelemetryGreen,
                   ),
-                modifier = Modifier.testTag("filter_logs_success"),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("filter_logs_success"),
               )
             }
           }

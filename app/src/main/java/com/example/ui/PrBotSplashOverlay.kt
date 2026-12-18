@@ -23,6 +23,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -80,16 +82,18 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.automation.AutomationConfig
-import com.example.ui.theme.AlertRed
-import com.example.ui.theme.ElectricOrange
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateSurface
-import com.example.ui.theme.SlateSurfaceElevated
+import com.example.ui.theme.CosmosBg
+import com.example.ui.theme.CosmosBorder
+import com.example.ui.theme.CosmosSurface
+import com.example.ui.theme.CosmosSurfaceElevated
+import com.example.ui.theme.CrimsonPulse
+import com.example.ui.theme.IceCyan
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarmAmber
+import com.example.ui.theme.TurbineGold
+import com.example.ui.theme.TurbineViolet
+import com.example.ui.theme.TurbineVioletDeep
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -105,22 +109,22 @@ fun PrBotSplashOverlay(
   val logoScale = remember { Animatable(0.45f) }
   val logoAlpha = remember { Animatable(0f) }
   val titleAlpha = remember { Animatable(0f) }
-  val titleOffsetY = remember { Animatable(36f) }
+  val titleOffsetY = remember { Animatable(32f) }
   val barWidthFactor = remember { Animatable(0f) }
   val messageAlpha = remember { Animatable(0f) }
-  val messageOffsetY = remember { Animatable(24f) }
+  val messageOffsetY = remember { Animatable(22f) }
   val buttonAlpha = remember { Animatable(0f) }
   val buttonScale = remember { Animatable(0.92f) }
   val creditAlpha = remember { Animatable(0f) }
 
-  val infiniteTransition = rememberInfiniteTransition(label = "splash_glow")
+  val infiniteTransition = rememberInfiniteTransition(label = "turbautom_splash_glow")
   val glowPulse by
     infiniteTransition.animateFloat(
-      initialValue = 0.85f,
-      targetValue = 1.15f,
+      initialValue = 0.88f,
+      targetValue = 1.16f,
       animationSpec =
         infiniteRepeatable(
-          animation = tween(1600, easing = FastOutSlowInEasing),
+          animation = tween(1700, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
         ),
       label = "glow_pulse",
@@ -128,7 +132,7 @@ fun PrBotSplashOverlay(
 
   LaunchedEffect(Unit) {
     launch {
-      logoAlpha.animateTo(1f, animationSpec = tween(700, easing = FastOutSlowInEasing))
+      logoAlpha.animateTo(1f, animationSpec = tween(650, easing = FastOutSlowInEasing))
     }
     launch {
       logoScale.animateTo(
@@ -140,28 +144,16 @@ fun PrBotSplashOverlay(
           ),
       )
     }
-    delay(450L)
-    launch {
-      titleAlpha.animateTo(1f, animationSpec = tween(700))
-    }
-    launch {
-      titleOffsetY.animateTo(0f, animationSpec = tween(700, easing = FastOutSlowInEasing))
-    }
-    delay(350L)
-    launch {
-      barWidthFactor.animateTo(1f, animationSpec = tween(750, easing = FastOutSlowInEasing))
-    }
     delay(400L)
-    launch {
-      messageAlpha.animateTo(1f, animationSpec = tween(650))
-    }
-    launch {
-      messageOffsetY.animateTo(0f, animationSpec = tween(650, easing = FastOutSlowInEasing))
-    }
+    launch { titleAlpha.animateTo(1f, animationSpec = tween(650)) }
+    launch { titleOffsetY.animateTo(0f, animationSpec = tween(650, easing = FastOutSlowInEasing)) }
+    delay(300L)
+    launch { barWidthFactor.animateTo(1f, animationSpec = tween(700, easing = FastOutSlowInEasing)) }
     delay(350L)
-    launch {
-      buttonAlpha.animateTo(1f, animationSpec = tween(600))
-    }
+    launch { messageAlpha.animateTo(1f, animationSpec = tween(600)) }
+    launch { messageOffsetY.animateTo(0f, animationSpec = tween(600, easing = FastOutSlowInEasing)) }
+    delay(300L)
+    launch { buttonAlpha.animateTo(1f, animationSpec = tween(550)) }
     launch {
       buttonScale.animateTo(
         1f,
@@ -172,16 +164,13 @@ fun PrBotSplashOverlay(
           ),
       )
     }
-    launch {
-      creditAlpha.animateTo(1f, animationSpec = tween(650))
-    }
+    launch { creditAlpha.animateTo(1f, animationSpec = tween(600)) }
   }
 
   AnimatedVisibility(
     visible = visible,
-    exit = fadeOut(animationSpec = tween(380)),
+    exit = fadeOut(animationSpec = tween(360)),
   ) {
-    // Prevent skipping the Beta disclaimer via hardware back button
     BackHandler(enabled = showBetaGate) {
       // Explicit Accept or Decline is required while the Beta gate is displayed
     }
@@ -189,18 +178,34 @@ fun PrBotSplashOverlay(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(ObsidianBg)
+          .background(
+            Brush.verticalGradient(
+              colors = listOf(CosmosBg, Color(0xFF0E0B24), CosmosBg),
+            ),
+          )
           .drawBehind {
             drawCircle(
               brush =
                 Brush.radialGradient(
                   colors =
                     listOf(
-                      ElectricOrange.copy(alpha = 0.25f * logoAlpha.value),
+                      TurbineViolet.copy(alpha = 0.28f * logoAlpha.value),
                       Color.Transparent,
                     ),
-                  center = Offset(size.width * 0.5f, size.height * 0.39f),
-                  radius = size.width * 0.56f * glowPulse,
+                  center = Offset(size.width * 0.48f, size.height * 0.34f),
+                  radius = size.width * 0.62f * glowPulse,
+                ),
+            )
+            drawCircle(
+              brush =
+                Brush.radialGradient(
+                  colors =
+                    listOf(
+                      TurbineGold.copy(alpha = 0.14f * logoAlpha.value),
+                      Color.Transparent,
+                    ),
+                  center = Offset(size.width * 0.85f, size.height * 0.78f),
+                  radius = size.width * 0.48f,
                 ),
             )
           }
@@ -209,41 +214,54 @@ fun PrBotSplashOverlay(
           .padding(horizontal = 24.dp),
     ) {
       Column(
-        modifier = Modifier.align(Alignment.Center).offset(y = (-42).dp),
+        modifier = Modifier.align(Alignment.Center).offset(y = (-44).dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
       ) {
+        // Outer luminous ring + rounded emblem
         Box(
           modifier =
-            Modifier.size(110.dp)
+            Modifier.size(134.dp)
               .scale(logoScale.value)
               .alpha(logoAlpha.value)
-              .clip(RoundedCornerShape(30.dp))
-              .border(
-                width = 1.5.dp,
-                brush =
-                  Brush.linearGradient(
-                    colors = listOf(ElectricOrange, WarmAmber.copy(alpha = 0.5f)),
-                  ),
-                shape = RoundedCornerShape(30.dp),
+              .clip(CircleShape)
+              .background(
+                Brush.radialGradient(
+                  colors = listOf(TurbineViolet.copy(alpha = 0.28f), Color.Transparent),
+                ),
               ),
           contentAlignment = Alignment.Center,
         ) {
-          Image(
-            painter = painterResource(id = R.drawable.turbautom_icon_1797538105007),
-            contentDescription = "Turbautom",
-            modifier = Modifier.fillMaxSize(),
-          )
+          Box(
+            modifier =
+              Modifier.size(110.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .border(
+                  width = 2.dp,
+                  brush =
+                    Brush.linearGradient(
+                      colors = listOf(TurbineViolet, IceCyan, TurbineGold),
+                    ),
+                  shape = RoundedCornerShape(32.dp),
+                ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Image(
+              painter = painterResource(id = R.drawable.turbautom_icon_1797538105007),
+              contentDescription = "Turbautom",
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
         }
 
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(22.dp))
 
         Text(
-          text = "Turbautom",
+          text = "TURBAUTOM",
           fontFamily = SpaceGroteskFontFamily,
-          fontWeight = FontWeight.Bold,
-          fontSize = 42.sp,
-          letterSpacing = 3.5.sp,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 38.sp,
+          letterSpacing = 4.5.sp,
           color = TextPrimary,
           modifier =
             Modifier.offset { IntOffset(0, titleOffsetY.value.toInt()) }
@@ -255,31 +273,51 @@ fun PrBotSplashOverlay(
 
         Box(
           modifier =
-            Modifier.width((108f * barWidthFactor.value).dp)
+            Modifier.width((124f * barWidthFactor.value).dp)
               .height(3.5.dp)
               .clip(CircleShape)
               .background(
                 Brush.horizontalGradient(
-                  colors = listOf(ElectricOrange, WarmAmber),
+                  colors = listOf(TurbineViolet, IceCyan, TurbineGold),
                 ),
               ),
         )
 
         Spacer(Modifier.height(14.dp))
 
-        Text(
-          text = "Automatisation TurboAbonnés & Instagram",
-          style = MaterialTheme.typography.bodyMedium,
-          color = TextSecondary,
+        Surface(
+          shape = CircleShape,
+          color = CosmosSurfaceElevated.copy(alpha = 0.85f),
+          border = BorderStroke(1.dp, TurbineViolet.copy(alpha = 0.4f)),
           modifier = Modifier.alpha(titleAlpha.value),
-        )
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Bolt,
+              contentDescription = null,
+              tint = IceCyan,
+              modifier = Modifier.size(15.dp),
+            )
+            Text(
+              text = "TURBO ENGINE • INSTAGRAM & WEB",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              letterSpacing = 0.8.sp,
+              color = TextSecondary,
+            )
+          }
+        }
 
         if (betaNoticeEnabled) {
           Spacer(Modifier.height(12.dp))
           Surface(
-            color = WarmAmber.copy(alpha = 0.14f),
+            color = TurbineGold.copy(alpha = 0.14f),
             shape = CircleShape,
-            border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, TurbineGold.copy(alpha = 0.55f)),
             modifier = Modifier.alpha(titleAlpha.value).testTag("splash_beta_badge"),
           ) {
             Row(
@@ -290,14 +328,14 @@ fun PrBotSplashOverlay(
               Icon(
                 imageVector = Icons.Rounded.WarningAmber,
                 contentDescription = null,
-                tint = WarmAmber,
+                tint = TurbineGold,
                 modifier = Modifier.size(14.dp),
               )
               Text(
                 text = "${stringResource(R.string.beta_badge_label)} • v${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = WarmAmber,
+                color = TurbineGold,
                 letterSpacing = 0.8.sp,
               )
             }
@@ -318,7 +356,7 @@ fun PrBotSplashOverlay(
           text = "Nomeko gratosy pr lesany de mba manomeza gratosy",
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = FontWeight.SemiBold,
-          color = AlertRed,
+          color = CrimsonPulse,
           textAlign = TextAlign.Center,
           modifier =
             Modifier.offset { IntOffset(0, messageOffsetY.value.toInt()) }
@@ -335,14 +373,15 @@ fun PrBotSplashOverlay(
             }
           },
           enabled = buttonAlpha.value > 0.3f && !showBetaGate,
+          contentPadding = PaddingValues(0.dp),
           colors =
             ButtonDefaults.buttonColors(
-              containerColor = ElectricOrange,
+              containerColor = Color.Transparent,
               contentColor = Color.White,
-              disabledContainerColor = ElectricOrange.copy(alpha = 0.5f),
-              disabledContentColor = Color.White.copy(alpha = 0.7f),
+              disabledContainerColor = Color.Transparent,
+              disabledContentColor = Color.White.copy(alpha = 0.6f),
             ),
-          shape = RoundedCornerShape(16.dp),
+          shape = RoundedCornerShape(50.dp),
           modifier =
             Modifier.fillMaxWidth()
               .height(54.dp)
@@ -351,17 +390,36 @@ fun PrBotSplashOverlay(
               .alpha(buttonAlpha.value)
               .testTag("enter_bot_button"),
         ) {
-          Text(
-            text = "Entrer dans le bot",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-          Spacer(Modifier.width(8.dp))
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-          )
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .clip(RoundedCornerShape(50.dp))
+                .background(
+                  Brush.horizontalGradient(
+                    colors = listOf(TurbineVioletDeep, TurbineViolet, IceCyan.copy(alpha = 0.85f)),
+                  ),
+                ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              Text(
+                text = "Lancer Turbautom",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+              )
+              Spacer(Modifier.width(8.dp))
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
         }
 
         Text(
@@ -412,7 +470,7 @@ private fun BetaDisclaimerGateCard(
   Box(
     modifier =
       Modifier.fillMaxSize()
-        .background(ObsidianBg.copy(alpha = 0.88f))
+        .background(CosmosBg.copy(alpha = 0.90f))
         .clickable(
           interactionSource = blockerInteraction,
           indication = null,
@@ -422,9 +480,13 @@ private fun BetaDisclaimerGateCard(
     contentAlignment = Alignment.Center,
   ) {
     Surface(
-      color = SlateSurface,
-      shape = RoundedCornerShape(24.dp),
-      border = BorderStroke(1.2.dp, WarmAmber.copy(alpha = 0.50f)),
+      color = CosmosSurface,
+      shape = RoundedCornerShape(26.dp),
+      border =
+        BorderStroke(
+          1.4.dp,
+          Brush.linearGradient(colors = listOf(TurbineViolet, TurbineGold)),
+        ),
       tonalElevation = 8.dp,
       modifier =
         Modifier.widthIn(max = 460.dp)
@@ -443,9 +505,9 @@ private fun BetaDisclaimerGateCard(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Surface(
-            color = WarmAmber.copy(alpha = 0.16f),
+            color = TurbineGold.copy(alpha = 0.16f),
             shape = CircleShape,
-            border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, TurbineGold.copy(alpha = 0.55f)),
           ) {
             Row(
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -455,14 +517,14 @@ private fun BetaDisclaimerGateCard(
               Icon(
                 imageVector = Icons.Rounded.WarningAmber,
                 contentDescription = stringResource(R.string.beta_badge_label),
-                tint = WarmAmber,
+                tint = TurbineGold,
                 modifier = Modifier.size(16.dp),
               )
               Text(
                 text = "${stringResource(R.string.beta_badge_label)} • v${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = WarmAmber,
+                color = TurbineGold,
                 letterSpacing = 0.7.sp,
               )
             }
@@ -483,9 +545,9 @@ private fun BetaDisclaimerGateCard(
         )
 
         Surface(
-          color = SlateSurfaceElevated,
+          color = CosmosSurfaceElevated,
           shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.dp, SlateBorder),
+          border = BorderStroke(1.dp, CosmosBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Row(
@@ -496,7 +558,7 @@ private fun BetaDisclaimerGateCard(
             Icon(
               imageVector = Icons.Rounded.BugReport,
               contentDescription = null,
-              tint = ElectricOrange,
+              tint = TurbineViolet,
               modifier = Modifier.size(20.dp).padding(top = 1.dp),
             )
             Text(
@@ -515,7 +577,7 @@ private fun BetaDisclaimerGateCard(
             onClick = onAcceptAndEnter,
             colors =
               ButtonDefaults.buttonColors(
-                containerColor = ElectricOrange,
+                containerColor = TurbineViolet,
                 contentColor = Color.White,
               ),
             shape = RoundedCornerShape(14.dp),
@@ -540,10 +602,10 @@ private fun BetaDisclaimerGateCard(
 
           OutlinedButton(
             onClick = onDeclineAndExit,
-            border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.65f)),
+            border = BorderStroke(1.dp, CrimsonPulse.copy(alpha = 0.65f)),
             colors =
               ButtonDefaults.outlinedButtonColors(
-                contentColor = AlertRed,
+                contentColor = CrimsonPulse,
               ),
             shape = RoundedCornerShape(14.dp),
             modifier =

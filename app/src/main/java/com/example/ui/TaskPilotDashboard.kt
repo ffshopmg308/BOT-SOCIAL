@@ -1,6 +1,20 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +34,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
@@ -63,20 +80,17 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,14 +103,16 @@ import com.example.automation.AutomationPhase
 import com.example.automation.AutomationState
 import com.example.automation.LogLevel
 import com.example.automation.NavigationReturnMode
-import com.example.ui.theme.AlertRed
-import com.example.ui.theme.ElectricOrange
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateSurface
-import com.example.ui.theme.SlateSurfaceElevated
-import com.example.ui.theme.TelemetryGreen
-import com.example.ui.theme.WarmAmber
+import com.example.ui.theme.CosmosBg
+import com.example.ui.theme.CosmosBorder
+import com.example.ui.theme.CosmosSurface
+import com.example.ui.theme.CosmosSurfaceElevated
+import com.example.ui.theme.CrimsonPulse
+import com.example.ui.theme.IceCyan
+import com.example.ui.theme.MintEmerald
+import com.example.ui.theme.TurbineGold
+import com.example.ui.theme.TurbineViolet
+import com.example.ui.theme.TurbineVioletDeep
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,52 +152,75 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
   }
 
   Scaffold(
-    containerColor = ObsidianBg,
+    containerColor = CosmosBg,
     contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
         title = {
           val browserName = state.activeBrowserDisplayName
-          Column {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(38.dp)
+                  .clip(RoundedCornerShape(11.dp))
+                  .border(
+                    width = 1.2.dp,
+                    brush = Brush.linearGradient(colors = listOf(TurbineViolet, TurbineGold)),
+                    shape = RoundedCornerShape(11.dp),
+                  ),
+              contentAlignment = Alignment.Center,
             ) {
-              Text(
-                text = AutomationConfig.appDisplayTitle(),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
+              Image(
+                painter = painterResource(id = R.drawable.turbautom_icon_1797538105007),
+                contentDescription = "Logo Turbautom",
+                modifier = Modifier.fillMaxSize(),
               )
-              if (AutomationConfig.IS_BETA_RELEASE) {
-                Surface(
-                  color = WarmAmber.copy(alpha = 0.16f),
-                  shape = CircleShape,
-                  border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.55f)),
-                  modifier = Modifier.testTag("dashboard_beta_badge"),
-                ) {
-                  val betaPill =
-                    if (AutomationConfig.BETA_BUILD_TAG.isNotBlank()) {
-                      "${stringResource(R.string.beta_pill_short)} ${AutomationConfig.BETA_BUILD_TAG}"
-                    } else {
-                      stringResource(R.string.beta_pill_short)
-                    }
-                  Text(
-                    text = betaPill,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = WarmAmber,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                  )
+            }
+            Column {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  text = AutomationConfig.appDisplayTitle(),
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = MaterialTheme.colorScheme.onBackground,
+                )
+                if (AutomationConfig.IS_BETA_RELEASE) {
+                  Surface(
+                    color = TurbineGold.copy(alpha = 0.16f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, TurbineGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.testTag("dashboard_beta_badge"),
+                  ) {
+                    val betaPill =
+                      if (AutomationConfig.BETA_BUILD_TAG.isNotBlank()) {
+                        "${stringResource(R.string.beta_pill_short)} ${AutomationConfig.BETA_BUILD_TAG}"
+                      } else {
+                        stringResource(R.string.beta_pill_short)
+                      }
+                    Text(
+                      text = betaPill,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = TurbineGold,
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                  }
                 }
               }
+              Text(
+                text = "Pilote $browserName • TurboAbonnés",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
-            Text(
-              text = "Pilote $browserName • app.turboabonnes.com",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
           }
         },
         actions = {
@@ -190,86 +229,104 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             onClick = { viewModel.openBrowserPreview(context) },
             colors =
               ButtonDefaults.filledTonalButtonColors(
-                containerColor = SlateSurfaceElevated,
+                containerColor = TurbineViolet.copy(alpha = 0.18f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
               ),
+            border = BorderStroke(1.dp, TurbineViolet.copy(alpha = 0.45f)),
+            shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            modifier = Modifier.padding(end = 12.dp).testTag("open_chrome_button"),
+            modifier =
+              Modifier.padding(end = 12.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("open_chrome_button"),
           ) {
             Icon(
               imageVector = Icons.Rounded.OpenInBrowser,
               contentDescription = "Ouvrir $browserName",
-              modifier = Modifier.size(18.dp),
+              tint = IceCyan,
+              modifier = Modifier.size(17.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text(browserName, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+              text = browserName,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = CosmosBg),
       )
     },
     bottomBar = {
-      NavigationBar(
-        containerColor = SlateSurface,
-        windowInsets = WindowInsets.navigationBars,
+      Surface(
+        color = CosmosSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(1.dp, CosmosBorder.copy(alpha = 0.7f)),
       ) {
-        NavigationBarItem(
-          selected = selectedTab == 0,
-          onClick = { selectedTab = 0 },
-          icon = { Icon(Icons.Rounded.Tune, contentDescription = "Contrôle") },
-          label = { Text("Contrôle") },
-          colors =
-            NavigationBarItemDefaults.colors(
-              selectedIconColor = ElectricOrange,
-              selectedTextColor = ElectricOrange,
-              indicatorColor = ElectricOrange.copy(alpha = 0.16f),
-              unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-          modifier = Modifier.testTag("tab_control"),
-        )
-        NavigationBarItem(
-          selected = selectedTab == 1,
-          onClick = { selectedTab = 1 },
-          icon = {
-            val hasRecentAlerts =
-              state.logs.any { it.level == LogLevel.ERROR || it.level == LogLevel.WARNING }
-            BadgedBox(
-              badge = {
-                if (hasRecentAlerts) {
-                  Badge(containerColor = WarmAmber)
-                }
-              },
-            ) {
-              Icon(Icons.Rounded.ReceiptLong, contentDescription = "Journaux")
-            }
-          },
-          label = { Text("Journaux") },
-          colors =
-            NavigationBarItemDefaults.colors(
-              selectedIconColor = ElectricOrange,
-              selectedTextColor = ElectricOrange,
-              indicatorColor = ElectricOrange.copy(alpha = 0.16f),
-              unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-          modifier = Modifier.testTag("tab_logs"),
-        )
-        NavigationBarItem(
-          selected = selectedTab == 2,
-          onClick = { selectedTab = 2 },
-          icon = { Icon(Icons.Rounded.MenuBook, contentDescription = "Tutoriels") },
-          label = { Text("Tutoriels") },
-          colors =
-            NavigationBarItemDefaults.colors(
-              selectedIconColor = ElectricOrange,
-              selectedTextColor = ElectricOrange,
-              indicatorColor = ElectricOrange.copy(alpha = 0.16f),
-              unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-          modifier = Modifier.testTag("tab_tutorials"),
-        )
+        NavigationBar(
+          containerColor = Color.Transparent,
+          windowInsets = WindowInsets.navigationBars,
+        ) {
+          NavigationBarItem(
+            selected = selectedTab == 0,
+            onClick = { selectedTab = 0 },
+            icon = { Icon(Icons.Rounded.Tune, contentDescription = "Contrôle") },
+            label = { Text("Cockpit") },
+            colors =
+              NavigationBarItemDefaults.colors(
+                selectedIconColor = IceCyan,
+                selectedTextColor = IceCyan,
+                indicatorColor = TurbineViolet.copy(alpha = 0.25f),
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              ),
+            modifier = Modifier.testTag("tab_control"),
+          )
+          NavigationBarItem(
+            selected = selectedTab == 1,
+            onClick = { selectedTab = 1 },
+            icon = {
+              val hasRecentAlerts =
+                state.logs.any { it.level == LogLevel.ERROR || it.level == LogLevel.WARNING }
+              BadgedBox(
+                badge = {
+                  if (hasRecentAlerts) {
+                    Badge(containerColor = TurbineGold)
+                  }
+                },
+              ) {
+                Icon(Icons.Rounded.ReceiptLong, contentDescription = "Journaux")
+              }
+            },
+            label = { Text("Journaux") },
+            colors =
+              NavigationBarItemDefaults.colors(
+                selectedIconColor = IceCyan,
+                selectedTextColor = IceCyan,
+                indicatorColor = TurbineViolet.copy(alpha = 0.25f),
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              ),
+            modifier = Modifier.testTag("tab_logs"),
+          )
+          NavigationBarItem(
+            selected = selectedTab == 2,
+            onClick = { selectedTab = 2 },
+            icon = { Icon(Icons.Rounded.MenuBook, contentDescription = "Tutoriels") },
+            label = { Text("Guide") },
+            colors =
+              NavigationBarItemDefaults.colors(
+                selectedIconColor = IceCyan,
+                selectedTextColor = IceCyan,
+                indicatorColor = TurbineViolet.copy(alpha = 0.25f),
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              ),
+            modifier = Modifier.testTag("tab_tutorials"),
+          )
+        }
       }
     },
   ) { innerPadding ->
@@ -305,17 +362,17 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
           ) {
-            item { DeviceCompatibilityBannerCard(state = state) }
-
-            item {
-              AccessibilityBannerCard(
-                isEnabled = state.isAccessibilityEnabled,
-                isServiceConnected = state.isServiceConnected,
-                onEnableClick = { viewModel.openAccessibilitySettings(context) },
-              )
+            if (!state.isAccessibilityEnabled || !state.isServiceConnected) {
+              item {
+                AccessibilityBannerCard(
+                  isEnabled = state.isAccessibilityEnabled,
+                  isServiceConnected = state.isServiceConnected,
+                  onEnableClick = { viewModel.openAccessibilitySettings(context) },
+                )
+              }
             }
 
-            if (AutomationConfig.isOverlayPermissionSupported(state.androidSdkInt)) {
+            if (AutomationConfig.isOverlayPermissionSupported(state.androidSdkInt) && !state.isOverlayPermissionGranted) {
               item {
                 OverlayPermissionBannerCard(
                   isGranted = state.isOverlayPermissionGranted,
@@ -363,13 +420,6 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             item { MetricsStrip(state = state) }
 
             item {
-              CalibratedPipelineCard(
-                currentPhase = state.phase,
-                browserName = state.activeBrowserDisplayName,
-              )
-            }
-
-            item {
               PowerPerformanceCard(
                 state = state,
                 powerAnalysis = powerAnalysis,
@@ -396,11 +446,30 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             }
 
             item {
+              CalibratedPipelineCard(
+                currentPhase = state.phase,
+                browserName = state.activeBrowserDisplayName,
+              )
+            }
+
+            item {
               LiveLogsCard(
                 state = state,
                 onViewAllLogs = { selectedTab = 1 },
               )
             }
+
+            if (state.isAccessibilityEnabled && state.isServiceConnected) {
+              item {
+                AccessibilityBannerCard(
+                  isEnabled = state.isAccessibilityEnabled,
+                  isServiceConnected = state.isServiceConnected,
+                  onEnableClick = { viewModel.openAccessibilitySettings(context) },
+                )
+              }
+            }
+
+            item { DeviceCompatibilityBannerCard(state = state) }
 
             item {
               Column(
@@ -410,18 +479,18 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
               ) {
                 TextButton(
                   onClick = { viewModel.showDonationPopup() },
-                  modifier = Modifier.height(48.dp).testTag("open_donation_popup_button"),
+                  modifier = Modifier.height(48.dp).minimumInteractiveComponentSize().testTag("open_donation_popup_button"),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Favorite,
                     contentDescription = null,
-                    tint = ElectricOrange,
+                    tint = TurbineGold,
                     modifier = Modifier.size(16.dp),
                   )
                   Spacer(Modifier.width(6.dp))
                   Text(
                     text = stringResource(R.string.support_creator_button),
-                    color = ElectricOrange,
+                    color = TurbineGold,
                     fontWeight = FontWeight.SemiBold,
                   )
                 }
@@ -462,39 +531,67 @@ private fun ControlActionBar(
       Button(
         onClick = onStart,
         enabled = state.isAccessibilityEnabled,
+        contentPadding = PaddingValues(0.dp),
         colors =
           ButtonDefaults.buttonColors(
-            containerColor = ElectricOrange,
+            containerColor = Color.Transparent,
             contentColor = Color.White,
-            disabledContainerColor = SlateSurfaceElevated,
+            disabledContainerColor = CosmosSurfaceElevated,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
           ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier =
           Modifier.weight(1f)
-            .height(52.dp)
+            .height(54.dp)
+            .minimumInteractiveComponentSize()
             .testTag("start_automation_button"),
       ) {
-        Icon(
-          imageVector = Icons.Rounded.PlayArrow,
-          contentDescription = null,
-          modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text("Démarrer l'automatisation", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val bgBrush =
+          if (state.isAccessibilityEnabled) {
+            Brush.horizontalGradient(
+              colors = listOf(TurbineVioletDeep, TurbineViolet, IceCyan.copy(alpha = 0.85f)),
+            )
+          } else {
+            Brush.horizontalGradient(
+              colors = listOf(CosmosSurfaceElevated, CosmosSurfaceElevated),
+            )
+          }
+        Box(
+          modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp)).background(bgBrush),
+          contentAlignment = Alignment.Center,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = "Démarrer Turbautom",
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
       }
     } else {
       Button(
         onClick = onTogglePause,
         colors =
           ButtonDefaults.buttonColors(
-            containerColor = if (state.isPaused) TelemetryGreen else WarmAmber,
-            contentColor = Color(0xFF0A0E17),
+            containerColor = if (state.isPaused) MintEmerald else TurbineGold,
+            contentColor = CosmosBg,
           ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier =
           Modifier.weight(1f)
             .height(52.dp)
+            .minimumInteractiveComponentSize()
             .testTag("pause_resume_button"),
       ) {
         Icon(
@@ -511,10 +608,10 @@ private fun ControlActionBar(
 
       OutlinedButton(
         onClick = onStop,
-        border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.65f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertRed),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.height(52.dp).testTag("stop_automation_button"),
+        border = BorderStroke(1.dp, CrimsonPulse.copy(alpha = 0.65f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonPulse),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.height(52.dp).minimumInteractiveComponentSize().testTag("stop_automation_button"),
       ) {
         Icon(
           imageVector = Icons.Rounded.Stop,
@@ -533,88 +630,135 @@ private fun CalibratedPipelineCard(
   currentPhase: AutomationPhase,
   browserName: String,
 ) {
+  var expanded by rememberSaveable { mutableStateOf(false) }
+
   Surface(
     shape = RoundedCornerShape(20.dp),
-    color = SlateSurface,
-    border = BorderStroke(1.dp, SlateBorder),
+    color = CosmosSurface,
+    border = BorderStroke(1.dp, CosmosBorder),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
-      modifier = Modifier.padding(16.dp),
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .minimumInteractiveComponentSize()
+            .clickable { expanded = !expanded }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Box(
+            modifier =
+              Modifier.size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(TurbineViolet.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Tune,
+              contentDescription = null,
+              tint = TurbineViolet,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          Column {
+            Text(
+              text = "Pipeline TurboAbonnés (8 étapes)",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = currentPhase.label,
+              style = MaterialTheme.typography.labelSmall,
+              color = IceCyan,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
         Icon(
-          imageVector = Icons.Rounded.Tune,
-          contentDescription = null,
-          tint = ElectricOrange,
-          modifier = Modifier.size(20.dp),
-        )
-        Text(
-          text = "Séquence calibrée (1 tâche vérifiée = 1 boucle)",
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurface,
+          imageVector =
+            if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+          contentDescription = if (expanded) "Réduire le pipeline" else "Déplier le pipeline",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(22.dp),
         )
       }
 
-      Spacer(Modifier.height(2.dp))
-
-      PipelineStepRow(
-        stepNumber = 1,
-        title = "Ouvrir $browserName → app.turboabonnes.com",
-        detail = "Travaille exclusivement dans le navigateur installé sélectionné",
-        isActive = currentPhase == AutomationPhase.OPENING_CHROME,
-      )
-      PipelineStepRow(
-        stepNumber = 2,
-        title = "Cliquer « S'abonner / J'aime Instagram »",
-        detail = "Instagram uniquement (Abonnement & J'aime — sans TikTok/Commentaires)",
-        isActive = currentPhase == AutomationPhase.SELECTING_TASK,
-      )
-      PipelineStepRow(
-        stepNumber = 3,
-        title = "Cliquer sur « Commencer »",
-        detail = "Bouton orange principal du panneau tâche",
-        isActive = currentPhase == AutomationPhase.STARTING_TASK,
-      )
-      PipelineStepRow(
-        stepNumber = 4,
-        title = "Ouvrir le lien profil donné",
-        detail = "Ciblage gauche (évite l'icône copier) → IG Lite ou navigateur",
-        isActive = currentPhase == AutomationPhase.OPENING_PROFILE_LINK,
-      )
-      PipelineStepRow(
-        stepNumber = 5,
-        title = "Cliquer « Suivre » (haut du profil)",
-        detail = "Filtré au-dessus de « Suggestions », demi ou pleine largeur",
-        isActive = currentPhase == AutomationPhase.FOLLOWING_PROFILE,
-      )
-      PipelineStepRow(
-        stepNumber = 6,
-        title = "Vérifier « Suivi(e) » → Retour 3 boutons",
-        detail = "Passe par Récents (▢) vers $browserName après IG Lite/IG",
-        isActive =
-          currentPhase == AutomationPhase.VERIFYING_FOLLOWED ||
-            currentPhase == AutomationPhase.RETURNING_TO_CHROME,
-      )
-      PipelineStepRow(
-        stepNumber = 7,
-        title = "Cliquer « Vérifier mon abonnement »",
-        detail = "Uniquement après passage réel sur le profil",
-        isActive = currentPhase == AutomationPhase.VERIFYING_SUBSCRIPTION,
-      )
-      PipelineStepRow(
-        stepNumber = 8,
-        title = "Attendre 3 s → « Tâche suivante → »",
-        detail = "Les alertes « Toutes les places prises » en haut sont sautées sans compter",
-        isActive =
-          currentPhase == AutomationPhase.WAITING_POST_VERIFY ||
-            currentPhase == AutomationPhase.CLICKING_NEXT_TASK ||
-            currentPhase == AutomationPhase.SKIPPING_FULL_TASK,
-      )
+      AnimatedVisibility(
+        visible = expanded,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+      ) {
+        Column(
+          modifier = Modifier.padding(top = 6.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          PipelineStepRow(
+            stepNumber = 1,
+            title = "Ouvrir $browserName → app.turboabonnes.com",
+            detail = "Travaille exclusivement dans le navigateur installé sélectionné",
+            isActive = currentPhase == AutomationPhase.OPENING_CHROME,
+          )
+          PipelineStepRow(
+            stepNumber = 2,
+            title = "Cliquer « S'abonner / Liker sur Instagram »",
+            detail = "Filtre Instagram uniquement (sans TikTok, YouTube ni Vues)",
+            isActive = currentPhase == AutomationPhase.SELECTING_TASK,
+          )
+          PipelineStepRow(
+            stepNumber = 3,
+            title = "Cliquer sur « Commencer »",
+            detail = "Bouton principal de prise en charge",
+            isActive = currentPhase == AutomationPhase.STARTING_TASK,
+          )
+          PipelineStepRow(
+            stepNumber = 4,
+            title = "Ouvrir le lien profil ou publication",
+            detail = "Ciblage gauche (évite Copier) → IG Lite ou navigateur",
+            isActive = currentPhase == AutomationPhase.OPENING_PROFILE_LINK,
+          )
+          PipelineStepRow(
+            stepNumber = 5,
+            title = "Cliquer « Suivre » ou « J'aime ♥ »",
+            detail = "Détection précise abonnement / publication",
+            isActive = currentPhase == AutomationPhase.FOLLOWING_PROFILE,
+          )
+          PipelineStepRow(
+            stepNumber = 6,
+            title = "Confirmer puis retour 3 boutons",
+            detail = "Passe par Récents (▢) vers $browserName",
+            isActive =
+              currentPhase == AutomationPhase.VERIFYING_FOLLOWED ||
+                currentPhase == AutomationPhase.RETURNING_TO_CHROME,
+          )
+          PipelineStepRow(
+            stepNumber = 7,
+            title = "Cliquer « Vérifier mon abonnement / like »",
+            detail = "Validation directe côté TurboAbonnés",
+            isActive = currentPhase == AutomationPhase.VERIFYING_SUBSCRIPTION,
+          )
+          PipelineStepRow(
+            stepNumber = 8,
+            title = "Attendre compte à rebours → « Tâche suivante → »",
+            detail = "Clique immédiatement dès la fin du décompte 3→0s",
+            isActive =
+              currentPhase == AutomationPhase.WAITING_POST_VERIFY ||
+                currentPhase == AutomationPhase.CLICKING_NEXT_TASK ||
+                currentPhase == AutomationPhase.SKIPPING_FULL_TASK,
+          )
+        }
+      }
     }
   }
 }
@@ -634,9 +778,9 @@ private fun CalibrationSettingsCard(
   onResetStats: () -> Unit,
 ) {
   Surface(
-    shape = RoundedCornerShape(20.dp),
-    color = SlateSurface,
-    border = BorderStroke(1.dp, SlateBorder),
+    shape = RoundedCornerShape(22.dp),
+    color = CosmosSurface,
+    border = BorderStroke(1.dp, CosmosBorder),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
@@ -644,7 +788,7 @@ private fun CalibrationSettingsCard(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
-        text = "Calibration & Cycle",
+        text = "Navigateur & Calibration",
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurface,
       )
@@ -679,7 +823,7 @@ private fun CalibrationSettingsCard(
           Icon(
             imageVector = Icons.Rounded.Refresh,
             contentDescription = "Actualiser les navigateurs installés",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = IceCyan,
             modifier = Modifier.size(20.dp),
           )
         }
@@ -724,9 +868,9 @@ private fun CalibrationSettingsCard(
             },
             colors =
               FilterChipDefaults.filterChipColors(
-                selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
-                selectedLabelColor = ElectricOrange,
-                selectedLeadingIconColor = ElectricOrange,
+                selectedContainerColor = TurbineViolet.copy(alpha = 0.24f),
+                selectedLabelColor = IceCyan,
+                selectedLeadingIconColor = IceCyan,
               ),
             modifier =
               Modifier
@@ -736,7 +880,7 @@ private fun CalibrationSettingsCard(
         }
       }
 
-      HorizontalDivider(color = SlateBorder)
+      HorizontalDivider(color = CosmosBorder)
 
       Text(
         text = "Mode de retour (Navigation 3 boutons)",
@@ -750,10 +894,10 @@ private fun CalibrationSettingsCard(
           label = { Text("Récents (▢)", maxLines = 1) },
           colors =
             FilterChipDefaults.filterChipColors(
-              selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
-              selectedLabelColor = ElectricOrange,
+              selectedContainerColor = TurbineViolet.copy(alpha = 0.24f),
+              selectedLabelColor = IceCyan,
             ),
-          modifier = Modifier.testTag("nav_recents_chip"),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("nav_recents_chip"),
         )
         FilterChip(
           selected = state.navigationReturnMode == NavigationReturnMode.THREE_BUTTON_BACK,
@@ -761,14 +905,14 @@ private fun CalibrationSettingsCard(
           label = { Text("Retour (◁)", maxLines = 1) },
           colors =
             FilterChipDefaults.filterChipColors(
-              selectedContainerColor = ElectricOrange.copy(alpha = 0.2f),
-              selectedLabelColor = ElectricOrange,
+              selectedContainerColor = TurbineViolet.copy(alpha = 0.24f),
+              selectedLabelColor = IceCyan,
             ),
-          modifier = Modifier.testTag("nav_back_chip"),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("nav_back_chip"),
         )
       }
 
-      HorizontalDivider(color = SlateBorder)
+      HorizontalDivider(color = CosmosBorder)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -784,7 +928,7 @@ private fun CalibrationSettingsCard(
           Text(
             text =
               if (state.isInstagramLiteInstalled) {
-                "Installé ✓ — si le navigateur redirige, choisit IG Lite puis revient par Récents (désactiver liens externes pour rester 100% Web)"
+                "Installé ✓ — bascule vers IG Lite puis revient par Récents"
               } else {
                 "Non installé — le navigateur gère directement l'ouverture"
               },
@@ -798,13 +942,13 @@ private fun CalibrationSettingsCard(
           colors =
             SwitchDefaults.colors(
               checkedThumbColor = Color.White,
-              checkedTrackColor = ElectricOrange,
+              checkedTrackColor = TurbineViolet,
             ),
           modifier = Modifier.testTag("ig_lite_switch"),
         )
       }
 
-      HorizontalDivider(color = SlateBorder)
+      HorizontalDivider(color = CosmosBorder)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -820,7 +964,7 @@ private fun CalibrationSettingsCard(
           Text(
             text =
               if (state.isOcrSupportedOnDevice) {
-                "Lit le texte à l'écran et repère les boutons orange/bleu"
+                "Lit le texte à l'écran et repère les boutons actifs"
               } else {
                 "Indisponible avant Android 11 (mode Arbre avancé actif)"
               },
@@ -835,13 +979,13 @@ private fun CalibrationSettingsCard(
           colors =
             SwitchDefaults.colors(
               checkedThumbColor = Color.White,
-              checkedTrackColor = ElectricOrange,
+              checkedTrackColor = TurbineViolet,
             ),
           modifier = Modifier.testTag("ocr_enabled_switch"),
         )
       }
 
-      HorizontalDivider(color = SlateBorder)
+      HorizontalDivider(color = CosmosBorder)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -866,13 +1010,13 @@ private fun CalibrationSettingsCard(
           colors =
             SwitchDefaults.colors(
               checkedThumbColor = Color.White,
-              checkedTrackColor = ElectricOrange,
+              checkedTrackColor = TurbineViolet,
             ),
           modifier = Modifier.testTag("human_mode_switch"),
         )
       }
 
-      HorizontalDivider(color = SlateBorder)
+      HorizontalDivider(color = CosmosBorder)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -913,7 +1057,7 @@ private fun CalibrationSettingsCard(
         }
       }
 
-      HorizontalDivider(color = SlateBorder)
+      HorizontalDivider(color = CosmosBorder)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -922,12 +1066,12 @@ private fun CalibrationSettingsCard(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Menu flottant OSD permanent",
+            text = "HUD flottant permanent",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = "Affiche le panneau temps réel (étape + compteurs) même à l'arrêt",
+            text = "Affiche le panneau temps réel même à l'arrêt",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -938,7 +1082,7 @@ private fun CalibrationSettingsCard(
           colors =
             SwitchDefaults.colors(
               checkedThumbColor = Color.White,
-              checkedTrackColor = ElectricOrange,
+              checkedTrackColor = TurbineViolet,
             ),
           modifier = Modifier.testTag("overlay_idle_switch"),
         )
@@ -946,9 +1090,9 @@ private fun CalibrationSettingsCard(
 
       OutlinedButton(
         onClick = onResetStats,
-        border = BorderStroke(1.dp, SlateBorder),
+        border = BorderStroke(1.dp, CosmosBorder),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("reset_stats_button"),
+        modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("reset_stats_button"),
       ) {
         Icon(
           imageVector = Icons.Rounded.RestartAlt,
@@ -968,9 +1112,9 @@ private fun LiveLogsCard(
   onViewAllLogs: () -> Unit,
 ) {
   Surface(
-    shape = RoundedCornerShape(20.dp),
-    color = SlateSurface,
-    border = BorderStroke(1.dp, SlateBorder),
+    shape = RoundedCornerShape(22.dp),
+    color = CosmosSurface,
+    border = BorderStroke(1.dp, CosmosBorder),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
@@ -996,9 +1140,9 @@ private fun LiveLogsCard(
         }
         TextButton(
           onClick = onViewAllLogs,
-          modifier = Modifier.testTag("view_all_logs_button"),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("view_all_logs_button"),
         ) {
-          Text("Tout voir", color = ElectricOrange, fontWeight = FontWeight.SemiBold)
+          Text("Tout voir", color = IceCyan, fontWeight = FontWeight.SemiBold)
         }
       }
 

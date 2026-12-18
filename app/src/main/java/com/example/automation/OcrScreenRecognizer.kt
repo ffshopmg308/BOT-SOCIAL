@@ -520,11 +520,12 @@ class OcrScreenRecognizer {
     val endY = (h * 0.994f).toInt()
     val sampleXs =
       intArrayOf(
-        (w * 0.20f).toInt(),
-        (w * 0.35f).toInt(),
-        (w * 0.50f).toInt(),
-        (w * 0.65f).toInt(),
-        (w * 0.80f).toInt(),
+        (w * 0.15f).toInt(),
+        (w * 0.28f).toInt(),
+        (w * 0.42f).toInt(),
+        (w * 0.58f).toInt(),
+        (w * 0.72f).toInt(),
+        (w * 0.85f).toInt(),
       )
 
     var bandStart = -1
@@ -760,9 +761,10 @@ class OcrScreenRecognizer {
     val w = bitmap.width
     val h = bitmap.height
     val maxCompactSpan = (w * 0.11f).toInt()
-    val bandHeight = (h * 0.055f).toInt().coerceAtLeast(36)
+    val minRowsHeight = (h * 0.008f).toInt().coerceAtLeast(12)
 
     var consecutiveRows = 0
+    var totalCompactRows = 0
     var y = minY.coerceIn(0, h - 1)
     val endY = maxY.coerceIn(y, h - 1)
     while (y <= endY) {
@@ -782,7 +784,8 @@ class OcrScreenRecognizer {
       val rowCompact = rowHits >= 2 && (lastHitX - firstHitX) <= maxCompactSpan
       if (rowCompact) {
         consecutiveRows++
-        if (consecutiveRows * stepY >= (bandHeight / 3).coerceAtLeast(10)) {
+        totalCompactRows++
+        if (consecutiveRows * stepY >= minRowsHeight && totalCompactRows >= 4) {
           return true
         }
       } else {
@@ -818,8 +821,8 @@ class OcrScreenRecognizer {
           maxX = (lastLikeTapX + radX).coerceIn(0, w - 1),
           minY = (lastLikeTapY - radY).coerceIn(0, h - 1),
           maxY = (lastLikeTapY + radY).coerceIn(0, h - 1),
-          stepX = 4,
-          stepY = 4,
+          stepX = 2,
+          stepY = 2,
         )
       ) {
         return true
@@ -1099,10 +1102,19 @@ class OcrScreenRecognizer {
         allText.contains("verifier mon j'aime") ||
         allText.contains("vérifier mon j’aime") ||
         allText.contains("verifier mon j’aime") ||
+        allText.contains("vérifier mon like") ||
+        allText.contains("verifier mon like") ||
+        allText.contains("vérifier le like") ||
+        allText.contains("verifier le like") ||
         allText.contains("confirmez votre j'aime") ||
         allText.contains("confirmez votre j’aime") ||
         allText.contains("confirme ton j'aime") ||
         allText.contains("confirme ton j’aime") ||
+        allText.contains("confirmez votre like") ||
+        allText.contains("confirme ton like") ||
+        allText.contains("ouvre la publication et like") ||
+        allText.contains("garde le j'aime") ||
+        allText.contains("pas de capture") ||
         allText.contains("revérifier") ||
         allText.contains("reverifier") ||
         allText.contains("un peu trop vite") ||
@@ -1268,11 +1280,15 @@ class OcrScreenRecognizer {
               (allText.contains("vérification") || allText.contains("on vérifie") || hasNextTaskCountdown))) -> {
           if (useCalibrationCache) CalibrationCache.recordCacheHit()
           val confirmed = !NodeCalibrator.hasTaskFailedOrUnavailableMarkers(ocrNodes)
+          val countdownOnly =
+            hasNextTaskCountdown &&
+              !ocrNodes.any { NodeCalibrator.isNextTaskActionLabel(NodeCalibrator.normalize(it.text)) }
           return ScreenDecision.WaitAndTapNextTask(
             node = synthButton,
             tapX = centeredX,
             tapY = centeredY,
             isConfirmedVerification = confirmed,
+            isCountdownActive = countdownOnly,
           ) to orangeBand.centerY
         }
 

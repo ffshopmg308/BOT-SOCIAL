@@ -69,15 +69,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
-import com.example.ui.theme.ElectricOrange
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateSurface
-import com.example.ui.theme.SlateSurfaceElevated
-import com.example.ui.theme.TelemetryGreen
+import com.example.ui.theme.CosmosBg
+import com.example.ui.theme.CosmosBorder
+import com.example.ui.theme.CosmosSurface
+import com.example.ui.theme.CosmosSurfaceElevated
+import com.example.ui.theme.IceCyan
+import com.example.ui.theme.MintEmerald
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarmAmber
+import com.example.ui.theme.TurbineGold
+import com.example.ui.theme.TurbineViolet
 import kotlinx.coroutines.delay
 
 const val CREATOR_DONATION_NUMBER = "0345132836"
@@ -162,12 +163,12 @@ fun CreatorDonationDialog(
       ) {
         Surface(
           shape = RoundedCornerShape(26.dp),
-          color = SlateSurface,
+          color = CosmosSurface,
           border =
             BorderStroke(
               1.4.dp,
               Brush.linearGradient(
-                colors = listOf(ElectricOrange, WarmAmber, ElectricOrange.copy(alpha = 0.6f)),
+                colors = listOf(TurbineViolet, IceCyan, TurbineGold),
               ),
             ),
           tonalElevation = 12.dp,
@@ -183,7 +184,7 @@ fun CreatorDonationDialog(
                   drawCircle(
                     brush =
                       Brush.radialGradient(
-                        colors = listOf(ElectricOrange.copy(alpha = glowAlpha), Color.Transparent),
+                        colors = listOf(TurbineViolet.copy(alpha = glowAlpha), Color.Transparent),
                         center = Offset(size.width * 0.5f, size.height * 0.14f),
                         radius = size.width * 0.68f,
                       ),
@@ -217,16 +218,16 @@ fun CreatorDonationDialog(
                     .clip(CircleShape)
                     .background(
                       Brush.linearGradient(
-                        colors = listOf(ElectricOrange.copy(alpha = 0.28f), WarmAmber.copy(alpha = 0.22f)),
+                        colors = listOf(TurbineViolet.copy(alpha = 0.30f), TurbineGold.copy(alpha = 0.24f)),
                       ),
                     )
-                    .border(1.5.dp, ElectricOrange.copy(alpha = 0.65f), CircleShape),
+                    .border(1.5.dp, TurbineViolet.copy(alpha = 0.7f), CircleShape),
                 contentAlignment = Alignment.Center,
               ) {
                 Icon(
                   imageVector = Icons.Rounded.Favorite,
                   contentDescription = null,
-                  tint = ElectricOrange,
+                  tint = TurbineGold,
                   modifier = Modifier.size(34.dp).scale(heartScale),
                 )
               }
@@ -250,11 +251,11 @@ fun CreatorDonationDialog(
               // Copyable phone number card
               Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = SlateSurfaceElevated,
+                color = CosmosSurfaceElevated,
                 border =
                   BorderStroke(
                     1.dp,
-                    if (copied) TelemetryGreen.copy(alpha = 0.7f) else ElectricOrange.copy(alpha = 0.45f),
+                    if (copied) MintEmerald.copy(alpha = 0.7f) else TurbineViolet.copy(alpha = 0.5f),
                   ),
                 modifier =
                   Modifier.fillMaxWidth()
@@ -280,13 +281,13 @@ fun CreatorDonationDialog(
                       modifier =
                         Modifier.size(38.dp)
                           .clip(RoundedCornerShape(10.dp))
-                          .background(ElectricOrange.copy(alpha = 0.16f)),
+                          .background(TurbineViolet.copy(alpha = 0.18f)),
                       contentAlignment = Alignment.Center,
                     ) {
                       Icon(
                         imageVector = Icons.Rounded.PhoneAndroid,
                         contentDescription = null,
-                        tint = ElectricOrange,
+                        tint = TurbineViolet,
                         modifier = Modifier.size(20.dp),
                       )
                     }
@@ -309,11 +310,11 @@ fun CreatorDonationDialog(
 
                   Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (copied) TelemetryGreen.copy(alpha = 0.18f) else ObsidianBg,
+                    color = if (copied) MintEmerald.copy(alpha = 0.18f) else CosmosBg,
                     border =
                       BorderStroke(
                         1.dp,
-                        if (copied) TelemetryGreen.copy(alpha = 0.6f) else SlateBorder,
+                        if (copied) MintEmerald.copy(alpha = 0.6f) else CosmosBorder,
                       ),
                   ) {
                     Row(
@@ -324,14 +325,14 @@ fun CreatorDonationDialog(
                       Icon(
                         imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
                         contentDescription = "Copier le numéro",
-                        tint = if (copied) TelemetryGreen else WarmAmber,
+                        tint = if (copied) MintEmerald else TurbineGold,
                         modifier = Modifier.size(16.dp),
                       )
                       Text(
                         text = if (copied) "Copié ✓" else "Copier",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (copied) TelemetryGreen else WarmAmber,
+                        color = if (copied) MintEmerald else TurbineGold,
                       )
                     }
                   }
@@ -341,8 +342,8 @@ fun CreatorDonationDialog(
               // Registered holder name
               Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = SlateSurfaceElevated.copy(alpha = 0.8f),
-                border = BorderStroke(1.dp, SlateBorder),
+                color = CosmosSurfaceElevated.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, CosmosBorder),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Row(
@@ -354,13 +355,13 @@ fun CreatorDonationDialog(
                     modifier =
                       Modifier.size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(WarmAmber.copy(alpha = 0.16f)),
+                        .background(TurbineGold.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                   ) {
                     Icon(
                       imageVector = Icons.Rounded.Person,
                       contentDescription = null,
-                      tint = WarmAmber,
+                      tint = TurbineGold,
                       modifier = Modifier.size(20.dp),
                     )
                   }
@@ -375,7 +376,7 @@ fun CreatorDonationDialog(
                       style = MaterialTheme.typography.titleMedium,
                       fontWeight = FontWeight.Bold,
                       letterSpacing = 0.6.sp,
-                      color = WarmAmber,
+                      color = TurbineGold,
                       modifier = Modifier.testTag("donation_holder_name"),
                     )
                   }
@@ -390,8 +391,8 @@ fun CreatorDonationDialog(
                 },
                 colors =
                   ButtonDefaults.buttonColors(
-                    containerColor = if (copied) TelemetryGreen else ElectricOrange,
-                    contentColor = if (copied) ObsidianBg else Color.White,
+                    containerColor = if (copied) MintEmerald else TurbineViolet,
+                    contentColor = if (copied) CosmosBg else Color.White,
                   ),
                 shape = RoundedCornerShape(14.dp),
                 modifier =
@@ -416,7 +417,7 @@ fun CreatorDonationDialog(
 
               OutlinedButton(
                 onClick = onDismiss,
-                border = BorderStroke(1.dp, SlateBorder),
+                border = BorderStroke(1.dp, CosmosBorder),
                 shape = RoundedCornerShape(14.dp),
                 modifier =
                   Modifier.fillMaxWidth()

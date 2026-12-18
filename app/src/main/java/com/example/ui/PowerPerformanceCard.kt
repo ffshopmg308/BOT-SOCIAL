@@ -71,19 +71,20 @@ import com.example.automation.AutomationState
 import com.example.automation.PerformanceEngine
 import com.example.automation.SystemPowerAnalysis
 import com.example.automation.SystemPowerMetric
-import com.example.ui.theme.ElectricOrange
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SkyCyan
-import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateSurface
-import com.example.ui.theme.SlateSurfaceElevated
-import com.example.ui.theme.TelemetryGreen
-import com.example.ui.theme.WarmAmber
+import com.example.ui.theme.CosmosBg
+import com.example.ui.theme.CosmosBorder
+import com.example.ui.theme.CosmosSurface
+import com.example.ui.theme.CosmosSurfaceElevated
+import com.example.ui.theme.CrimsonPulse
+import com.example.ui.theme.IceCyan
+import com.example.ui.theme.MintEmerald
+import com.example.ui.theme.TurbineGold
+import com.example.ui.theme.TurbineViolet
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val OverdriveCrimson = Color(0xFFFF3D6E)
+private val OverdriveMagenta = Color(0xFFEC4899)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,20 +105,20 @@ fun PowerPerformanceCard(
     animateColorAsState(
       targetValue =
         when {
-          perf.powerPercent > 100 -> OverdriveCrimson
-          perf.powerPercent >= 90 -> ElectricOrange
-          perf.powerPercent >= 70 -> SkyCyan
-          perf.powerPercent >= 45 -> TelemetryGreen
-          else -> WarmAmber
+          perf.powerPercent > 100 -> OverdriveMagenta
+          perf.powerPercent >= 90 -> TurbineViolet
+          perf.powerPercent >= 70 -> IceCyan
+          perf.powerPercent >= 45 -> MintEmerald
+          else -> TurbineGold
         },
       animationSpec = tween(220),
       label = "power_accent",
     )
 
   Surface(
-    shape = RoundedCornerShape(20.dp),
-    color = SlateSurface,
-    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.48f)),
+    shape = RoundedCornerShape(22.dp),
+    color = CosmosSurface,
+    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
     modifier = Modifier.fillMaxWidth().testTag("power_performance_card"),
   ) {
     Box(
@@ -129,7 +130,7 @@ fun PowerPerformanceCard(
                 Brush.radialGradient(
                   colors =
                     listOf(
-                      accentColor.copy(alpha = if (perf.isOverdrive) 0.19f else 0.14f),
+                      accentColor.copy(alpha = if (perf.isOverdrive) 0.22f else 0.14f),
                       Color.Transparent,
                     ),
                   center = Offset(size.width * 0.90f, size.height * 0.12f),
@@ -147,14 +148,18 @@ fun PowerPerformanceCard(
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f),
           ) {
             Box(
               modifier =
-                Modifier.size(34.dp)
-                  .clip(RoundedCornerShape(10.dp))
-                  .background(accentColor.copy(alpha = 0.18f)),
+                Modifier.size(36.dp)
+                  .clip(RoundedCornerShape(11.dp))
+                  .background(
+                    Brush.linearGradient(
+                      colors = listOf(accentColor.copy(alpha = 0.26f), TurbineGold.copy(alpha = 0.16f)),
+                    ),
+                  ),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
@@ -166,7 +171,7 @@ fun PowerPerformanceCard(
             }
             Column {
               Text(
-                text = "Puissance & Overdrive",
+                text = "Turbine & Vitesse Overdrive",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
               )
@@ -182,7 +187,7 @@ fun PowerPerformanceCard(
           Surface(
             shape = CircleShape,
             color = accentColor.copy(alpha = 0.18f),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
           ) {
             Text(
               text = "${perf.powerPercent}%",
@@ -194,10 +199,9 @@ fun PowerPerformanceCard(
           }
         }
 
-        // Real detected device hardware resources
         Surface(
           shape = RoundedCornerShape(12.dp),
-          color = SlateSurfaceElevated,
+          color = CosmosSurfaceElevated,
           modifier = Modifier.fillMaxWidth(),
         ) {
           Row(
@@ -212,7 +216,7 @@ fun PowerPerformanceCard(
               Icon(
                 imageVector = Icons.Rounded.Memory,
                 contentDescription = null,
-                tint = SkyCyan,
+                tint = IceCyan,
                 modifier = Modifier.size(16.dp),
               )
               Spacer(Modifier.width(8.dp))
@@ -228,14 +232,13 @@ fun PowerPerformanceCard(
               Text(
                 text = "Clic : ${state.lastReactionLatencyMs} ms",
                 style = MaterialTheme.typography.labelSmall,
-                color = TelemetryGreen,
+                color = MintEmerald,
                 fontWeight = FontWeight.Bold,
               )
             }
           }
         }
 
-        // Smooth Slider 10%..150% (Overdrive > 100%)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Slider(
             value = perf.powerPercent.toFloat(),
@@ -246,7 +249,7 @@ fun PowerPerformanceCard(
               SliderDefaults.colors(
                 thumbColor = accentColor,
                 activeTrackColor = accentColor,
-                inactiveTrackColor = SlateSurfaceElevated,
+                inactiveTrackColor = CosmosSurfaceElevated,
               ),
             modifier = Modifier.fillMaxWidth().testTag("power_level_slider"),
           )
@@ -260,40 +263,40 @@ fun PowerPerformanceCard(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-              text = "100% Standard",
+              text = "Turbo 95%",
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = TurbineViolet,
+              fontWeight = FontWeight.SemiBold,
             )
             Text(
               text = "150% Overdrive",
               style = MaterialTheme.typography.labelSmall,
-              color = OverdriveCrimson,
+              color = OverdriveMagenta,
               fontWeight = FontWeight.Bold,
             )
           }
         }
 
-        // Quick preset chips including >100% Overdrive Max
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           val presets =
             listOf(
               25 to "Éco 25%",
               55 to "Normal 55%",
-              85 to "Turbo 85%",
-              100 to "100% (~7ms)",
-              150 to "Max 150% 🔥",
+              95 to "Turbo 95%",
+              120 to "Hyper 120%",
+              150 to "Max 150% ⚡",
             )
           presets.forEach { (value, label) ->
             val selected =
               when (value) {
                 25 -> perf.powerPercent <= 35
-                55 -> perf.powerPercent in 36..68
-                85 -> perf.powerPercent in 69..94
-                100 -> perf.powerPercent in 95..114
-                else -> perf.powerPercent >= 115
+                55 -> perf.powerPercent in 36..72
+                95 -> perf.powerPercent in 73..108
+                120 -> perf.powerPercent in 109..135
+                else -> perf.powerPercent >= 136
               }
             FilterChip(
               selected = selected,
@@ -301,15 +304,14 @@ fun PowerPerformanceCard(
               label = { Text(label, maxLines = 1) },
               colors =
                 FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = accentColor.copy(alpha = 0.22f),
+                  selectedContainerColor = accentColor.copy(alpha = 0.24f),
                   selectedLabelColor = accentColor,
                 ),
-              modifier = Modifier.testTag("power_preset_$value"),
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("power_preset_$value"),
             )
           }
         }
 
-        // Computed engine telemetry strip
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -317,7 +319,7 @@ fun PowerPerformanceCard(
           PowerStatPill(
             label = "Scan écran",
             value = "${perf.stepPollIntervalMs} ms",
-            accent = SkyCyan,
+            accent = IceCyan,
             modifier = Modifier.weight(1f),
           )
           PowerStatPill(
@@ -331,12 +333,12 @@ fun PowerPerformanceCard(
           PowerStatPill(
             label = "CPU / OCR",
             value = "${perf.workerThreads}T • ${perf.ocrThrottleMs} ms",
-            accent = TelemetryGreen,
+            accent = MintEmerald,
             modifier = Modifier.weight(1f),
           )
         }
 
-        HorizontalDivider(color = SlateBorder)
+        HorizontalDivider(color = CosmosBorder)
 
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -353,15 +355,15 @@ fun PowerPerformanceCard(
                 Modifier.size(32.dp)
                   .clip(RoundedCornerShape(9.dp))
                   .background(
-                    if (state.fastDetectionBoost) TelemetryGreen.copy(alpha = 0.18f)
-                    else SlateSurfaceElevated,
+                    if (state.fastDetectionBoost) MintEmerald.copy(alpha = 0.18f)
+                    else CosmosSurfaceElevated,
                   ),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.Speed,
                 contentDescription = null,
-                tint = if (state.fastDetectionBoost) TelemetryGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (state.fastDetectionBoost) MintEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
               )
             }
@@ -385,13 +387,12 @@ fun PowerPerformanceCard(
             colors =
               SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = TelemetryGreen,
+                checkedTrackColor = MintEmerald,
               ),
             modifier = Modifier.testTag("fast_detection_boost_switch"),
           )
         }
 
-        // System Power Analyzer Toggle Menu Button
         FilledTonalButton(
           onClick = {
             val opening = !showAnalyzerMenu
@@ -409,8 +410,8 @@ fun PowerPerformanceCard(
           },
           colors =
             ButtonDefaults.filledTonalButtonColors(
-              containerColor = SkyCyan.copy(alpha = 0.14f),
-              contentColor = SkyCyan,
+              containerColor = IceCyan.copy(alpha = 0.14f),
+              contentColor = IceCyan,
             ),
           shape = RoundedCornerShape(14.dp),
           modifier =
@@ -490,8 +491,8 @@ private fun SystemPowerAnalyzerPanel(
 ) {
   Surface(
     shape = RoundedCornerShape(16.dp),
-    color = SlateSurfaceElevated,
-    border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.38f)),
+    color = CosmosSurfaceElevated,
+    border = BorderStroke(1.dp, IceCyan.copy(alpha = 0.38f)),
     modifier = Modifier.fillMaxWidth().testTag("system_power_analyzer_panel"),
   ) {
     Column(
@@ -508,7 +509,7 @@ private fun SystemPowerAnalyzerPanel(
             text = "Analyse Puissance Système",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = SkyCyan,
+            color = IceCyan,
           )
           Text(
             text = analysis.summaryHeadline,
@@ -518,14 +519,14 @@ private fun SystemPowerAnalyzerPanel(
         }
         Surface(
           shape = CircleShape,
-          color = TelemetryGreen.copy(alpha = 0.16f),
-          border = BorderStroke(1.dp, TelemetryGreen.copy(alpha = 0.45f)),
+          color = MintEmerald.copy(alpha = 0.16f),
+          border = BorderStroke(1.dp, MintEmerald.copy(alpha = 0.45f)),
         ) {
           Text(
             text = "Max ${analysis.recommendedMaxPowerPercent}%",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            color = TelemetryGreen,
+            color = MintEmerald,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
           )
         }
@@ -533,21 +534,21 @@ private fun SystemPowerAnalyzerPanel(
 
       if (isAnalyzing) {
         LinearProgressIndicator(
-          color = SkyCyan,
-          trackColor = ObsidianBg,
+          color = IceCyan,
+          trackColor = CosmosBg,
           modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
         )
       }
 
-      AnalyzerMetricBar(metric = analysis.ocrMetric, accent = SkyCyan)
-      AnalyzerMetricBar(metric = analysis.roundTripMetric, accent = TelemetryGreen)
-      AnalyzerMetricBar(metric = analysis.workflowMetric, accent = WarmAmber)
+      AnalyzerMetricBar(metric = analysis.ocrMetric, accent = IceCyan)
+      AnalyzerMetricBar(metric = analysis.roundTripMetric, accent = MintEmerald)
+      AnalyzerMetricBar(metric = analysis.workflowMetric, accent = TurbineGold)
 
       analysis.bottleneckTip?.let { tip ->
         Surface(
           shape = RoundedCornerShape(10.dp),
-          color = ObsidianBg.copy(alpha = 0.65f),
-          border = BorderStroke(1.dp, SlateBorder),
+          color = CosmosBg.copy(alpha = 0.65f),
+          border = BorderStroke(1.dp, CosmosBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
@@ -567,7 +568,7 @@ private fun SystemPowerAnalyzerPanel(
           onClick = onApplyMax150,
           colors =
             ButtonDefaults.buttonColors(
-              containerColor = OverdriveCrimson,
+              containerColor = OverdriveMagenta,
               contentColor = Color.White,
             ),
           shape = RoundedCornerShape(12.dp),
@@ -653,7 +654,7 @@ private fun AnalyzerMetricBar(
     LinearProgressIndicator(
       progress = { animatedFraction },
       color = accent,
-      trackColor = ObsidianBg,
+      trackColor = CosmosBg,
       modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
     )
     Text(
@@ -675,8 +676,8 @@ private fun PowerStatPill(
 ) {
   Surface(
     shape = RoundedCornerShape(12.dp),
-    color = SlateSurfaceElevated,
-    border = BorderStroke(1.dp, SlateBorder),
+    color = CosmosSurfaceElevated,
+    border = BorderStroke(1.dp, CosmosBorder),
     modifier = modifier,
   ) {
     Column(
@@ -701,4 +702,3 @@ private fun PowerStatPill(
     }
   }
 }
-

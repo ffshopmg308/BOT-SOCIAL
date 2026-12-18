@@ -41,14 +41,12 @@ class FloatingCounterOverlay(
   private var actionButton: TextView? = null
   private var closeButton: TextView? = null
 
-  // Compact summary row (always visible)
   private var metricsRow: LinearLayout? = null
   private var earningsValueText: TextView? = null
   private var verifiedValueText: TextView? = null
   private var cycleValueText: TextView? = null
   private var rateValueText: TextView? = null
 
-  // Expanded MSI Afterburner OSD telemetry section
   private var expandedContainer: LinearLayout? = null
   private var stepValueText: TextView? = null
   private var targetValueText: TextView? = null
@@ -186,9 +184,9 @@ class FloatingCounterOverlay(
         hasLoggedOverlayError = true
         val message =
           if (AutomationConfig.isOverlayPermissionSupported()) {
-            "OSD flottant bloqué : autorisez « Superposer aux autres applis » (${lastError.javaClass.simpleName})."
+            "HUD flottant bloqué : autorisez « Superposer aux autres applis » (${lastError.javaClass.simpleName})."
           } else {
-            "OSD flottant indisponible via Accessibilité (${lastError.javaClass.simpleName})."
+            "HUD flottant indisponible via Accessibilité (${lastError.javaClass.simpleName})."
           }
         AutomationCoordinator.log(LogLevel.WARNING, message)
       }
@@ -204,18 +202,17 @@ class FloatingCounterOverlay(
     val root =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(10), dp(8), dp(10), dp(8))
+        setPadding(dp(11), dp(9), dp(11), dp(9))
         background =
           GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(12).toFloat()
-            setColor(Color.parseColor("#E8090D16"))
-            setStroke(dp(1), Color.parseColor("#99FF6B2C"))
+            cornerRadius = dp(16).toFloat()
+            setColor(Color.parseColor("#EA100E24"))
+            setStroke(dp(1), Color.parseColor("#A67C6BFF"))
           }
-        elevation = dp(10).toFloat()
+        elevation = dp(12).toFloat()
       }
 
-    // Header bar (OSD title + LED + controls)
     val headerRow =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -229,16 +226,16 @@ class FloatingCounterOverlay(
         background =
           GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#64748B"))
+            setColor(Color.parseColor("#6E75A8"))
           }
       }
 
     val title =
       TextView(uiCtx).apply {
-        text = "${AutomationConfig.appDisplayTitle()} • OSD"
-        setTextColor(Color.parseColor("#FF6B2C"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        text = "⚡ ${AutomationConfig.appDisplayTitle()}"
+        setTextColor(Color.parseColor("#FBBF24"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         maxLines = 1
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -249,32 +246,32 @@ class FloatingCounterOverlay(
       }
 
     val collapseBtn =
-      makeHudButton(uiCtx, label = if (isExpanded) "−" else "+", bgHex = "#1E293B", fgHex = "#CBD5E1") {
+      makeHudButton(uiCtx, label = if (isExpanded) "−" else "+", bgHex = "#1E1A42", fgHex = "#C4B5FD") {
         isExpanded = !isExpanded
         applyExpandedVisibility()
         lastState?.let { update(it) }
       }
 
     val stopBtn =
-      makeHudButton(uiCtx, label = "■", bgHex = "#3F1D24", fgHex = "#FCA5A5") {
+      makeHudButton(uiCtx, label = "■", bgHex = "#3B1830", fgHex = "#FDA4AF") {
         onStopClick()
       }.apply {
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(3)
+        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
         visibility = View.GONE
       }
 
     val pauseBtn =
-      makeHudButton(uiCtx, label = "▶", bgHex = "#FF6B2C", fgHex = "#FFFFFF") {
+      makeHudButton(uiCtx, label = "▶", bgHex = "#7C6BFF", fgHex = "#FFFFFF") {
         onTogglePauseClick()
       }.apply {
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(3)
+        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
       }
 
     val closeBtn =
-      makeHudButton(uiCtx, label = "✕", bgHex = "#2A161B", fgHex = "#FCA5A5") {
+      makeHudButton(uiCtx, label = "✕", bgHex = "#2D1938", fgHex = "#FDA4AF") {
         onCloseClick()
       }.apply {
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(3)
+        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
       }
 
     headerRow.addView(dot)
@@ -285,25 +282,23 @@ class FloatingCounterOverlay(
     headerRow.addView(closeBtn)
     root.addView(headerRow)
 
-    // Telemetry metrics bar (MSI Afterburner counters)
     val metrics =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(6), 0, dp(4))
+        setPadding(0, dp(7), 0, dp(5))
       }
 
-    val earningsCol = makeMetricBadge(uiCtx, "GAINS", "0,0000 €", "#4ADE80", weight = 1.56f)
-    val verifiedCol = makeMetricBadge(uiCtx, "VÉRIF.", "0", "#22C55E", weight = 0.80f)
-    val cycleCol = makeMetricBadge(uiCtx, "BOUCLE", "0/50", "#38BDF8", weight = 0.94f)
-    val rateCol = makeMetricBadge(uiCtx, "TAUX", "100%", "#F59E0B", weight = 0.84f)
+    val earningsCol = makeMetricBadge(uiCtx, "GAINS", "0,0000 €", "#10B981", weight = 1.56f, addMargin = true)
+    val verifiedCol = makeMetricBadge(uiCtx, "VÉRIF.", "0", "#34D399", weight = 0.80f, addMargin = true)
+    val cycleCol = makeMetricBadge(uiCtx, "BOUCLE", "0/50", "#22D3EE", weight = 0.94f, addMargin = true)
+    val rateCol = makeMetricBadge(uiCtx, "TAUX", "100%", "#FBBF24", weight = 0.84f, addMargin = false)
     metrics.addView(earningsCol.first)
     metrics.addView(verifiedCol.first)
     metrics.addView(cycleCol.first)
     metrics.addView(rateCol.first)
     root.addView(metrics)
 
-    // Expanded telemetry details + live event feed
     val expanded =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.VERTICAL
@@ -315,9 +310,9 @@ class FloatingCounterOverlay(
         layoutParams =
           LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
             topMargin = dp(2)
-            bottomMargin = dp(5)
+            bottomMargin = dp(6)
           }
-        setBackgroundColor(Color.parseColor("#334155"))
+        setBackgroundColor(Color.parseColor("#312B68"))
       }
     expanded.addView(divider)
 
@@ -326,7 +321,7 @@ class FloatingCounterOverlay(
         text = "ÉTAPE : PRÊT"
         setTextColor(Color.parseColor("#F8FAFC"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
       }
@@ -335,9 +330,9 @@ class FloatingCounterOverlay(
     val targetLine =
       TextView(uiCtx).apply {
         text = "CIBLE : —"
-        setTextColor(Color.parseColor("#38BDF8"))
+        setTextColor(Color.parseColor("#22D3EE"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-        typeface = Typeface.MONOSPACE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         setPadding(0, dp(2), 0, 0)
@@ -347,9 +342,9 @@ class FloatingCounterOverlay(
     val telemetryLine =
       TextView(uiCtx).apply {
         text = "INFO  : En attente"
-        setTextColor(Color.parseColor("#FDBA74"))
+        setTextColor(Color.parseColor("#C4B5FD"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-        typeface = Typeface.MONOSPACE
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
         setPadding(0, dp(3), 0, dp(4))
@@ -358,10 +353,10 @@ class FloatingCounterOverlay(
 
     val logHeader =
       TextView(uiCtx).apply {
-        text = "DERNIÈRES ACTIONS"
-        setTextColor(Color.parseColor("#64748B"))
+        text = "JOURNAL EN DIRECT"
+        setTextColor(Color.parseColor("#7C6BFF"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         setPadding(0, dp(2), 0, dp(2))
       }
     expanded.addView(logHeader)
@@ -370,9 +365,9 @@ class FloatingCounterOverlay(
       (0 until 2).map {
         TextView(uiCtx).apply {
           text = "• —"
-          setTextColor(Color.parseColor("#94A3B8"))
+          setTextColor(Color.parseColor("#A5B4FC"))
           setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-          typeface = Typeface.MONOSPACE
+          typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
           maxLines = 2
           ellipsize = TextUtils.TruncateAt.END
           setPadding(0, dp(1), 0, dp(1))
@@ -381,7 +376,7 @@ class FloatingCounterOverlay(
 
     root.addView(expanded)
 
-    val panelWidth = if (isExpanded) dp(268) else dp(228)
+    val panelWidth = if (isExpanded) dp(274) else dp(232)
     val params =
       WindowManager.LayoutParams(
         panelWidth,
@@ -485,7 +480,7 @@ class FloatingCounterOverlay(
     fgHex: String,
     onClick: () -> Unit,
   ): TextView {
-    val size = dp(24)
+    val size = dp(25)
     return TextView(uiCtx).apply {
       text = label
       setTextColor(Color.parseColor(fgHex))
@@ -496,7 +491,7 @@ class FloatingCounterOverlay(
       background =
         GradientDrawable().apply {
           shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(7).toFloat()
+          cornerRadius = dp(8).toFloat()
           setColor(Color.parseColor(bgHex))
         }
       setOnClickListener { onClick() }
@@ -509,20 +504,30 @@ class FloatingCounterOverlay(
     initialValue: String,
     valueColorHex: String,
     weight: Float = 1f,
+    addMargin: Boolean = true,
   ): Pair<LinearLayout, TextView> {
     val col =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.START
-        setPadding(0, 0, dp(4), 0)
-        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+        setPadding(dp(5), dp(4), dp(5), dp(4))
+        background =
+          GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(8).toFloat()
+            setColor(Color.parseColor("#1B183C"))
+          }
+        layoutParams =
+          LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
+            if (addMargin) marginEnd = dp(4)
+          }
       }
     val lbl =
       TextView(uiCtx).apply {
         text = label
-        setTextColor(Color.parseColor("#64748B"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        setTextColor(Color.parseColor("#A5B4FC"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.2f)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         maxLines = 1
       }
     val valView =
@@ -530,7 +535,7 @@ class FloatingCounterOverlay(
         text = initialValue
         setTextColor(Color.parseColor(valueColorHex))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         maxLines = 1
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -545,7 +550,7 @@ class FloatingCounterOverlay(
     expandButton?.text = if (isExpanded) "−" else "+"
     val root = containerView ?: return
     val params = layoutParams ?: return
-    params.width = if (isExpanded) dp(268) else dp(228)
+    params.width = if (isExpanded) dp(274) else dp(232)
     if (root.isAttachedToWindow) {
       runCatching { activeWindowManager?.updateViewLayout(root, params) }
     }
@@ -639,7 +644,7 @@ class FloatingCounterOverlay(
       cycleValueText?.text = "${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
       rateValueText?.text = "${state.successRatePercent}%"
 
-      titleText?.text = "${AutomationConfig.appDisplayTitle()} • OSD"
+      titleText?.text = "⚡ ${AutomationConfig.appDisplayTitle()}"
 
       val stepLabel =
         when {
@@ -650,7 +655,7 @@ class FloatingCounterOverlay(
           state.phase == AutomationPhase.COOLDOWN_PAUSE ->
             "REPOS ${formatDuration(state.cooldownRemainingMs)}"
           state.phase == AutomationPhase.WAITING_POST_VERIFY ->
-            "8/8 • Attente ${(state.postVerifyRemainingMs / 1000L) + 1}s"
+            "8/8 • Décompte ${(state.postVerifyRemainingMs / 1000L) + 1}s"
           else -> osdPhaseLabel(state.phase, state.activeTaskType)
         }
       stepValueText?.text = "ÉTAPE : $stepLabel"
@@ -681,9 +686,9 @@ class FloatingCounterOverlay(
           textView.text = "$ts ${entry.message}"
           textView.setTextColor(
             when (entry.level) {
-              LogLevel.SUCCESS -> Color.parseColor("#4ADE80")
+              LogLevel.SUCCESS -> Color.parseColor("#34D399")
               LogLevel.WARNING -> Color.parseColor("#FBBF24")
-              LogLevel.ERROR -> Color.parseColor("#F87171")
+              LogLevel.ERROR -> Color.parseColor("#FB7185")
               LogLevel.INFO -> Color.parseColor("#CBD5E1")
             },
           )
@@ -692,9 +697,9 @@ class FloatingCounterOverlay(
 
       val dotColor =
         when {
-          !state.isRunning || state.isPaused -> Color.parseColor("#64748B")
-          state.phase == AutomationPhase.COOLDOWN_PAUSE -> Color.parseColor("#F59E0B")
-          else -> Color.parseColor("#22C55E")
+          !state.isRunning || state.isPaused -> Color.parseColor("#6E75A8")
+          state.phase == AutomationPhase.COOLDOWN_PAUSE -> Color.parseColor("#FBBF24")
+          else -> Color.parseColor("#10B981")
         }
       (statusDot?.background as? GradientDrawable)?.setColor(dotColor)
 
@@ -776,7 +781,7 @@ class FloatingCounterOverlay(
         else "6/8 • Suivi OK ✓"
       AutomationPhase.RETURNING_TO_CHROME -> "6/8 • Retour navigateur"
       AutomationPhase.VERIFYING_SUBSCRIPTION ->
-        if (taskType == InstagramTaskType.LIKE_POST) "7/8 • Clic « Vérifier J'aime »"
+        if (taskType == InstagramTaskType.LIKE_POST) "7/8 • Clic « Vérifier Like »"
         else "7/8 • Clic « Vérifier »"
       AutomationPhase.WAITING_POST_VERIFY -> "8/8 • Vérification…"
       AutomationPhase.CLICKING_NEXT_TASK -> "8/8 • Tâche suivante"

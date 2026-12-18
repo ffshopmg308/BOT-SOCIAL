@@ -119,11 +119,11 @@ object AutomationConfig {
 
   const val DEFAULT_MAX_LOOPS_PER_CYCLE = 50
   const val COOLDOWN_DURATION_MS = 35L * 60L * 1000L // 35 minutes
-  const val POST_VERIFY_WAIT_MS = 3_200L // ~3.2s ("Prochaine tâche dans 3 s")
-  const val ACTION_COOLDOWN_MS = 650L // Fast debounce between automated actions
-  const val HUMAN_JITTER_MAX_MS = 280L // Subtle random extra delay when human mode is active
-  const val STEP_POLL_INTERVAL_MS = 450L // Fast tree poll; OCR internally throttles to >= 700ms
-  const val TAP_GESTURE_DURATION_MS = 50L
+  const val POST_VERIFY_WAIT_MS = 2_400L // Max fallback wait ("Prochaine tâche dans 1-2 s")
+  const val ACTION_COOLDOWN_MS = 350L // Fast debounce between automated actions
+  const val HUMAN_JITTER_MAX_MS = 180L // Subtle random extra delay when human mode is active
+  const val STEP_POLL_INTERVAL_MS = 240L // Fast tree poll; OCR internally throttles
+  const val TAP_GESTURE_DURATION_MS = 32L
 
   fun isAndroid71OrHigher(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     sdkInt >= Build.VERSION_CODES.N_MR1

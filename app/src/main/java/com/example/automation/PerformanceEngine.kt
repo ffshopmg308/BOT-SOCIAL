@@ -73,7 +73,7 @@ object PerformanceEngine {
   const val MIN_POWER_PERCENT = 10
   const val STANDARD_MAX_POWER_PERCENT = 100
   const val MAX_POWER_PERCENT = 150
-  const val DEFAULT_POWER_PERCENT = 75
+  const val DEFAULT_POWER_PERCENT = 95
 
   fun detectDeviceHardware(context: Context): DeviceHardwareProfile {
     val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
@@ -123,59 +123,59 @@ object PerformanceEngine {
     val fastCurve = t * t
     val boostFactor = if (fastDetectionBoost) 0.80f else 1.0f
 
-    val baseLoopFloor = lerpLong(150L, 7L, t)
+    val baseLoopFloor = lerpLong(130L, 7L, t)
     val loopFloorDelayMs =
-      if (overdriveRatio > 0f) lerpLong(baseLoopFloor, 4L, overdriveRatio) else baseLoopFloor
+      if (overdriveRatio > 0f) lerpLong(baseLoopFloor, 3L, overdriveRatio) else baseLoopFloor
 
-    val baseStepPoll = lerpLong(680L, 68L, t)
+    val baseStepPoll = lerpLong(540L, 45L, t)
     val overdriveStepPoll =
-      if (overdriveRatio > 0f) lerpLong(baseStepPoll, 38L, overdriveRatio) else baseStepPoll
+      if (overdriveRatio > 0f) lerpLong(baseStepPoll, 18L, overdriveRatio) else baseStepPoll
     val stepPollIntervalMs =
-      (overdriveStepPoll * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 30L else 52L)
+      (overdriveStepPoll * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 14L else 36L)
 
-    val baseDebounce = lerpLong(1_020L, 310L, t)
+    val baseDebounce = lerpLong(720L, 180L, t)
     val overdriveDebounce =
-      if (overdriveRatio > 0f) lerpLong(baseDebounce, 180L, overdriveRatio) else baseDebounce
+      if (overdriveRatio > 0f) lerpLong(baseDebounce, 95L, overdriveRatio) else baseDebounce
     val sameActionDebounceMs =
-      (overdriveDebounce * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 145L else 240L)
+      (overdriveDebounce * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 76L else 144L)
 
     val baseTransition =
       if (p >= 95) 0L
-      else lerpLong(560L, 12L, fastCurve)
+      else lerpLong(420L, 8L, fastCurve)
     val stepTransitionDelayMs =
       if (baseTransition == 0L) 0L else (baseTransition * boostFactor).roundToLong().coerceAtLeast(0L)
 
-    val baseOcrThrottle = lerpLong(980L, 175L, t)
+    val baseOcrThrottle = lerpLong(820L, 120L, t)
     val overdriveOcrThrottle =
-      if (overdriveRatio > 0f) lerpLong(baseOcrThrottle, 100L, overdriveRatio) else baseOcrThrottle
+      if (overdriveRatio > 0f) lerpLong(baseOcrThrottle, 60L, overdriveRatio) else baseOcrThrottle
     val ocrThrottleMs =
-      (overdriveOcrThrottle * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 80L else 140L)
+      (overdriveOcrThrottle * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 48L else 96L)
 
-    val baseTapDuration = lerpLong(60L, 12L, t)
+    val baseTapDuration = lerpLong(50L, 10L, t)
     val tapGestureDurationMs =
-      if (overdriveRatio > 0f) lerpLong(baseTapDuration, 7L, overdriveRatio) else baseTapDuration
+      if (overdriveRatio > 0f) lerpLong(baseTapDuration, 5L, overdriveRatio) else baseTapDuration
 
-    val baseRecentsPoll = lerpLong(320L, 65L, t)
+    val baseRecentsPoll = lerpLong(260L, 40L, t)
     val overdriveRecentsPoll =
-      if (overdriveRatio > 0f) lerpLong(baseRecentsPoll, 38L, overdriveRatio) else baseRecentsPoll
+      if (overdriveRatio > 0f) lerpLong(baseRecentsPoll, 20L, overdriveRatio) else baseRecentsPoll
     val recentsPollMs =
-      (overdriveRecentsPoll * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 30L else 50L)
+      (overdriveRecentsPoll * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 16L else 32L)
 
-    val baseReturnSettlement = lerpLong(390L, 90L, t)
+    val baseReturnSettlement = lerpLong(300L, 55L, t)
     val overdriveReturnSettlement =
-      if (overdriveRatio > 0f) lerpLong(baseReturnSettlement, 50L, overdriveRatio) else baseReturnSettlement
+      if (overdriveRatio > 0f) lerpLong(baseReturnSettlement, 25L, overdriveRatio) else baseReturnSettlement
     val returnSettlementMs =
-      (overdriveReturnSettlement * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 40L else 70L)
+      (overdriveReturnSettlement * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 20L else 44L)
 
-    val basePostVerifyFollow = lerpLong(155L, 20L, t)
+    val basePostVerifyFollow = lerpLong(120L, 14L, t)
     val overdrivePostVerifyFollow =
-      if (overdriveRatio > 0f) lerpLong(basePostVerifyFollow, 10L, overdriveRatio) else basePostVerifyFollow
+      if (overdriveRatio > 0f) lerpLong(basePostVerifyFollow, 4L, overdriveRatio) else basePostVerifyFollow
     val postVerifyFollowDelayMs =
-      (overdrivePostVerifyFollow * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 8L else 16L)
+      (overdrivePostVerifyFollow * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 3L else 11L)
 
-    val baseHumanJitter = lerpLong(330L, 18L, t)
+    val baseHumanJitter = lerpLong(240L, 12L, t)
     val humanJitterMaxMs =
-      if (overdriveRatio > 0f) lerpLong(baseHumanJitter, 6L, overdriveRatio) else baseHumanJitter
+      if (overdriveRatio > 0f) lerpLong(baseHumanJitter, 4L, overdriveRatio) else baseHumanJitter
 
     val pixelScanStridePx = if (p >= 70 || fastDetectionBoost) 2 else 3
 
