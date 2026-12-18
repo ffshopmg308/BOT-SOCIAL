@@ -1,6 +1,6 @@
 {
-  "name": "Turbautom",
-  "description": "Automatisation Android par accessibilité pour piloter votre navigateur sur app.turboabonnes.com/tasks?net=instagram avec reconnaissance calibrée, cycles de 50 tâches et compteur flottant.",
+  "name": "A-Easy-Bot",
+  "description": "Automatisation Android par accessibilité pour liker automatiquement les Shorts non likés sur AFree (détection orange anti-doublon, scroll fluide, fenêtre flottante et gestion de performance).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

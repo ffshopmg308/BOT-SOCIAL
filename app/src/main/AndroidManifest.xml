@@ -9,40 +9,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
-        <package android:name="com.android.chrome" />
-        <package android:name="com.chrome.beta" />
-        <package android:name="com.chrome.dev" />
-        <package android:name="com.chrome.canary" />
-        <package android:name="com.brave.browser" />
-        <package android:name="com.brave.browser_beta" />
-        <package android:name="com.brave.browser_nightly" />
-        <package android:name="com.sec.android.app.sbrowser" />
-        <package android:name="com.sec.android.app.sbrowser.beta" />
-        <package android:name="com.microsoft.emmx" />
-        <package android:name="org.mozilla.firefox" />
-        <package android:name="org.mozilla.firefox_beta" />
-        <package android:name="org.mozilla.fenix" />
-        <package android:name="org.mozilla.focus" />
-        <package android:name="com.opera.browser" />
-        <package android:name="com.opera.mini.native" />
-        <package android:name="com.opera.gx" />
-        <package android:name="com.vivaldi.browser" />
-        <package android:name="com.kiwibrowser.browser" />
-        <package android:name="com.duckduckgo.mobile.android" />
-        <package android:name="mark.via.gp" />
-        <package android:name="com.mi.globalbrowser" />
-        <package android:name="org.chromium.chrome" />
-        <package android:name="org.cromite.cromite" />
-        <package android:name="com.naver.whale" />
-        <package android:name="com.instagram.android" />
-        <package android:name="com.instagram.lite" />
+        <package android:name="com.arround.afree" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.APP_BROWSER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="https" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
@@ -87,7 +57,7 @@
             android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Maintient actif le service d'accessibilité et le menu flottant OSD pendant le passage entre navigateur et Instagram" />
+                android:value="Maintient actif le service d'accessibilité et la fenêtre flottante A-Easy-Bot pendant l'auto-like sur AFree" />
         </service>
     </application>
 </manifest>

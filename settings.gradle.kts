@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Turbautom"
+rootProject.name = "A-Easy-Bot"
 
 include(":app")

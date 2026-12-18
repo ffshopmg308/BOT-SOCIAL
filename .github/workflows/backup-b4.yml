@@ -1,10 +1,18 @@
 name: Backup PR BOT b4 (Sans Multi-Fenêtre)
 
 on:
-  push:
-    branches:
-      - main
-      - master
+  workflow_call:
+    inputs:
+      b4_ref:
+        description: "Commit SHA, tag ou branche b4 sans multi-fenêtre (vide = auto)"
+        required: false
+        default: ''
+        type: string
+      force_refresh_release:
+        description: "Mettre à jour l'archive ZIP/APK de la release backup-b4 si elle existe déjà"
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       b4_ref:
@@ -82,7 +90,12 @@ jobs:
                   stdout=subprocess.DEVNULL,
                   stderr=subprocess.DEVNULL,
               ).returncode == 0
-              if has_engine or has_screen:
+              has_afree = subprocess.run(
+                  ["git", "cat-file", "-e", f"{sha}:app/src/main/java/com/example/automation/AFreeLikeEngine.kt"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+              if has_engine or has_screen or has_afree:
                   return False
               try:
                   cfg = subprocess.check_output(
@@ -90,7 +103,7 @@ jobs:
                       text=True,
                       stderr=subprocess.DEVNULL,
                   )
-                  if "turboabonnes.com" in cfg:
+                  if "turboabonnes.com" in cfg or "com.arround.afree" in cfg:
                       return False
               except Exception:
                   pass

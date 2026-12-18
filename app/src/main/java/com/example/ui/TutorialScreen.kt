@@ -5,29 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SettingsAccessibility
+import androidx.compose.material.icons.rounded.SwipeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,204 +26,106 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.automation.AutomationState
-import com.example.ui.theme.ElectricOrange
-import com.example.ui.theme.SkyCyan
-import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateSurface
-import com.example.ui.theme.SlateSurfaceElevated
-import com.example.ui.theme.TelemetryGreen
-import com.example.ui.theme.WarmAmber
+import com.example.ui.theme.AFreeBorder
+import com.example.ui.theme.AFreeGreen
+import com.example.ui.theme.AFreeGreenSoft
+import com.example.ui.theme.AFreeOrange
+import com.example.ui.theme.AFreeOrangeDark
+import com.example.ui.theme.AFreeOrangeSoft
+import com.example.ui.theme.AFreeSurface
+import com.example.ui.theme.AFreeTextPrimary
+import com.example.ui.theme.AFreeTextSecondary
 
 @Composable
-fun TutorialsTabContent(
-  state: AutomationState,
-  onOpenAccessibilitySettings: () -> Unit,
-  onOpenOverlaySettings: () -> Unit,
-  onOpenSystemSettings: () -> Unit,
-) {
-  Box(
-    modifier = Modifier.fillMaxSize(),
-    contentAlignment = Alignment.TopCenter,
-  ) {
-    LazyColumn(
-      modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
+fun TutorialScreen() {
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = AFreeOrangeSoft,
+      border = BorderStroke(1.dp, AFreeOrange.copy(alpha = 0.25f)),
+      modifier = Modifier.fillMaxWidth(),
     ) {
-      item {
-        TutorialSectionCard(
-          icon = Icons.Rounded.PhoneAndroid,
-          accent = ElectricOrange,
-          title = "1. Installation & Permissions (Android 7.1 à 16)",
-          steps =
-            listOf(
-              "1) Installez l'APK Turbautom et autorisez l'installation depuis cette source si demandé.",
-              "2) Sur Android 13 à 16 : si Accessibilité est grisé (Paramètre restreint), ouvrez Paramètres du téléphone → Applications → Turbautom → menu ⋮ (en haut à droite) → Autoriser les paramètres restreints.",
-              "3) Activez « Turbautom Automatisation » dans Accessibilité pour autoriser les clics, le menu flottant et les retours automatiques.",
-              "4) Sur Android 8 à 16, autorisez « Superposer aux autres applis » pour le menu flottant OSD (automatique via Accessibilité sur Android 7.1).",
-              "5) Réglez la batterie de Turbautom sur « Sans restriction / Ne pas optimiser » (Xiaomi, Samsung, Oppo, Tecno/Infinix) afin d'éviter la fermeture du service et du menu flottant.",
-            ),
-          actionButtons = {
-            val showOverlayBtn =
-              com.example.automation.AutomationConfig.isOverlayPermissionSupported(state.androidSdkInt)
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              FilledTonalButton(
-                onClick = onOpenAccessibilitySettings,
-                colors =
-                  ButtonDefaults.filledTonalButtonColors(
-                    containerColor = SlateSurfaceElevated,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                  ),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("tutorial_accessibility_btn"),
-              ) {
-                Icon(Icons.Rounded.AccessibilityNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Accessibilité", maxLines = 1)
-              }
-              if (showOverlayBtn) {
-                FilledTonalButton(
-                  onClick = onOpenOverlaySettings,
-                  colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                      containerColor = SlateSurfaceElevated,
-                      contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                  modifier = Modifier.weight(1f).height(48.dp).testTag("tutorial_overlay_btn"),
-                ) {
-                  Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(6.dp))
-                  Text("Superposition", maxLines = 1)
-                }
-              }
-            }
-          },
+      Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          text = "Comment fonctionne A-Easy-Bot ?",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.ExtraBold,
+          color = AFreeOrangeDark,
         )
-      }
-
-      item {
-        TutorialSectionCard(
-          icon = Icons.Rounded.TouchApp,
-          accent = SkyCyan,
-          title = "2. Navigation 3 boutons & Instagram Lite",
-          steps =
-            listOf(
-              "• Activez la « Navigation à 3 boutons » (◁ Retour • ○ Accueil • ▢ Récents) dans Paramètres → Système → Gestes / Mode de navigation.",
-              "• Turbautom laisse toujours votre navigateur choisi gérer l'ouverture : s'il redirige vers Instagram Lite, Turbautom y clique « Suivre » puis revient par Récents (▢) vers votre navigateur.",
-              "• Pour un mode 100% Web (sans appli IG), désactivez « Ouvrir les liens compatibles » dans les infos d'Instagram et les liens externes dans votre navigateur : Turbautom restera dans le navigateur.",
-            ),
-          actionButtons = {
-            FilledTonalButton(
-              onClick = onOpenSystemSettings,
-              colors =
-                ButtonDefaults.filledTonalButtonColors(
-                  containerColor = SlateSurfaceElevated,
-                  contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("tutorial_system_settings_btn"),
-            ) {
-              Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Ouvrir les paramètres système")
-            }
-          },
-        )
-      }
-
-      item {
-        TutorialSectionCard(
-          icon = Icons.Rounded.PlayCircleOutline,
-          accent = TelemetryGreen,
-          title = "3. Comment lancer une session",
-          steps =
-            listOf(
-              "1) Connectez-vous à https://app.turboabonnes.com/tasks?net=instagram dans l'un de vos navigateurs installés (Chrome, Brave, Samsung Internet, Firefox, Edge, Opera, etc.) et connectez votre compte Instagram.",
-              "2) Dans l'onglet Contrôle (section Calibration & Cycle), choisissez le navigateur installé où le bot doit travailler et réglez la limite de boucle.",
-              "3) Note : sur TurboAbonnés, l'alerte « Toutes les places sont prises » s'affiche en haut d'écran et est contournée sans augmenter le compteur de boucle (1/50).",
-              "4) Appuyez sur « Démarrer l'automatisation » (ou sur ▶ depuis le menu flottant).",
-            ),
-        )
-      }
-
-      item {
-        TutorialSectionCard(
-          icon = Icons.Rounded.Security,
-          accent = WarmAmber,
-          title = "4. Compatibilité Android & Menu flottant OSD",
-          steps =
-            listOf(
-              "• Android 11 à 16 (détecté : ${if (state.isOcrSupportedOnDevice) "oui, votre appareil" else "non"}) : Mode Complet avec OCR ML Kit, détection de couleur orange/bleu et arbre d'accessibilité.",
-              "• Android 7.1 à 10 : Mode Compatibilité avec lecture approfondie de l'arbre d'accessibilité et menu flottant automatique. Utilisez Instagram Lite + 3 boutons pour une stabilité optimale.",
-              "• Menu flottant OSD : glissez-le où vous voulez, pliez (−/+), mettez en pause (▶/⏸), arrêtez (■) ou fermez-le avec (✕) sans couper le bot.",
-              "• Sécurité compte : le Mode anti-détection humain ajoute de légères variations, et toute alerte « Réessayer plus tard » met le bot en pause immédiatement.",
-            ),
+        Text(
+          text = "Suis ces 4 étapes simples pour automatiser tes likes sur AFree Shorts en toute sécurité.",
+          style = MaterialTheme.typography.bodySmall,
+          color = AFreeTextPrimary,
         )
       }
     }
+
+    GuideStepCard(
+      step = "1",
+      icon = Icons.Rounded.SettingsAccessibility,
+      title = "Activer l'accessibilité & le HUD",
+      body = "Autorise le service A-Easy-Bot dans Accessibilité et la superposition pour afficher la fenêtre flottante Play/Pause.",
+      accent = AFreeOrange,
+      accentSoft = AFreeOrangeSoft,
+    )
+    GuideStepCard(
+      step = "2",
+      icon = Icons.Rounded.PlayArrow,
+      title = "Ouvrir AFree sur l'onglet Shorts",
+      body = "Clique sur Démarrer ou sur le bouton Play orange au centre. AFree s'ouvre automatiquement : vérifie que tu es bien sur « Shorts ».",
+      accent = AFreeGreen,
+      accentSoft = AFreeGreenSoft,
+    )
+    GuideStepCard(
+      step = "3",
+      icon = Icons.Rounded.Favorite,
+      title = "Détection intelligente du cœur orange",
+      body = "Si le cœur est blanc/foncé, le bot clique et vérifie qu'il devient orange. S'il est déjà orange (ou déjà vu), il passe sans jamais dé-liker.",
+      accent = AFreeOrange,
+      accentSoft = AFreeOrangeSoft,
+    )
+    GuideStepCard(
+      step = "4",
+      icon = Icons.Rounded.SwipeUp,
+      title = "Scroll fluide & calibrage",
+      body = "Le bot glisse automatiquement vers la vidéo suivante. Si ton écran est différent, ajuste X et Y dans l'onglet Perf.",
+      accent = AFreeGreen,
+      accentSoft = AFreeGreenSoft,
+    )
   }
 }
 
 @Composable
-private fun TutorialSectionCard(
+private fun GuideStepCard(
+  step: String,
   icon: ImageVector,
-  accent: Color,
   title: String,
-  steps: List<String>,
-  actionButtons: (@Composable () -> Unit)? = null,
+  body: String,
+  accent: Color,
+  accentSoft: Color,
 ) {
   Surface(
     shape = RoundedCornerShape(20.dp),
-    color = SlateSurface,
-    border = BorderStroke(1.dp, SlateBorder),
+    color = AFreeSurface,
+    border = BorderStroke(1.dp, AFreeBorder),
     modifier = Modifier.fillMaxWidth(),
   ) {
-    Column(
+    Row(
       modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.Top,
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      Box(
+        modifier = Modifier.size(40.dp).clip(CircleShape).background(accentSoft),
+        contentAlignment = Alignment.Center,
       ) {
-        Box(
-          modifier =
-            Modifier.size(36.dp)
-              .clip(CircleShape)
-              .background(accent.copy(alpha = 0.15f)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
       }
-
-      steps.forEach { step ->
-        Text(
-          text = step,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-
-      if (actionButtons != null) {
-        Spacer(Modifier.height(2.dp))
-        actionButtons()
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Étape $step • $title", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AFreeTextPrimary)
+        Text(body, style = MaterialTheme.typography.bodySmall, color = AFreeTextSecondary)
       }
     }
   }

@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.automation.AutomationState
 import com.example.automation.PerformanceEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,13 +10,12 @@ import org.junit.Test
 class PerformanceEngineTest {
 
   @Test
-  fun `power 100 unlocks instant click reaction (~7ms) and multi-thread urgent execution`() {
+  fun `power 100 unlocks instant transitions and urgent worker priority`() {
     val profile = PerformanceEngine.computeProfile(rawPowerPercent = 100, cpuCores = 8)
 
     assertEquals(100, profile.powerPercent)
     assertEquals(0L, profile.stepTransitionDelayMs)
-    assertEquals(7L, profile.loopFloorDelayMs)
-    assertEquals(7L, profile.estimatedClickReactionMs)
+    assertEquals(10L, profile.loopFloorDelayMs)
     assertEquals(2, profile.pixelScanStridePx)
     assertEquals(4, profile.workerThreads)
     assertTrue(profile.useUrgentThreadPriority)
@@ -82,11 +82,12 @@ class PerformanceEngineTest {
   }
 
   @Test
-  fun `system power analyzer scores OCR, round-trip navigation, and steps appropriately`() {
+  fun `system power analyzer scores vision, scroll, and workflow metrics for AFree`() {
     val highSpecState =
-      com.example.automation.AutomationState(
+      AutomationState(
         isAccessibilityEnabled = true,
         isServiceConnected = true,
+        isAFreeInstalled = true,
         canRetrieveWindowContent = true,
         canPerformGestures = true,
         canTakeScreenshotCapability = true,
@@ -99,12 +100,15 @@ class PerformanceEngineTest {
         isLowRamDevice = false,
       )
     val lowSpecState =
-      com.example.automation.AutomationState(
+      AutomationState(
         isAccessibilityEnabled = true,
-        isServiceConnected = true,
+        isServiceConnected = false,
+        isAFreeInstalled = false,
         isOverlayPermissionGranted = false,
         isBatteryOptimizationIgnored = false,
         isOcrSupportedOnDevice = false,
+        canTakeScreenshotCapability = false,
+        canPerformGestures = false,
         cpuCores = 2,
         totalRamGb = 1.5,
         isLowRamDevice = true,
@@ -113,11 +117,11 @@ class PerformanceEngineTest {
     val highAnalysis = PerformanceEngine.analyzeSystemPower(highSpecState, measureBenchmark = true)
     val lowAnalysis = PerformanceEngine.analyzeSystemPower(lowSpecState, measureBenchmark = false)
 
-    assertEquals(150, highAnalysis.recommendedMaxPowerPercent)
+    assertTrue(highAnalysis.recommendedMaxPowerPercent >= 140)
     assertTrue(highAnalysis.overallScorePercent > lowAnalysis.overallScorePercent)
-    assertTrue(highAnalysis.ocrMetric.scorePercent > lowAnalysis.ocrMetric.scorePercent)
-    assertTrue(highAnalysis.roundTripMetric.scorePercent > lowAnalysis.roundTripMetric.scorePercent)
+    assertTrue(highAnalysis.visionMetric.scorePercent > lowAnalysis.visionMetric.scorePercent)
+    assertTrue(highAnalysis.scrollMetric.scorePercent > lowAnalysis.scrollMetric.scorePercent)
     assertTrue(highAnalysis.workflowMetric.scorePercent > lowAnalysis.workflowMetric.scorePercent)
-    assertTrue(lowAnalysis.recommendedMaxPowerPercent < 150)
+    assertTrue(lowAnalysis.recommendedMaxPowerPercent <= 100)
   }
 }

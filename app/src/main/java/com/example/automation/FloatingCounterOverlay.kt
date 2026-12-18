@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
@@ -21,11 +20,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
+/**
+ * Clean white & vibrant orange floating HUD inspired by AFree.
+ * Anchored top-left by default so the right-rail Like heart & top-right refresh button remain completely clear.
+ */
 class FloatingCounterOverlay(
   private val serviceContext: Context,
   private val onTogglePauseClick: () -> Unit,
@@ -42,35 +42,27 @@ class FloatingCounterOverlay(
   private var closeButton: TextView? = null
 
   private var metricsRow: LinearLayout? = null
-  private var earningsValueText: TextView? = null
-  private var verifiedValueText: TextView? = null
-  private var cycleValueText: TextView? = null
-  private var rateValueText: TextView? = null
+  private var likesValueText: TextView? = null
+  private var skippedValueText: TextView? = null
+  private var scrollsValueText: TextView? = null
 
   private var expandedContainer: LinearLayout? = null
-  private var stepValueText: TextView? = null
-  private var targetValueText: TextView? = null
+  private var phaseValueText: TextView? = null
+  private var heartBadgeText: TextView? = null
   private var telemetryText: TextView? = null
-  private var logFeedViews: List<TextView> = emptyList()
 
   private var layoutParams: WindowManager.LayoutParams? = null
   private var isAttached = false
   private var isUsingAppOverlayType = false
   private var hasCompletedFirstAttach = false
   private var attachIssuedTimeMs = 0L
-  private var hasLoggedOverlayError = false
   private var lastAttachFailureTimeMs = 0L
   private var isExpanded = true
   private var lastState: AutomationState? = null
-  private val timeFormat = SimpleDateFormat("mm:ss", Locale.getDefault())
   private val mainHandler = Handler(Looper.getMainLooper())
 
   private inline fun runOnMainThread(crossinline block: () -> Unit) {
-    if (Looper.myLooper() == Looper.getMainLooper()) {
-      block()
-    } else {
-      mainHandler.post { block() }
-    }
+    if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post { block() }
   }
 
   private fun dp(value: Int): Int =
@@ -80,67 +72,32 @@ class FloatingCounterOverlay(
       serviceContext.resources.displayMetrics,
     ).toInt()
 
-  fun getOverlayBounds(): Rect? {
-    val view = containerView ?: return null
-    if (!isAttached || !view.isAttachedToWindow || !view.isShown || view.width <= 0 || view.height <= 0) return null
-    val loc = IntArray(2)
-    view.getLocationOnScreen(loc)
-    return Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
-  }
-
-  fun nudgeAwayFromTargetY(tapY: Int, screenH: Int) {
-    runOnMainThread {
-      val root = containerView ?: return@runOnMainThread
-      val params = layoutParams ?: return@runOnMainThread
-      val wm = activeWindowManager ?: return@runOnMainThread
-      if (!isAttached || !root.isAttachedToWindow) return@runOnMainThread
-      val dm = root.resources.displayMetrics
-      val effH = screenH.takeIf { it > 0 } ?: dm.heightPixels
-      val hudHeight = root.height.takeIf { it > 0 } ?: dp(140)
-      val maxY = (effH - hudHeight - dp(24)).coerceAtLeast(dp(40))
-      val targetInUpperHalf = tapY < (effH / 2)
-      params.y = if (targetInUpperHalf) maxY else dp(28)
-      runCatching { wm.updateViewLayout(root, params) }
-    }
-  }
-
   private fun isWindowStillAlive(): Boolean {
     val view = containerView ?: return false
     if (!isAttached) return false
     if (view.isAttachedToWindow) return true
-    if (!hasCompletedFirstAttach && (System.currentTimeMillis() - attachIssuedTimeMs) < ATTACH_GRACE_MS) {
-      return true
-    }
-    return false
+    return !hasCompletedFirstAttach && (System.currentTimeMillis() - attachIssuedTimeMs) < ATTACH_GRACE_MS
   }
 
-  private fun resolveDisplayContext(): Context {
-    return runCatching {
+  private fun resolveDisplayContext(): Context =
+    runCatching {
       val dm = serviceContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
       val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
       if (display != null) serviceContext.createDisplayContext(display) else serviceContext
     }.getOrDefault(serviceContext)
-  }
 
   private fun buildWindowHostCandidates(canAppOverlay: Boolean): List<Triple<Context, WindowManager, Int>> {
     val candidates = mutableListOf<Triple<Context, WindowManager, Int>>()
     if (canAppOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val winCtx =
-          runCatching { resolveDisplayContext().createWindowContext(overlayType, null) }
-            .getOrNull()
+        val winCtx = runCatching { resolveDisplayContext().createWindowContext(overlayType, null) }.getOrNull()
         val winWm = winCtx?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        if (winCtx != null && winWm != null) {
-          candidates.add(Triple(winCtx, winWm, overlayType))
-        }
+        if (winCtx != null && winWm != null) candidates.add(Triple(winCtx, winWm, overlayType))
       }
       val directWm = serviceContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-      if (directWm != null) {
-        candidates.add(Triple(serviceContext, directWm, overlayType))
-      }
+      if (directWm != null) candidates.add(Triple(serviceContext, directWm, overlayType))
     }
-
     val accWm = serviceContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
     if (accWm != null) {
       candidates.add(Triple(serviceContext, accWm, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY))
@@ -148,57 +105,27 @@ class FloatingCounterOverlay(
     return candidates
   }
 
-  @SuppressLint("ClickableViewAccessibility")
   fun show() {
     runOnMainThread {
       if (isWindowStillAlive()) return@runOnMainThread
-      if (isAttached || containerView != null || activeWindowHandles.isNotEmpty()) {
-        detachAllManagedWindows()
-        clearViewReferences()
-      }
-
+      if (isAttached || containerView != null) detach()
       val now = System.currentTimeMillis()
-      if (lastAttachFailureTimeMs > 0L && (now - lastAttachFailureTimeMs) < 3_000L) {
-        return@runOnMainThread
-      }
+      if (lastAttachFailureTimeMs > 0L && (now - lastAttachFailureTimeMs) < 3_000L) return@runOnMainThread
 
-      val canAppOverlay =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(serviceContext)
-
-      val candidates = buildWindowHostCandidates(canAppOverlay)
-      var lastError: Throwable? = null
-      for ((uiCtx, wm, overlayType) in candidates) {
-        val attached = tryAttachOverlay(uiCtx, wm, overlayType)
-        if (attached.isSuccess) {
-          isUsingAppOverlayType = (overlayType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-          hasLoggedOverlayError = false
+      val canAppOverlay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(serviceContext)
+      for ((uiCtx, wm, overlayType) in buildWindowHostCandidates(canAppOverlay)) {
+        if (tryAttachOverlay(uiCtx, wm, overlayType).isSuccess) {
+          isUsingAppOverlayType = overlayType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
           lastAttachFailureTimeMs = 0L
           return@runOnMainThread
-        } else {
-          lastError = attached.exceptionOrNull()
         }
       }
-
       lastAttachFailureTimeMs = now
-      if (!hasLoggedOverlayError && lastError != null) {
-        hasLoggedOverlayError = true
-        val message =
-          if (AutomationConfig.isOverlayPermissionSupported()) {
-            "HUD flottant bloqué : autorisez « Superposer aux autres applis » (${lastError.javaClass.simpleName})."
-          } else {
-            "HUD flottant indisponible via Accessibilité (${lastError.javaClass.simpleName})."
-          }
-        AutomationCoordinator.log(LogLevel.WARNING, message)
-      }
     }
   }
 
   @SuppressLint("ClickableViewAccessibility")
-  private fun tryAttachOverlay(
-    uiCtx: Context,
-    wm: WindowManager,
-    overlayType: Int,
-  ): Result<Unit> {
+  private fun tryAttachOverlay(uiCtx: Context, wm: WindowManager, overlayType: Int): Result<Unit> {
     val root =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.VERTICAL
@@ -206,13 +133,14 @@ class FloatingCounterOverlay(
         background =
           GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(16).toFloat()
-            setColor(Color.parseColor("#EA100E24"))
-            setStroke(dp(1), Color.parseColor("#A67C6BFF"))
+            cornerRadius = dp(18).toFloat()
+            setColor(Color.parseColor("#FAFFFFFF"))
+            setStroke(dp(2), Color.parseColor("#FF7A00"))
           }
-        elevation = dp(12).toFloat()
+        elevation = dp(14).toFloat()
       }
 
+    // Header row
     val headerRow =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -221,585 +149,367 @@ class FloatingCounterOverlay(
 
     val dot =
       View(uiCtx).apply {
-        val size = dp(8)
-        layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = dp(6) }
-        background =
-          GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#6E75A8"))
-          }
+        val sz = dp(8)
+        layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = dp(6) }
+        background = GradientDrawable().apply {
+          shape = GradientDrawable.OVAL
+          setColor(Color.parseColor("#9CA3AF"))
+        }
       }
 
     val title =
       TextView(uiCtx).apply {
-        text = "⚡ ${AutomationConfig.appDisplayTitle()}"
-        setTextColor(Color.parseColor("#FBBF24"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        text = "♥ A-Easy-Bot"
+        setTextColor(Color.parseColor("#18181B"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         maxLines = 1
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
-        layoutParams =
-          LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(4)
-          }
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+          marginEnd = dp(4)
+        }
       }
 
-    val collapseBtn =
-      makeHudButton(uiCtx, label = if (isExpanded) "−" else "+", bgHex = "#1E1A42", fgHex = "#C4B5FD") {
-        isExpanded = !isExpanded
-        applyExpandedVisibility()
-        lastState?.let { update(it) }
-      }
+    val collapseBtn = makeHudButton(uiCtx, if (isExpanded) "−" else "+", "#FFF3E6", "#E06800") {
+      isExpanded = !isExpanded
+      expandedContainer?.visibility = if (isExpanded) View.VISIBLE else View.GONE
+      expandButton?.text = if (isExpanded) "−" else "+"
+    }
 
-    val stopBtn =
-      makeHudButton(uiCtx, label = "■", bgHex = "#3B1830", fgHex = "#FDA4AF") {
-        onStopClick()
-      }.apply {
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
-        visibility = View.GONE
-      }
+    val stopBtn = makeHudButton(uiCtx, "■", "#FDECE9", "#D94B38") { onStopClick() }
 
-    val pauseBtn =
-      makeHudButton(uiCtx, label = "▶", bgHex = "#7C6BFF", fgHex = "#FFFFFF") {
-        onTogglePauseClick()
-      }.apply {
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
-      }
+    val actionBtn = makeHudButton(uiCtx, "▶", "#FF7A00", "#FFFFFF", minWidthDp = 34) {
+      onTogglePauseClick()
+    }
 
-    val closeBtn =
-      makeHudButton(uiCtx, label = "✕", bgHex = "#2D1938", fgHex = "#FDA4AF") {
-        onCloseClick()
-      }.apply {
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
-      }
+    val closeBtn = makeHudButton(uiCtx, "✕", "#F4F4F5", "#6B7280") { onCloseClick() }
 
     headerRow.addView(dot)
     headerRow.addView(title)
-    headerRow.addView(collapseBtn)
+    headerRow.addView(actionBtn)
     headerRow.addView(stopBtn)
-    headerRow.addView(pauseBtn)
+    headerRow.addView(collapseBtn)
     headerRow.addView(closeBtn)
-    root.addView(headerRow)
 
+    // Compact metric pills row
     val metrics =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(7), 0, dp(5))
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(7) }
       }
 
-    val earningsCol = makeMetricBadge(uiCtx, "GAINS", "0,0000 €", "#10B981", weight = 1.56f, addMargin = true)
-    val verifiedCol = makeMetricBadge(uiCtx, "VÉRIF.", "0", "#34D399", weight = 0.80f, addMargin = true)
-    val cycleCol = makeMetricBadge(uiCtx, "BOUCLE", "0/50", "#22D3EE", weight = 0.94f, addMargin = true)
-    val rateCol = makeMetricBadge(uiCtx, "TAUX", "100%", "#FBBF24", weight = 0.84f, addMargin = false)
-    metrics.addView(earningsCol.first)
-    metrics.addView(verifiedCol.first)
-    metrics.addView(cycleCol.first)
-    metrics.addView(rateCol.first)
-    root.addView(metrics)
+    val (likeChip, likeVal) = makeMetricChip(uiCtx, "LIKÉS", "0", "#FFF3E6", "#E06800")
+    val (skipChip, skipVal) = makeMetricChip(uiCtx, "DÉJÀ", "0", "#ECFDF5", "#1B8A5A")
+    val (scrollChip, scrollVal) = makeMetricChip(uiCtx, "SCROLL", "0", "#F4F4F5", "#18181B")
 
+    metrics.addView(likeChip)
+    metrics.addView(skipChip)
+    metrics.addView(scrollChip)
+
+    // Expanded details
     val expanded =
       LinearLayout(uiCtx).apply {
         orientation = LinearLayout.VERTICAL
         visibility = if (isExpanded) View.VISIBLE else View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(6) }
       }
 
     val divider =
       View(uiCtx).apply {
-        layoutParams =
-          LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-            topMargin = dp(2)
-            bottomMargin = dp(6)
-          }
-        setBackgroundColor(Color.parseColor("#312B68"))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+          bottomMargin = dp(5)
+        }
+        setBackgroundColor(Color.parseColor("#ECECEF"))
       }
-    expanded.addView(divider)
 
-    val stepLine =
+    val infoRow =
+      LinearLayout(uiCtx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+      }
+
+    val phaseText =
       TextView(uiCtx).apply {
-        text = "ÉTAPE : PRÊT"
-        setTextColor(Color.parseColor("#F8FAFC"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        text = "PRÊT"
+        setTextColor(Color.parseColor("#18181B"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
       }
-    expanded.addView(stepLine)
 
-    val targetLine =
+    val heartBadge =
       TextView(uiCtx).apply {
-        text = "CIBLE : —"
-        setTextColor(Color.parseColor("#22D3EE"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, dp(2), 0, 0)
+        text = "● Cœur"
+        setTextColor(Color.parseColor("#6B7280"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.0f)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        setPadding(dp(7), dp(2), dp(7), dp(2))
+        background = GradientDrawable().apply {
+          shape = GradientDrawable.RECTANGLE
+          cornerRadius = dp(99).toFloat()
+          setColor(Color.parseColor("#F4F4F5"))
+        }
       }
-    expanded.addView(targetLine)
 
-    val telemetryLine =
+    infoRow.addView(phaseText)
+    infoRow.addView(heartBadge)
+
+    val telemetry =
       TextView(uiCtx).apply {
-        text = "INFO  : En attente"
-        setTextColor(Color.parseColor("#C4B5FD"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        text = "Prêt — ouvre AFree puis appuie sur Play"
+        setTextColor(Color.parseColor("#6B7280"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.0f)
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(0, dp(3), 0, dp(4))
-      }
-    expanded.addView(telemetryLine)
-
-    val logHeader =
-      TextView(uiCtx).apply {
-        text = "JOURNAL EN DIRECT"
-        setTextColor(Color.parseColor("#7C6BFF"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        setPadding(0, dp(2), 0, dp(2))
-      }
-    expanded.addView(logHeader)
-
-    val logViews =
-      (0 until 2).map {
-        TextView(uiCtx).apply {
-          text = "• —"
-          setTextColor(Color.parseColor("#A5B4FC"))
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-          typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-          maxLines = 2
-          ellipsize = TextUtils.TruncateAt.END
-          setPadding(0, dp(1), 0, dp(1))
-        }.also { expanded.addView(it) }
+        layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.MATCH_PARENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(4) }
       }
 
+    expanded.addView(divider)
+    expanded.addView(infoRow)
+    expanded.addView(telemetry)
+
+    root.addView(headerRow)
+    root.addView(metrics)
     root.addView(expanded)
 
-    val panelWidth = if (isExpanded) dp(274) else dp(232)
     val params =
       WindowManager.LayoutParams(
-        panelWidth,
+        dp(224),
         WindowManager.LayoutParams.WRAP_CONTENT,
         overlayType,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT,
       ).apply {
-        gravity = Gravity.TOP or Gravity.END
-        x = dp(6)
-        y = dp(28)
+        gravity = Gravity.TOP or Gravity.START
+        x = dp(12)
+        y = dp(76)
       }
 
+    // Smooth dragging anywhere on the card header/body
     var initialX = 0
     var initialY = 0
-    var touchStartX = 0f
-    var touchStartY = 0f
-    var isDragging = false
-
+    var initialTouchX = 0f
+    var initialTouchY = 0f
+    var dragging = false
     root.setOnTouchListener { _, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           initialX = params.x
           initialY = params.y
-          touchStartX = event.rawX
-          touchStartY = event.rawY
-          isDragging = false
+          initialTouchX = event.rawX
+          initialTouchY = event.rawY
+          dragging = false
           true
         }
         MotionEvent.ACTION_MOVE -> {
-          val dx = (touchStartX - event.rawX).toInt()
-          val dy = (event.rawY - touchStartY).toInt()
-          if (abs(dx) > 6 || abs(dy) > 6) {
-            isDragging = true
-          }
-          if (isDragging) {
-            val dm = uiCtx.resources.displayMetrics
-            val currentWidth = params.width.takeIf { it > 0 } ?: panelWidth
-            val maxX = (dm.widthPixels - currentWidth).coerceAtLeast(0)
-            val maxY = (dm.heightPixels - dp(90)).coerceAtLeast(dp(40))
-            params.x = (initialX + dx).coerceIn(0, maxX)
-            params.y = (initialY + dy).coerceIn(dp(20), maxY)
+          val dx = (event.rawX - initialTouchX).toInt()
+          val dy = (event.rawY - initialTouchY).toInt()
+          if (abs(dx) > 6 || abs(dy) > 6) dragging = true
+          if (dragging) {
+            params.x = (initialX + dx).coerceAtLeast(0)
+            params.y = (initialY + dy).coerceAtLeast(dp(24))
             runCatching { wm.updateViewLayout(root, params) }
           }
           true
         }
-        MotionEvent.ACTION_UP -> true
         else -> false
       }
     }
 
-    return runCatching {
-      detachAllManagedWindows()
-      root.addOnAttachStateChangeListener(
-        object : View.OnAttachStateChangeListener {
-          override fun onViewAttachedToWindow(v: View) {
-            if (v === containerView) {
-              hasCompletedFirstAttach = true
-            }
-          }
+    root.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+          hasCompletedFirstAttach = true
+        }
+        override fun onViewDetachedFromWindow(v: View) {
+          if (containerView === v) isAttached = false
+        }
+      },
+    )
 
-          override fun onViewDetachedFromWindow(v: View) {
-            if (v === containerView) {
-              hasCompletedFirstAttach = false
-            }
-          }
-        },
-      )
-      attachIssuedTimeMs = System.currentTimeMillis()
-      hasCompletedFirstAttach = false
-      wm.addView(root, params)
-      activeWindowHandles.add(wm to root)
+    val result = runCatching { wm.addView(root, params) }
+    if (result.isSuccess) {
       activeWindowManager = wm
       containerView = root
       statusDot = dot
       titleText = title
       expandButton = collapseBtn
       stopButton = stopBtn
-      actionButton = pauseBtn
+      actionButton = actionBtn
       closeButton = closeBtn
       metricsRow = metrics
-      earningsValueText = earningsCol.second
-      verifiedValueText = verifiedCol.second
-      cycleValueText = cycleCol.second
-      rateValueText = rateCol.second
+      likesValueText = likeVal
+      skippedValueText = skipVal
+      scrollsValueText = scrollVal
       expandedContainer = expanded
-      stepValueText = stepLine
-      targetValueText = targetLine
-      telemetryText = telemetryLine
-      logFeedViews = logViews
+      phaseValueText = phaseText
+      heartBadgeText = heartBadge
+      telemetryText = telemetry
       layoutParams = params
       isAttached = true
+      hasCompletedFirstAttach = false
+      attachIssuedTimeMs = System.currentTimeMillis()
+      lastState?.let { applyState(it) }
     }
+    return result
   }
 
   private fun makeHudButton(
-    uiCtx: Context,
+    ctx: Context,
     label: String,
     bgHex: String,
     fgHex: String,
+    minWidthDp: Int = 26,
     onClick: () -> Unit,
-  ): TextView {
-    val size = dp(25)
-    return TextView(uiCtx).apply {
+  ): TextView =
+    TextView(ctx).apply {
       text = label
-      setTextColor(Color.parseColor(fgHex))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-      typeface = Typeface.DEFAULT_BOLD
       gravity = Gravity.CENTER
-      layoutParams = LinearLayout.LayoutParams(size, size)
-      background =
-        GradientDrawable().apply {
-          shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(8).toFloat()
-          setColor(Color.parseColor(bgHex))
-        }
+      setTextColor(Color.parseColor(fgHex))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+      setPadding(dp(7), dp(4), dp(7), dp(4))
+      minWidth = dp(minWidthDp)
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(9).toFloat()
+        setColor(Color.parseColor(bgHex))
+      }
+      layoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      ).apply { marginStart = dp(4) }
       setOnClickListener { onClick() }
     }
-  }
 
-  private fun makeMetricBadge(
-    uiCtx: Context,
+  private fun makeMetricChip(
+    ctx: Context,
     label: String,
     initialValue: String,
-    valueColorHex: String,
-    weight: Float = 1f,
-    addMargin: Boolean = true,
+    bgHex: String,
+    valueHex: String,
   ): Pair<LinearLayout, TextView> {
-    val col =
-      LinearLayout(uiCtx).apply {
+    val box =
+      LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        gravity = Gravity.START
-        setPadding(dp(5), dp(4), dp(5), dp(4))
-        background =
-          GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(8).toFloat()
-            setColor(Color.parseColor("#1B183C"))
-          }
-        layoutParams =
-          LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
-            if (addMargin) marginEnd = dp(4)
-          }
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(6), dp(4), dp(6), dp(4))
+        background = GradientDrawable().apply {
+          shape = GradientDrawable.RECTANGLE
+          cornerRadius = dp(10).toFloat()
+          setColor(Color.parseColor(bgHex))
+        }
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+          marginEnd = dp(4)
+        }
       }
-    val lbl =
-      TextView(uiCtx).apply {
-        text = label
-        setTextColor(Color.parseColor("#A5B4FC"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.2f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        maxLines = 1
-      }
-    val valView =
-      TextView(uiCtx).apply {
-        text = initialValue
-        setTextColor(Color.parseColor(valueColorHex))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        maxLines = 1
-        setSingleLine(true)
-        ellipsize = TextUtils.TruncateAt.END
-      }
-    col.addView(lbl)
-    col.addView(valView)
-    return col to valView
-  }
-
-  private fun applyExpandedVisibility() {
-    expandedContainer?.visibility = if (isExpanded) View.VISIBLE else View.GONE
-    expandButton?.text = if (isExpanded) "−" else "+"
-    val root = containerView ?: return
-    val params = layoutParams ?: return
-    params.width = if (isExpanded) dp(274) else dp(232)
-    if (root.isAttachedToWindow) {
-      runCatching { activeWindowManager?.updateViewLayout(root, params) }
+    val lbl = TextView(ctx).apply {
+      text = label
+      setTextColor(Color.parseColor("#6B7280"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f)
+      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
-  }
-
-  fun reattachIfNeeded(state: AutomationState) {
-    runOnMainThread {
-      lastAttachFailureTimeMs = 0L
-      val canAppOverlay =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(serviceContext)
-      val needsUpgrade = isAttached && canAppOverlay && !isUsingAppOverlayType
-      if (!isWindowStillAlive() || needsUpgrade) {
-        hide()
-      }
-      update(state)
+    val value = TextView(ctx).apply {
+      text = initialValue
+      setTextColor(Color.parseColor(valueHex))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
+    box.addView(lbl)
+    box.addView(value)
+    return box to value
   }
 
   fun ensureVisibleIfAllowed(state: AutomationState) {
-    runOnMainThread {
-      if (state.isHudClosedByUser || (!state.isRunning && !state.showOverlayWhenIdle)) return@runOnMainThread
-      if (!isWindowStillAlive()) {
-        update(state)
-      }
-    }
+    val shouldShow = state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser)
+    if (shouldShow) show() else detach()
   }
 
   fun update(state: AutomationState) {
+    lastState = state
     runOnMainThread {
-      lastState = state
-      if (state.isHudClosedByUser || (!state.isRunning && !state.showOverlayWhenIdle)) {
-        hide()
+      val shouldShow = state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser)
+      if (!shouldShow) {
+        detach()
         return@runOnMainThread
       }
-
-      if (isAttached && !isWindowStillAlive()) {
-        detachAllManagedWindows()
-        clearViewReferences()
-      }
-
-      val canAppOverlay =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(serviceContext)
-      if (isAttached && canAppOverlay && !isUsingAppOverlayType) {
-        hide()
-      }
-      if (!isAttached) {
-        show()
-      }
-      if (!isAttached) return@runOnMainThread
-
-      runCatching {
-        val root = containerView
-        val params = layoutParams
-        val wm = activeWindowManager
-        if (root != null && params != null && wm != null && root.isAttachedToWindow) {
-          var layoutDirty = false
-          val dm = root.resources.displayMetrics
-          val hudHeight = root.height.takeIf { it > 0 } ?: dp(130)
-          val maxX = (dm.widthPixels - params.width).coerceAtLeast(0)
-          val maxY = (dm.heightPixels - hudHeight - dp(16)).coerceAtLeast(dp(40))
-          val clampedX = params.x.coerceIn(0, maxX)
-          val clampedY = params.y.coerceIn(dp(20), maxY)
-          if (clampedX != params.x || clampedY != params.y) {
-            params.x = clampedX
-            params.y = clampedY
-            layoutDirty = true
-          }
-
-          val wantKeepScreenOn =
-            state.isRunning && !state.isPaused && state.phase != AutomationPhase.COOLDOWN_PAUSE
-          val hasKeepScreenOn =
-            (params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
-          if (wantKeepScreenOn != hasKeepScreenOn) {
-            params.flags =
-              if (wantKeepScreenOn) {
-                params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-              } else {
-                params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
-              }
-            layoutDirty = true
-          }
-
-          if (layoutDirty) {
-            wm.updateViewLayout(root, params)
-          }
-        }
-      }
-
-      earningsValueText?.text = state.formattedEarningsUsd
-      verifiedValueText?.text = "${state.verifiedCount}"
-      cycleValueText?.text = "${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
-      rateValueText?.text = "${state.successRatePercent}%"
-
-      titleText?.text = "⚡ ${AutomationConfig.appDisplayTitle()}"
-
-      val stepLabel =
-        when {
-          !state.isRunning -> "PRÊT (En attente)"
-          state.isPaused && state.phase == AutomationPhase.ERROR -> "ALERTE IG (Pause)"
-          state.isPaused -> "EN PAUSE"
-          state.phase == AutomationPhase.PAUSED -> "1/8 • Analyse en cours"
-          state.phase == AutomationPhase.COOLDOWN_PAUSE ->
-            "REPOS ${formatDuration(state.cooldownRemainingMs)}"
-          state.phase == AutomationPhase.WAITING_POST_VERIFY ->
-            "8/8 • Décompte ${(state.postVerifyRemainingMs / 1000L) + 1}s"
-          else -> osdPhaseLabel(state.phase, state.activeTaskType)
-        }
-      stepValueText?.text = "ÉTAPE : $stepLabel"
-
-      val browserTag = AutomationConfig.displayNameForPackage(state.preferredBrowserPackage)
-      val handleTag =
-        state.activeTargetHandle
-          ?: if (state.activeTaskType == InstagramTaskType.LIKE_POST) "J'aime ♥" else "—"
-      val latencyTag =
-        if (state.lastReactionLatencyMs > 0L) " • ${state.lastReactionLatencyMs}ms"
-        else ""
-      val powerTag =
-        if (state.performanceProfile.isOverdrive) "⚡${state.powerLevelPercent}% OD"
-        else "⚡${state.powerLevelPercent}%"
-      targetValueText?.text =
-        "CIBLE : $handleTag • $browserTag • $powerTag$latencyTag"
-
-      telemetryText?.text = "INFO  : ${state.hudTelemetry}"
-
-      val recentLogs = state.logs.take(logFeedViews.size)
-      logFeedViews.forEachIndexed { index, textView ->
-        val entry = recentLogs.getOrNull(index)
-        if (entry == null) {
-          textView.visibility = View.GONE
-        } else {
-          textView.visibility = View.VISIBLE
-          val ts = timeFormat.format(Date(entry.timestampMs))
-          textView.text = "$ts ${entry.message}"
-          textView.setTextColor(
-            when (entry.level) {
-              LogLevel.SUCCESS -> Color.parseColor("#34D399")
-              LogLevel.WARNING -> Color.parseColor("#FBBF24")
-              LogLevel.ERROR -> Color.parseColor("#FB7185")
-              LogLevel.INFO -> Color.parseColor("#CBD5E1")
-            },
-          )
-        }
-      }
-
-      val dotColor =
-        when {
-          !state.isRunning || state.isPaused -> Color.parseColor("#6E75A8")
-          state.phase == AutomationPhase.COOLDOWN_PAUSE -> Color.parseColor("#FBBF24")
-          else -> Color.parseColor("#10B981")
-        }
-      (statusDot?.background as? GradientDrawable)?.setColor(dotColor)
-
-      stopButton?.visibility = if (state.isRunning) View.VISIBLE else View.GONE
-      actionButton?.text =
-        when {
-          !state.isRunning || state.isPaused -> "▶"
-          else -> "⏸"
-        }
+      if (!isWindowStillAlive()) show()
+      applyState(state)
     }
   }
 
-  fun hide() {
+  private fun applyState(state: AutomationState) {
+    val dotColor =
+      when {
+        state.phase == AutomationPhase.ERROR -> "#D94B38"
+        state.isRunning && !state.isPaused -> "#1B8A5A"
+        state.isRunning && state.isPaused -> "#FF7A00"
+        else -> "#9CA3AF"
+      }
+    (statusDot?.background as? GradientDrawable)?.setColor(Color.parseColor(dotColor))
+
+    actionButton?.text = if (state.isRunning && !state.isPaused) "⏸" else "▶"
+    stopButton?.visibility = if (state.isRunning) View.VISIBLE else View.GONE
+
+    likesValueText?.text = state.likesCount.toString()
+    skippedValueText?.text = state.alreadyLikedSkippedCount.toString()
+    scrollsValueText?.text = state.scrollsCount.toString()
+
+    phaseValueText?.text =
+      when {
+        !state.isRunning -> "PRÊT"
+        state.phase == AutomationPhase.TARGET_REACHED -> "OBJECTIF OK"
+        state.phase == AutomationPhase.COOLING_DOWN && state.cooldownRemainingSec > 0 ->
+          "PAUSE ${state.cooldownRemainingSec}s"
+        state.isPaused -> "PAUSE"
+        else -> state.phase.label
+      }
+
+    val (badgeText, badgeBg, badgeFg) =
+      when (state.lastHeartStatus) {
+        HeartColorStatus.LIKED_ORANGE ->
+          Triple("● Orange ${(state.lastHeartOrangeRatio * 100).toInt()}%", "#FFF3E6", "#E06800")
+        HeartColorStatus.UNLIKED_DARK ->
+          Triple("○ Non liké", "#F4F4F5", "#374151")
+        HeartColorStatus.UNKNOWN ->
+          Triple("• Analyse", "#F4F4F5", "#6B7280")
+      }
+    heartBadgeText?.text = badgeText
+    heartBadgeText?.setTextColor(Color.parseColor(badgeFg))
+    (heartBadgeText?.background as? GradientDrawable)?.setColor(Color.parseColor(badgeBg))
+
+    telemetryText?.text = state.hudTelemetry
+  }
+
+  fun detach() {
     runOnMainThread {
-      if (!isAttached && containerView == null && activeWindowHandles.isEmpty()) return@runOnMainThread
-      detachAllManagedWindows()
-      clearViewReferences()
-    }
-  }
-
-  private fun detachAllManagedWindows() {
-    containerView?.let { currentView ->
-      activeWindowManager?.let { currentWm ->
-        if (activeWindowHandles.none { it.second === currentView }) {
-          activeWindowHandles.add(currentWm to currentView)
-        }
+      val root = containerView
+      val wm = activeWindowManager
+      if (root != null && wm != null) {
+        runCatching { wm.removeViewImmediate(root) }
       }
+      containerView = null
+      activeWindowManager = null
+      layoutParams = null
+      isAttached = false
+      hasCompletedFirstAttach = false
     }
-    val snapshot = activeWindowHandles.toList()
-    activeWindowHandles.clear()
-    for ((wm, view) in snapshot) {
-      runCatching { wm.removeViewImmediate(view) }
-        .onFailure {
-          runCatching { wm.removeView(view) }
-        }
-    }
-  }
-
-  private fun clearViewReferences() {
-    activeWindowManager = null
-    containerView = null
-    statusDot = null
-    titleText = null
-    expandButton = null
-    stopButton = null
-    actionButton = null
-    closeButton = null
-    metricsRow = null
-    earningsValueText = null
-    verifiedValueText = null
-    cycleValueText = null
-    rateValueText = null
-    expandedContainer = null
-    stepValueText = null
-    targetValueText = null
-    telemetryText = null
-    logFeedViews = emptyList()
-    layoutParams = null
-    isAttached = false
-    isUsingAppOverlayType = false
-    hasCompletedFirstAttach = false
-    attachIssuedTimeMs = 0L
-  }
-
-  private fun osdPhaseLabel(phase: AutomationPhase, taskType: InstagramTaskType): String =
-    when (phase) {
-      AutomationPhase.IDLE -> "PRÊT"
-      AutomationPhase.OPENING_CHROME -> "1/8 • Ouverture navigateur"
-      AutomationPhase.SELECTING_TASK -> "2/8 • Choix d'une tâche"
-      AutomationPhase.STARTING_TASK -> "3/8 • Clic « Commencer »"
-      AutomationPhase.OPENING_PROFILE_LINK ->
-        if (taskType == InstagramTaskType.LIKE_POST) "4/8 • Ouverture post"
-        else "4/8 • Ouverture profil"
-      AutomationPhase.FOLLOWING_PROFILE ->
-        if (taskType == InstagramTaskType.LIKE_POST) "5/8 • J'aime (♥)"
-        else "5/8 • Clic sur « Suivre »"
-      AutomationPhase.VERIFYING_FOLLOWED ->
-        if (taskType == InstagramTaskType.LIKE_POST) "6/8 • J'aime OK ✓"
-        else "6/8 • Suivi OK ✓"
-      AutomationPhase.RETURNING_TO_CHROME -> "6/8 • Retour navigateur"
-      AutomationPhase.VERIFYING_SUBSCRIPTION ->
-        if (taskType == InstagramTaskType.LIKE_POST) "7/8 • Clic « Vérifier Like »"
-        else "7/8 • Clic « Vérifier »"
-      AutomationPhase.WAITING_POST_VERIFY -> "8/8 • Vérification…"
-      AutomationPhase.CLICKING_NEXT_TASK -> "8/8 • Tâche suivante"
-      AutomationPhase.SKIPPING_FULL_TASK -> "SAUT • Places prises"
-      AutomationPhase.COOLDOWN_PAUSE -> "PAUSE • Repos 35m"
-      AutomationPhase.PAUSED -> "PAUSE"
-      AutomationPhase.ERROR -> "ERREUR"
-    }
-
-  private fun formatDuration(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val min = totalSec / 60L
-    val sec = totalSec % 60L
-    return "%02d:%02d".format(min, sec)
   }
 
   companion object {
     private const val ATTACH_GRACE_MS = 1_500L
-    private val activeWindowHandles = mutableListOf<Pair<WindowManager, View>>()
   }
 }

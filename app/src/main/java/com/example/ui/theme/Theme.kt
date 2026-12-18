@@ -1,68 +1,42 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme =
-  darkColorScheme(
-    primary = TurbineViolet,
-    onPrimary = Color.White,
-    primaryContainer = TurbineVioletDeep,
-    onPrimaryContainer = Color.White,
-    secondary = IceCyan,
-    onSecondary = CosmosBg,
-    secondaryContainer = CosmosSurfaceElevated,
-    onSecondaryContainer = TextPrimary,
-    tertiary = MintEmerald,
-    onTertiary = CosmosBg,
-    tertiaryContainer = MintEmeraldMuted,
-    onTertiaryContainer = MintEmerald,
-    background = CosmosBg,
-    onBackground = TextPrimary,
-    surface = CosmosSurface,
-    onSurface = TextPrimary,
-    surfaceVariant = CosmosSurfaceElevated,
-    onSurfaceVariant = TextSecondary,
-    outline = CosmosBorder,
-    error = CrimsonPulse,
-    onError = Color.White,
-  )
-
-private val LightColorScheme =
+private val AFreeLightColorScheme =
   lightColorScheme(
-    primary = TurbineViolet,
+    primary = AFreeOrange,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFEDE9FE),
-    onPrimaryContainer = TurbineVioletDeep,
-    secondary = Color(0xFF0891B2),
+    primaryContainer = AFreeOrangeSoft,
+    onPrimaryContainer = AFreeOrangeDark,
+    secondary = AFreeGreen,
     onSecondary = Color.White,
-    secondaryContainer = LightSurfaceVariant,
-    onSecondaryContainer = LightTextPrimary,
-    tertiary = Color(0xFF059669),
+    secondaryContainer = AFreeGreenSoft,
+    onSecondaryContainer = AFreeGreen,
+    tertiary = AFreeRed,
     onTertiary = Color.White,
-    background = LightBg,
-    onBackground = LightTextPrimary,
-    surface = LightSurface,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightTextSecondary,
-    outline = Color(0xFFC4B5FD),
-    error = CrimsonPulse,
+    tertiaryContainer = AFreeRedSoft,
+    onTertiaryContainer = AFreeRed,
+    background = AFreeBg,
+    onBackground = AFreeTextPrimary,
+    surface = AFreeSurface,
+    onSurface = AFreeTextPrimary,
+    surfaceVariant = AFreeSurfaceMuted,
+    onSurfaceVariant = AFreeTextSecondary,
+    outline = AFreeBorder,
+    error = AFreeRed,
     onError = Color.White,
   )
 
 @Composable
 fun TaskPilotTheme(
-  darkTheme: Boolean = true,
+  darkTheme: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-
   MaterialTheme(
-    colorScheme = colorScheme,
+    colorScheme = AFreeLightColorScheme,
     typography = TaskPilotTypography,
     content = content,
   )

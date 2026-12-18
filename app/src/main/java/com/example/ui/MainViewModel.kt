@@ -16,7 +16,6 @@ import androidx.lifecycle.AndroidViewModel
 import com.example.automation.AutomationConfig
 import com.example.automation.AutomationCoordinator
 import com.example.automation.AutomationState
-import com.example.automation.NavigationReturnMode
 import com.example.automation.PerformanceEngine
 import com.example.automation.SystemPowerAnalysis
 import com.example.automation.TaskPilotAccessibilityService
@@ -38,7 +37,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun refreshAccessibilityStatus() {
     val app = getApplication<Application>()
-    val enabled = isAccessibilityServiceEnabled(app)
+    val enabled =
+      AutomationConfig.isAccessibilityServiceEnabledInSettings(
+        app,
+        TaskPilotAccessibilityService::class.java,
+      )
     val overlayGranted =
       if (AutomationConfig.isOverlayPermissionSupported()) Settings.canDrawOverlays(app) else true
     val notificationGranted =
@@ -54,9 +57,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     AutomationCoordinator.setOverlayPermissionGranted(overlayGranted)
     AutomationCoordinator.setNotificationPermissionGranted(notificationGranted)
     AutomationCoordinator.setBatteryOptimizationIgnored(batteryIgnored)
-    if (enabled) {
-      AutomationCoordinator.refreshOverlay()
-    }
+    if (enabled) AutomationCoordinator.refreshOverlay()
     _powerAnalysis.value =
       PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = false)
   }
@@ -66,41 +67,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     AutomationCoordinator.startAutomation()
   }
 
-  fun togglePause() {
-    AutomationCoordinator.togglePause()
-  }
+  fun togglePause() = AutomationCoordinator.togglePause()
+  fun stopAutomation() = AutomationCoordinator.stopAutomation()
+  fun openAFree() = AutomationCoordinator.openAFreeNow()
+  fun resetStats() = AutomationCoordinator.resetStats()
+  fun clearVideoMemory() = AutomationCoordinator.clearVideoMemory()
+  fun clearLogs() = AutomationCoordinator.clearLogs()
+  fun resetCalibration() = AutomationCoordinator.resetCalibration()
 
-  fun stopAutomation() {
-    AutomationCoordinator.stopAutomation()
+  fun setLikeTargetLimit(limit: Int) = AutomationCoordinator.updatePreferences(likeTargetLimit = limit)
+  fun setLikeButtonXRatio(x: Float) = AutomationCoordinator.updatePreferences(likeButtonXRatio = x)
+  fun setLikeButtonYRatio(y: Float) = AutomationCoordinator.updatePreferences(likeButtonYRatio = y)
+  fun setAutoRefreshOnStuck(enabled: Boolean) = AutomationCoordinator.updatePreferences(autoRefreshOnStuck = enabled)
+  fun setAntiDuplicateEnabled(enabled: Boolean) = AutomationCoordinator.updatePreferences(antiDuplicateEnabled = enabled)
+  fun setOcrEnabled(enabled: Boolean) = AutomationCoordinator.updatePreferences(ocrEnabled = enabled)
+  fun setHumanModeEnabled(enabled: Boolean) {
+    val cur = AutomationCoordinator.state.value.antiDetectionConfig
+    AutomationCoordinator.updatePreferences(
+      humanModeEnabled = enabled,
+      antiDetectionConfig = cur.copy(enabled = enabled),
+    )
   }
-
-  fun resetStats() {
-    AutomationCoordinator.resetStats()
+  fun setAntiDetectionConfig(config: com.example.automation.AntiDetectionConfig) {
+    AutomationCoordinator.updatePreferences(
+      humanModeEnabled = config.enabled,
+      antiDetectionConfig = config,
+    )
   }
-
-  fun clearLogs() {
-    AutomationCoordinator.clearLogs()
-  }
-
-  fun copyDiagnosticReport(context: Context): Boolean {
-    val report = AutomationCoordinator.buildDiagnosticReport()
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-    return runCatching {
-      clipboard.setPrimaryClip(ClipData.newPlainText("Turbautom Diagnostic", report))
-    }.isSuccess
-  }
-
-  fun selectBrowser(packageName: String) {
-    AutomationCoordinator.updatePreferences(preferredBrowserPackage = packageName)
-  }
-
-  fun setNavigationReturnMode(mode: NavigationReturnMode) {
-    AutomationCoordinator.updatePreferences(navigationReturnMode = mode)
-  }
-
-  fun setUseInstagramLiteIfAvailable(enabled: Boolean) {
-    AutomationCoordinator.updatePreferences(useInstagramLiteIfAvailable = enabled)
-  }
+  fun setPowerLevelPercent(percent: Int) = AutomationCoordinator.updatePreferences(powerLevelPercent = percent)
+  fun setFastDetectionBoost(enabled: Boolean) = AutomationCoordinator.updatePreferences(fastDetectionBoost = enabled)
 
   fun setShowOverlayWhenIdle(show: Boolean) {
     if (show) {
@@ -111,27 +106,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun setOcrEnabled(enabled: Boolean) {
-    AutomationCoordinator.updatePreferences(ocrEnabled = enabled)
-  }
-
-  fun setHumanModeEnabled(enabled: Boolean) {
-    AutomationCoordinator.updatePreferences(humanModeEnabled = enabled)
-  }
-
-  fun setPowerLevelPercent(percent: Int) {
-    AutomationCoordinator.updatePreferences(powerLevelPercent = percent)
-  }
-
-  fun setFastDetectionBoost(enabled: Boolean) {
-    AutomationCoordinator.updatePreferences(fastDetectionBoost = enabled)
-  }
-
-  fun adjustMaxLoops(delta: Int) {
-    val next = (state.value.maxLoopsPerCycle + delta).coerceIn(5, 100)
-    AutomationCoordinator.updatePreferences(maxLoopsPerCycle = next)
-  }
-
   fun runSystemPowerAnalysis(): SystemPowerAnalysis {
     refreshAccessibilityStatus()
     val analysis = PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = true)
@@ -139,22 +113,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     return analysis
   }
 
-  fun applyMaxOverdrivePower(targetPercent: Int = PerformanceEngine.MAX_POWER_PERCENT) {
+  fun applyRecommendedPower(targetPercent: Int) {
     AutomationCoordinator.updatePreferences(
       powerLevelPercent = targetPercent,
-      fastDetectionBoost = true,
+      fastDetectionBoost = targetPercent >= 115,
     )
     _powerAnalysis.value =
       PerformanceEngine.analyzeSystemPower(AutomationCoordinator.state.value, measureBenchmark = true)
   }
 
-  fun showDonationPopup() {
-    AutomationCoordinator.showDonationPopupNow()
-  }
+  fun showDonationPopup() = AutomationCoordinator.showDonationPopupNow()
+  fun dismissDonationPopup() = AutomationCoordinator.dismissDonationPopup()
 
-  fun dismissDonationPopup() {
-    AutomationCoordinator.dismissDonationPopup()
-  }
+  fun copyDiagnosticReport(context: Context): Boolean =
+    copyTextToClipboard(context, "A-Easy-Bot Diagnostic", AutomationCoordinator.buildDiagnosticReport())
 
   fun copyTextToClipboard(context: Context, label: String, text: String): Boolean {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
@@ -164,110 +136,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun openAccessibilitySettings(context: Context) {
-    val intent =
-      Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-    runCatching { context.startActivity(intent) }
+    runCatching {
+      context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
   }
 
   fun openOverlaySettings(context: Context) {
     if (!AutomationConfig.isOverlayPermissionSupported()) return
     val targeted =
-      Intent(
-        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-        Uri.parse("package:${context.packageName}"),
-      ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-
+      Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(targeted) }
       .onFailure {
-        val generic =
-          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          }
-        runCatching { context.startActivity(generic) }
-      }
-  }
-
-  fun openNotificationSettings(context: Context) {
-    val intent =
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-          putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-      } else {
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).apply {
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching {
+          context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
       }
-    runCatching { context.startActivity(intent) }
-      .onFailure { openAppDetailsSettings(context) }
-  }
-
-  fun openAppDetailsSettings(context: Context) {
-    val intent =
-      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-    runCatching { context.startActivity(intent) }
-      .onFailure { openSystemSettings(context) }
-  }
-
-  fun openSystemSettings(context: Context) {
-    val intent =
-      Intent(Settings.ACTION_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-    runCatching { context.startActivity(intent) }
   }
 
   fun openBatteryOptimizationSettings(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      val requestIntent =
-        Intent(
-          Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-          Uri.parse("package:${context.packageName}"),
-        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-
-      runCatching { context.startActivity(requestIntent) }
+      val req =
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      runCatching { context.startActivity(req) }
         .onFailure {
-          val listIntent =
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-          runCatching { context.startActivity(listIntent) }
-            .onFailure { openSystemSettings(context) }
-        }
-    } else {
-      openSystemSettings(context)
-    }
-  }
-
-  fun openBrowserPreview(context: Context) {
-    val preferred = state.value.preferredBrowserPackage
-    val targetPkg = AutomationConfig.resolveBrowserPackage(context, preferred)
-
-    val intent =
-      Intent(Intent.ACTION_VIEW, Uri.parse(AutomationConfig.TARGET_TASKS_URL)).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (targetPkg != null) setPackage(targetPkg)
-      }
-    runCatching { context.startActivity(intent) }
-      .onFailure {
-        val fallback =
-          Intent(Intent.ACTION_VIEW, Uri.parse(AutomationConfig.TARGET_TASKS_URL)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          runCatching {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
           }
-        runCatching { context.startActivity(fallback) }
-      }
-  }
-
-  private fun isAccessibilityServiceEnabled(context: Context): Boolean {
-    return AutomationConfig.isAccessibilityServiceEnabledInSettings(
-      context,
-      TaskPilotAccessibilityService::class.java,
-    )
+        }
+    }
   }
 
   private fun isBatteryOptimizationIgnored(context: Context): Boolean {

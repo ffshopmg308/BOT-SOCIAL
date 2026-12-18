@@ -2,7 +2,6 @@ package com.example.automation
 
 import android.app.ActivityManager
 import android.content.Context
-import android.os.Build
 import android.os.Process
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -29,8 +28,8 @@ data class SystemPowerMetric(
 data class SystemPowerAnalysis(
   val overallScorePercent: Int,
   val recommendedMaxPowerPercent: Int,
-  val ocrMetric: SystemPowerMetric,
-  val roundTripMetric: SystemPowerMetric,
+  val visionMetric: SystemPowerMetric,
+  val scrollMetric: SystemPowerMetric,
   val workflowMetric: SystemPowerMetric,
   val dispatchBenchmarkMicros: Long,
   val summaryHeadline: String,
@@ -58,22 +57,13 @@ data class PerformanceProfile(
 ) {
   val isOverdrive: Boolean
     get() = powerPercent > PerformanceEngine.STANDARD_MAX_POWER_PERCENT
-
-  val estimatedClickReactionMs: Long
-    get() =
-      if (stepTransitionDelayMs == 0L && loopFloorDelayMs <= 10L) {
-        loopFloorDelayMs.coerceAtLeast(4L)
-      } else {
-        stepTransitionDelayMs + loopFloorDelayMs
-      }
 }
 
 object PerformanceEngine {
-
   const val MIN_POWER_PERCENT = 10
   const val STANDARD_MAX_POWER_PERCENT = 100
   const val MAX_POWER_PERCENT = 150
-  const val DEFAULT_POWER_PERCENT = 95
+  const val DEFAULT_POWER_PERCENT = 75
 
   fun detectDeviceHardware(context: Context): DeviceHardwareProfile {
     val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
@@ -100,7 +90,6 @@ object PerformanceEngine {
     fastDetectionBoost: Boolean = false,
   ): PerformanceProfile {
     val p = rawPowerPercent.coerceIn(MIN_POWER_PERCENT, MAX_POWER_PERCENT)
-    // Normalized 0f (at 10%) -> 1f (at 100%), plus Overdrive ratio 0f -> 1f (100% -> 150%)
     val baseP = p.coerceAtMost(STANDARD_MAX_POWER_PERCENT)
     val t =
       (baseP - MIN_POWER_PERCENT).toFloat() /
@@ -112,10 +101,9 @@ object PerformanceEngine {
     val baseModeLabel =
       when {
         p >= 135 -> "Overdrive Max (+${p - 100}%)"
-        p > 100 -> "Overdrive (+${p - 100}%)"
-        p >= 90 -> "Instantané (~7 ms)"
-        p >= 70 -> "Turbo"
-        p >= 45 -> "Équilibré"
+        p > 100 -> "Turbo (+${p - 100}%)"
+        p >= 85 -> "Rapide"
+        p >= 55 -> "Équilibré"
         else -> "Éco Batterie"
       }
     val modeLabel = if (fastDetectionBoost) "$baseModeLabel • +20%" else baseModeLabel
@@ -123,62 +111,44 @@ object PerformanceEngine {
     val fastCurve = t * t
     val boostFactor = if (fastDetectionBoost) 0.80f else 1.0f
 
-    val baseLoopFloor = lerpLong(130L, 7L, t)
+    val baseLoopFloor = lerpLong(130L, 10L, t)
     val loopFloorDelayMs =
-      if (overdriveRatio > 0f) lerpLong(baseLoopFloor, 3L, overdriveRatio) else baseLoopFloor
+      if (overdriveRatio > 0f) lerpLong(baseLoopFloor, 4L, overdriveRatio) else baseLoopFloor
 
-    val baseStepPoll = lerpLong(540L, 45L, t)
-    val overdriveStepPoll =
-      if (overdriveRatio > 0f) lerpLong(baseStepPoll, 18L, overdriveRatio) else baseStepPoll
     val stepPollIntervalMs =
-      (overdriveStepPoll * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 14L else 36L)
+      ((if (overdriveRatio > 0f) lerpLong(45L, 18L, overdriveRatio) else lerpLong(540L, 45L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 14L else 36L)
 
-    val baseDebounce = lerpLong(720L, 180L, t)
-    val overdriveDebounce =
-      if (overdriveRatio > 0f) lerpLong(baseDebounce, 95L, overdriveRatio) else baseDebounce
     val sameActionDebounceMs =
-      (overdriveDebounce * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 76L else 144L)
+      ((if (overdriveRatio > 0f) lerpLong(180L, 95L, overdriveRatio) else lerpLong(720L, 180L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 76L else 144L)
 
-    val baseTransition =
-      if (p >= 95) 0L
-      else lerpLong(420L, 8L, fastCurve)
     val stepTransitionDelayMs =
-      if (baseTransition == 0L) 0L else (baseTransition * boostFactor).roundToLong().coerceAtLeast(0L)
+      if (p >= 95) 0L else (lerpLong(420L, 12L, fastCurve) * boostFactor).roundToLong().coerceAtLeast(0L)
 
-    val baseOcrThrottle = lerpLong(820L, 120L, t)
-    val overdriveOcrThrottle =
-      if (overdriveRatio > 0f) lerpLong(baseOcrThrottle, 60L, overdriveRatio) else baseOcrThrottle
     val ocrThrottleMs =
-      (overdriveOcrThrottle * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 48L else 96L)
+      ((if (overdriveRatio > 0f) lerpLong(140L, 65L, overdriveRatio) else lerpLong(820L, 140L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(48L)
 
-    val baseTapDuration = lerpLong(50L, 10L, t)
     val tapGestureDurationMs =
-      if (overdriveRatio > 0f) lerpLong(baseTapDuration, 5L, overdriveRatio) else baseTapDuration
+      if (overdriveRatio > 0f) lerpLong(24L, 12L, overdriveRatio) else lerpLong(55L, 24L, t)
 
-    val baseRecentsPoll = lerpLong(260L, 40L, t)
-    val overdriveRecentsPoll =
-      if (overdriveRatio > 0f) lerpLong(baseRecentsPoll, 20L, overdriveRatio) else baseRecentsPoll
     val recentsPollMs =
-      (overdriveRecentsPoll * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 16L else 32L)
+      ((if (overdriveRatio > 0f) lerpLong(40L, 20L, overdriveRatio) else lerpLong(260L, 40L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(16L)
 
-    val baseReturnSettlement = lerpLong(300L, 55L, t)
-    val overdriveReturnSettlement =
-      if (overdriveRatio > 0f) lerpLong(baseReturnSettlement, 25L, overdriveRatio) else baseReturnSettlement
     val returnSettlementMs =
-      (overdriveReturnSettlement * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 20L else 44L)
+      ((if (overdriveRatio > 0f) lerpLong(65L, 30L, overdriveRatio) else lerpLong(300L, 65L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(24L)
 
-    val basePostVerifyFollow = lerpLong(120L, 14L, t)
-    val overdrivePostVerifyFollow =
-      if (overdriveRatio > 0f) lerpLong(basePostVerifyFollow, 4L, overdriveRatio) else basePostVerifyFollow
     val postVerifyFollowDelayMs =
-      (overdrivePostVerifyFollow * boostFactor).roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 3L else 11L)
+      ((if (overdriveRatio > 0f) lerpLong(20L, 6L, overdriveRatio) else lerpLong(120L, 20L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(4L)
 
-    val baseHumanJitter = lerpLong(240L, 12L, t)
     val humanJitterMaxMs =
-      if (overdriveRatio > 0f) lerpLong(baseHumanJitter, 4L, overdriveRatio) else baseHumanJitter
+      if (overdriveRatio > 0f) lerpLong(30L, 8L, overdriveRatio) else lerpLong(240L, 30L, t)
 
     val pixelScanStridePx = if (p >= 70 || fastDetectionBoost) 2 else 3
-
     val standardMaxWorkers = (cpuCores / 2).coerceIn(2, 4)
     val overdriveMaxWorkers = ((cpuCores / 2) + 2).coerceIn(2, 6)
     val workerThreads =
@@ -209,144 +179,106 @@ object PerformanceEngine {
     )
   }
 
-  /**
-   * Evaluates device capacity across the 3 key execution axes:
-   * 1) OCR & visual detection, 2) Navigation round-trips (va-et-vient), 3) Actions & steps (démarches),
-   * and computes the safest maximum power recommendation (100%..150%).
-   */
   fun analyzeSystemPower(
     state: AutomationState,
     measureBenchmark: Boolean = false,
   ): SystemPowerAnalysis {
     val benchMicros =
       if (measureBenchmark) {
-        measureThreadAndTreeBenchmarkMicros()
+        val startNs = System.nanoTime()
+        var checksum = 0L
+        for (i in 0 until 250) {
+          checksum += if (AFreeLikeEngine.isOrangePixel(0xFFFF7A00.toInt())) i else 0
+        }
+        if (checksum < 0L) 1L else ((System.nanoTime() - startNs) / 1_000L).coerceAtLeast(40L)
       } else {
-        // Synthetic lightweight estimate based on core/RAM when rendered without blocking
-        ((1200.0 / state.cpuCores.coerceAtLeast(2)) + if (state.isLowRamDevice) 350.0 else 120.0).roundToLong()
+        ((1000.0 / state.cpuCores.coerceAtLeast(2)) + if (state.isLowRamDevice) 280.0 else 100.0).roundToLong()
       }
 
-    // 1. OCR & Reconnaissance Visuelle
-    var ocrScore = 35
-    if (state.isOcrSupportedOnDevice) ocrScore += 28
-    if (state.canTakeScreenshotCapability) ocrScore += 14
-    if (state.effectiveOcrEnabled) ocrScore += 8
-    if (state.cpuCores >= 6) ocrScore += 9 else if (state.cpuCores >= 4) ocrScore += 5
-    if (state.totalRamGb >= 5.5 || (!state.isLowRamDevice && state.totalRamGb <= 0.0)) ocrScore += 6
-    val clampedOcrScore = ocrScore.coerceIn(20, 100)
-    val ocrDetail =
-      if (state.isOcrSupportedOnDevice) {
-        val stateTag = if (state.effectiveOcrEnabled) "ML Kit + Couleur actif" else "OCR désactivé (activable)"
-        "API ${state.androidSdkInt} • $stateTag • Stride ${state.performanceProfile.pixelScanStridePx}px"
-      } else {
-        "Android ${state.androidRelease} (<11) • Arbre d'accessibilité rapide"
-      }
+    var visionScore = 38
+    if (state.isOcrSupportedOnDevice) visionScore += 24
+    if (state.canTakeScreenshotCapability) visionScore += 20
+    if (state.effectiveOcrEnabled) visionScore += 8
+    if (state.cpuCores >= 6) visionScore += 6 else if (state.cpuCores >= 4) visionScore += 4
+    if (!state.isLowRamDevice) visionScore += 4
+    val clampedVision = visionScore.coerceIn(20, 100)
 
-    // 2. Va-et-vient (Navigation Navigateur ↔ Instagram)
-    var roundTripScore = 44
-    if (state.canPerformGestures) roundTripScore += 20
-    if (state.isOverlayPermissionGranted) roundTripScore += 14
-    if (state.isBatteryOptimizationIgnored) roundTripScore += 12
-    if (state.isInstagramLiteInstalled) roundTripScore += 6
-    if (state.cpuCores >= 6) roundTripScore += 4
-    val clampedRoundTrip = roundTripScore.coerceIn(25, 100)
-    val navShort =
-      if (state.navigationReturnMode == NavigationReturnMode.THREE_BUTTON_RECENTS) "Récents (▢)"
-      else "Retour (◁)"
-    val igModeShort =
-      if (state.isInstagramLiteInstalled && state.useInstagramLiteIfAvailable) "IG Lite"
-      else "Web / IG"
-    val roundTripDetail =
-      "$navShort • $igModeShort • Settling ${state.performanceProfile.returnSettlementMs} ms"
+    var scrollScore = 44
+    if (state.canPerformGestures) scrollScore += 24
+    if (state.isOverlayPermissionGranted) scrollScore += 14
+    if (state.isBatteryOptimizationIgnored) scrollScore += 12
+    if (state.cpuCores >= 6) scrollScore += 6
+    val clampedScroll = scrollScore.coerceIn(25, 100)
 
-    // 3. Démarches & Gestes (Service Accessibilité + CPU/RAM + Dispatch)
     var workflowScore = 36
-    if (state.isAccessibilityEnabled && state.isServiceConnected) workflowScore += 18
-    if (state.canRetrieveWindowContent) workflowScore += 14
-    if (state.canPerformGestures) workflowScore += 12
-    if (state.cpuCores >= 8) workflowScore += 12 else if (state.cpuCores >= 4) workflowScore += 7
+    if (state.isAccessibilityEnabled && state.isServiceConnected) workflowScore += 22
+    if (state.isAFreeInstalled) workflowScore += 14
+    if (state.canRetrieveWindowContent) workflowScore += 10
+    if (state.cpuCores >= 8) workflowScore += 10 else if (state.cpuCores >= 4) workflowScore += 6
     if (!state.isLowRamDevice) workflowScore += 8
     val clampedWorkflow = workflowScore.coerceIn(25, 100)
-    val workflowDetail =
-      "${state.cpuCores} CPU (${state.performanceProfile.workerThreads}T) • Cycle ${state.performanceProfile.loopFloorDelayMs} ms • Vérif directe"
 
-    val overall = ((clampedOcrScore + clampedRoundTrip + clampedWorkflow) / 3f).roundToInt().coerceIn(25, 100)
-
+    val overall = ((clampedVision + clampedScroll + clampedWorkflow) / 3f).roundToInt().coerceIn(25, 100)
     val recommendedMaxPower =
       when {
-        state.isLowRamDevice || state.cpuCores <= 2 -> 110
-        !state.isBatteryOptimizationIgnored && state.cpuCores < 6 -> 125
-        state.cpuCores >= 6 && !state.isLowRamDevice && (state.totalRamGb == 0.0 || state.totalRamGb >= 3.5) -> 150
-        state.cpuCores >= 4 -> 135
-        else -> 120
+        state.isLowRamDevice || state.cpuCores <= 2 -> 100
+        !state.isBatteryOptimizationIgnored && state.cpuCores < 6 -> 120
+        state.cpuCores >= 6 && !state.isLowRamDevice && (state.totalRamGb == 0.0 || state.totalRamGb >= 3.5) -> 140
+        state.cpuCores >= 4 -> 125
+        else -> 110
       }.coerceIn(STANDARD_MAX_POWER_PERCENT, MAX_POWER_PERCENT)
 
+    val timings = state.afreeTimings
     val bottleneck =
       when {
         !state.isAccessibilityEnabled || !state.isServiceConnected ->
-          "Activez l'accessibilité Turbautom pour exploiter l'Overdrive."
+          "Activez l'accessibilité A-Easy-Bot pour piloter AFree Shorts."
         !state.isBatteryOptimizationIgnored ->
-          "Désactivez l'optimisation batterie pour éviter les ralentissements lors des va-et-vient."
-        state.isOcrSupportedOnDevice && !state.effectiveOcrEnabled ->
-          "Activez la reconnaissance OCR + Couleur pour accélérer la détection sur Instagram."
-        recommendedMaxPower >= 150 ->
-          "Matériel optimal : vous pouvez pousser jusqu'à 150% Overdrive (vérification directe TurboAbonnés)."
+          "Désactivez l'optimisation batterie pour garder la fenêtre flottante active."
+        !state.canTakeScreenshotCapability ->
+          "La capture écran d'accessibilité est requise pour détecter le cœur orange."
         else ->
-          "Profil recommandé : ${recommendedMaxPower}% pour un équilibre optimal vitesse/stabilité."
+          "Réglage conseillé : ${recommendedMaxPower}% pour enchaîner likes et scrolls sans rater de vidéo."
       }
 
     val headline =
       when {
-        overall >= 88 -> "Capacité Maximale — Overdrive $recommendedMaxPower% prêt"
-        overall >= 70 -> "Bonne capacité — Overdrive $recommendedMaxPower% recommandé"
-        else -> "Capacité modérée — Overdrive $recommendedMaxPower% conseillé"
+        overall >= 88 -> "Optimal — AFree Auto-Like prêt jusqu'à $recommendedMaxPower%"
+        overall >= 70 -> "Fluide — Puissance conseillée $recommendedMaxPower%"
+        else -> "Modéré — Restez vers $recommendedMaxPower% pour plus de fiabilité"
       }
 
     return SystemPowerAnalysis(
       overallScorePercent = overall,
       recommendedMaxPowerPercent = recommendedMaxPower,
-      ocrMetric =
+      visionMetric =
         SystemPowerMetric(
-          id = "ocr",
-          title = "Reconnaissance OCR & Visuelle",
-          scorePercent = clampedOcrScore,
-          statusLabel = if (clampedOcrScore >= 80) "Rapide" else if (clampedOcrScore >= 60) "Bon" else "Limité",
-          detail = ocrDetail,
+          id = "vision",
+          title = "Détection cœur orange",
+          scorePercent = clampedVision,
+          statusLabel = if (clampedVision >= 80) "Rapide" else if (clampedVision >= 60) "Bon" else "Limité",
+          detail = "Vérif ${timings.postLikeVerifyDelayMs} ms • OCR ${if (state.effectiveOcrEnabled) "actif" else "off"}",
         ),
-      roundTripMetric =
+      scrollMetric =
         SystemPowerMetric(
-          id = "roundtrip",
-          title = "Va-et-vient Navigateur ↔ IG",
-          scorePercent = clampedRoundTrip,
-          statusLabel = if (clampedRoundTrip >= 80) "Fluide" else if (clampedRoundTrip >= 60) "Correct" else "Freiné",
-          detail = roundTripDetail,
+          id = "scroll",
+          title = "Fluidité du scroll Shorts",
+          scorePercent = clampedScroll,
+          statusLabel = if (clampedScroll >= 80) "Fluide" else if (clampedScroll >= 60) "Correct" else "Freiné",
+          detail = "Geste ${timings.swipeDurationMs} ms • Pause vidéo ${timings.postScrollSettleMs} ms",
         ),
       workflowMetric =
         SystemPowerMetric(
           id = "workflow",
-          title = "Démarches, Gestes & Vérif",
+          title = "Service & Anti-doublon",
           scorePercent = clampedWorkflow,
           statusLabel = if (clampedWorkflow >= 80) "Optimal" else if (clampedWorkflow >= 60) "Stable" else "Modéré",
-          detail = workflowDetail,
+          detail = "${state.cpuCores} CPU • ${state.knownLikedMemorySize} vidéos mémorisées",
         ),
       dispatchBenchmarkMicros = benchMicros,
       summaryHeadline = headline,
       bottleneckTip = bottleneck,
     )
-  }
-
-  private fun measureThreadAndTreeBenchmarkMicros(): Long {
-    val startNs = System.nanoTime()
-    var checksum = 0L
-    val sb = StringBuilder(64)
-    for (i in 0 until 250) {
-      sb.setLength(0)
-      sb.append("abonnement instagram ").append(i)
-      checksum += sb.length
-    }
-    if (checksum < 0L) return 1L
-    val elapsedMicros = ((System.nanoTime() - startNs) / 1_000L).coerceAtLeast(50L)
-    return elapsedMicros
   }
 
   private fun lerpLong(start: Long, end: Long, fraction: Float): Long {
@@ -388,7 +320,7 @@ object PowerDispatcherManager {
             }
             runnable.run()
           },
-          "turbautom-worker-${threadCounter.getAndIncrement()}",
+          "aeasybot-worker-${threadCounter.getAndIncrement()}",
         ).apply {
           isDaemon = true
           priority = if (urgent) Thread.MAX_PRIORITY else (Thread.NORM_PRIORITY + 1)

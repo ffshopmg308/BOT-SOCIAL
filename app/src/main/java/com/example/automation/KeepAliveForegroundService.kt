@@ -50,7 +50,7 @@ class KeepAliveForegroundService : Service() {
       AutomationCoordinator.setKeepAliveServiceActive(false)
       AutomationCoordinator.log(
         LogLevel.WARNING,
-        "Service arrière-plan bloqué par Android — désactivez l'optimisation batterie pour Turbautom.",
+        "Service arrière-plan bloqué par Android — désactivez l'optimisation batterie pour A-Easy-Bot.",
       )
       stopSelf()
       return
@@ -65,11 +65,7 @@ class KeepAliveForegroundService : Service() {
             stopSelf()
             return@collectLatest
           }
-          if (state.isRunning && !state.isPaused) {
-            acquireWakeLock()
-          } else {
-            releaseWakeLock()
-          }
+          if (state.isRunning && !state.isPaused) acquireWakeLock() else releaseWakeLock()
           updateNotification(state)
         }
       }
@@ -92,7 +88,6 @@ class KeepAliveForegroundService : Service() {
       stopSelf()
       return START_NOT_STICKY
     }
-
     val state = AutomationCoordinator.state.value
     if (!startForegroundCompat(buildNotification(state)) || !shouldStayActive(state)) {
       releaseWakeLock()
@@ -104,7 +99,6 @@ class KeepAliveForegroundService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    // Keep automation and accessibility floating OSD alive even if main activity is swiped from Recents
     val state = AutomationCoordinator.state.value
     if (shouldStayActive(state)) {
       startForegroundCompat(buildNotification(state))
@@ -126,8 +120,7 @@ class KeepAliveForegroundService : Service() {
   private fun ensureNotificationChannel() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val manager = getSystemService(NotificationManager::class.java) ?: return
-      val existing = manager.getNotificationChannel(CHANNEL_ID)
-      if (existing == null) {
+      if (manager.getNotificationChannel(CHANNEL_ID) == null) {
         val channel =
           NotificationChannel(
             CHANNEL_ID,
@@ -144,19 +137,14 @@ class KeepAliveForegroundService : Service() {
     }
   }
 
-  private fun startForegroundCompat(notification: Notification): Boolean {
-    return runCatching {
+  private fun startForegroundCompat(notification: Notification): Boolean =
+    runCatching {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        startForeground(
-          NOTIFICATION_ID,
-          notification,
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
       } else {
         startForeground(NOTIFICATION_ID, notification)
       }
     }.isSuccess
-  }
 
   private fun stopForegroundCompat() {
     runCatching {
@@ -181,27 +169,29 @@ class KeepAliveForegroundService : Service() {
       Intent(this, MainActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       }
-    val pendingIntentFlags =
+    val flags =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       } else {
         PendingIntent.FLAG_UPDATE_CURRENT
       }
-    val openPendingIntent = PendingIntent.getActivity(this, 1001, openAppIntent, pendingIntentFlags)
+    val openPendingIntent = PendingIntent.getActivity(this, 2001, openAppIntent, flags)
 
     val title =
       when {
         state.isRunning && !state.isPaused ->
-          "Turbautom actif • ${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
+          "A-Easy-Bot actif • ${state.likesCount} likés"
         state.isRunning && state.isPaused ->
-          "Turbautom en pause • ${state.currentCycleLoops}/${state.maxLoopsPerCycle}"
-        else -> "Turbautom prêt • Menu flottant OSD"
+          "A-Easy-Bot en pause • ${state.likesCount} likés"
+        else -> "A-Easy-Bot prêt • Fenêtre flottante"
       }
     val content =
       when {
-        state.isRunning && !state.isPaused -> state.phase.label
-        state.isRunning && state.isPaused -> "Appuyez sur ▶ dans le menu flottant pour reprendre"
-        else -> "Service maintenu en arrière-plan"
+        state.isRunning && !state.isPaused ->
+          "${state.phase.label} • ${state.alreadyLikedSkippedCount} déjà likés ignorés"
+        state.isRunning && state.isPaused ->
+          "Appuie sur Play dans la fenêtre flottante pour reprendre"
+        else -> "Ouvre AFree Shorts puis appuie sur Play"
       }
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -223,28 +213,24 @@ class KeepAliveForegroundService : Service() {
         wakeLock
           ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
-            "Turbautom:AutomationWakeLock",
+            "AEasyBot:WakeLock",
           )?.apply {
             setReferenceCounted(false)
             wakeLock = this
           }
-      if (wl != null && !wl.isHeld) {
-        wl.acquire(45L * 60L * 1000L)
-      }
+      if (wl != null && !wl.isHeld) wl.acquire(45L * 60L * 1000L)
     }
   }
 
   private fun releaseWakeLock() {
     runCatching {
-      if (wakeLock?.isHeld == true) {
-        wakeLock?.release()
-      }
+      if (wakeLock?.isHeld == true) wakeLock?.release()
     }
   }
 
   companion object {
-    private const val CHANNEL_ID = "turbautom_keepalive_channel"
-    private const val NOTIFICATION_ID = 4107
+    private const val CHANNEL_ID = "aeasybot_keepalive_channel"
+    private const val NOTIFICATION_ID = 5201
     private const val ACTION_STOP = "com.example.automation.ACTION_STOP_KEEPALIVE"
 
     fun shouldStayActive(state: AutomationState): Boolean =
@@ -255,8 +241,7 @@ class KeepAliveForegroundService : Service() {
       val appCtx = context.applicationContext
       if (shouldStayActive(state)) {
         runCatching {
-          val intent = Intent(appCtx, KeepAliveForegroundService::class.java)
-          ContextCompat.startForegroundService(appCtx, intent)
+          ContextCompat.startForegroundService(appCtx, Intent(appCtx, KeepAliveForegroundService::class.java))
         }
       } else {
         stop(appCtx)
@@ -264,10 +249,7 @@ class KeepAliveForegroundService : Service() {
     }
 
     fun stop(context: Context) {
-      val appCtx = context.applicationContext
-      runCatching {
-        appCtx.stopService(Intent(appCtx, KeepAliveForegroundService::class.java))
-      }
+      runCatching { context.applicationContext.stopService(Intent(context.applicationContext, KeepAliveForegroundService::class.java)) }
     }
   }
 }

@@ -16,19 +16,19 @@ android {
     (project.findProperty("BETA_SUFFIX") as? String ?: System.getenv("BETA_SUFFIX"))
       ?.trim()
       ?.replace("\"", "")
-      ?: "b1"
+      ?: "beta01"
 
   val appVersionName =
     (project.findProperty("APP_VERSION_NAME") as? String ?: System.getenv("APP_VERSION_NAME"))
       ?.trim()
       ?.takeIf { it.isNotEmpty() }
-      ?: "0.1.0"
+      ?: "0.0.1"
 
   val appVersionCode =
     (project.findProperty("APP_VERSION_CODE") as? String ?: System.getenv("APP_VERSION_CODE"))
       ?.trim()
       ?.toIntOrNull()
-      ?: 12
+      ?: 1
 
   val betaDisclaimerEnabled =
     (project.findProperty("BETA_DISCLAIMER_ENABLED") as? String
@@ -39,7 +39,7 @@ android {
       ?: betaSuffix.isNotEmpty()
 
   defaultConfig {
-    applicationId = "com.aistudio.turbautom.k7m9qx"
+    applicationId = "com.aistudio.aeasybot.q8r4mz"
     minSdk = 25
     targetSdk = 36
     versionCode = appVersionCode
@@ -47,11 +47,9 @@ android {
     if (betaSuffix.isNotEmpty()) {
       versionNameSuffix = "-$betaSuffix"
     }
-    // Actif (true) par défaut sur pré-release Turbautom b1+
     buildConfigField("boolean", "BETA_DISCLAIMER_ENABLED", betaDisclaimerEnabled.toString())
     buildConfigField("String", "BETA_BUILD_TAG", "\"$betaSuffix\"")
-    manifestPlaceholders["appLabel"] =
-      if (betaSuffix.isNotEmpty()) "Turbautom $betaSuffix" else "Turbautom"
+    manifestPlaceholders["appLabel"] = "A-Easy-Bot"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

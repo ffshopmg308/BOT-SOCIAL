@@ -1,4 +1,4 @@
-name: Build Turbautom Beta APK
+name: Backup PR BOT & Turbautom + Release A-Easy-Bot (Pre-release)
 
 on:
   push:
@@ -6,17 +6,56 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      force_refresh_backups:
+        description: "Forcer la mise à jour des sauvegardes PR BOT / Turbautom si elles existent déjà"
+        required: false
+        default: false
+        type: boolean
+      run_tests:
+        description: "Exécuter les tests unitaires avant de compiler A-Easy-Bot"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-turbautom-prerelease
+  group: backup-and-release-a-easy-bot
   cancel-in-progress: false
 
 jobs:
-  build:
+  backup_prbot:
+    name: "1. Sauvegarde PR BOT (pr.social)"
+    uses: ./.github/workflows/backup-prbot.yml
+    permissions:
+      contents: write
+    with:
+      force_refresh_release: ${{ inputs.force_refresh_backups == true }}
+
+  backup_b4:
+    name: "2. Sauvegarde PR BOT b4 (Sans Multi-Fenêtre)"
+    uses: ./.github/workflows/backup-b4.yml
+    permissions:
+      contents: write
+    with:
+      force_refresh_release: ${{ inputs.force_refresh_backups == true }}
+
+  backup_turbautom:
+    name: "3. Sauvegarde Turbautom (TurboAbonnés)"
+    uses: ./.github/workflows/backup-turbautom.yml
+    permissions:
+      contents: write
+    with:
+      force_refresh_release: ${{ inputs.force_refresh_backups == true }}
+
+  build_aeasybot_prerelease:
+    name: "4. Build & Pré-release A-Easy-Bot (A-E-B)"
+    needs: [backup_prbot, backup_b4, backup_turbautom]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -31,7 +70,7 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next Turbautom beta build number (b1+)
+      - name: Compute next A-Easy-Bot beta version (0.0.1-beta01+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -48,42 +87,46 @@ jobs:
               releases = []
           max_b = 0
           for r in releases:
-              if not r.get("isPrerelease"):
-                  continue
               tname = (r.get("tagName") or "").strip().lower()
               rname = (r.get("name") or "").strip().lower()
-              if not (tname.startswith("turbautom-beta-b") or "turbautom" in rname):
+              if not (tname.startswith("a-easy-bot-") or tname.startswith("a-e-b_") or "a-easy-bot" in rname):
                   continue
               for field in (tname, rname):
-                  m = re.search(r"turbautom-beta-b(\d+)|\bturbautom\s+b(\d+)", field)
+                  m = re.search(r"0\.0\.1-beta(\d+)", field)
                   if m:
-                      num = int(m.group(1) or m.group(2))
+                      num = int(m.group(1))
                       max_b = max(max_b, num)
           print(max(1, max_b + 1))
           PY
           )
-          BETA_TAG="b${NEXT_NUM}"
+          BETA_PAD=$(printf "%02d" "${NEXT_NUM}")
+          BETA_TAG="beta${BETA_PAD}"
+          VERSION_FULL="0.0.1-${BETA_TAG}"
+          echo "BETA_NUM=${NEXT_NUM}" >> "$GITHUB_ENV"
           echo "BETA_TAG=${BETA_TAG}" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=turbautom-beta-${BETA_TAG}" >> "$GITHUB_ENV"
-          echo "APK_NAME=Turbautom-${BETA_TAG}.apk" >> "$GITHUB_ENV"
-          echo "RELEASE_TITLE=Turbautom ${BETA_TAG} — Pré-release (TurboAbonnés)" >> "$GITHUB_ENV"
-          echo "Version bêta Turbautom calculée : ${BETA_TAG}"
+          echo "VERSION_FULL=${VERSION_FULL}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=a-easy-bot-${VERSION_FULL}" >> "$GITHUB_ENV"
+          echo "APK_NAME=A-E-B_${VERSION_FULL}.apk" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=A-Easy-Bot ${VERSION_FULL} — Pré-release (AFree Auto-Like)" >> "$GITHUB_ENV"
+          echo "Version pré-release A-Easy-Bot calculée : ${VERSION_FULL} -> A-E-B_${VERSION_FULL}.apk"
 
       - name: Generate release keystore
         env:
-          KEY_PASS: taskpilot_release_key_2026
+          KEY_PASS: aeasybot_release_key_2026
         run: |
           rm -f my-upload-key.jks
           keytool -genkey -v -keystore my-upload-key.jks \
             -storepass "$KEY_PASS" -alias upload -keypass "$KEY_PASS" \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Turbautom,O=Turbautom,C=FR"
+            -dname "CN=A-Easy-Bot,O=A-Easy-Bot,C=FR"
 
       - name: Run unit tests
+        if: ${{ github.event_name == 'push' || inputs.run_tests != false }}
         run: |
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest \
-            --tests "com.example.NodeCalibratorTest" \
+            --tests "com.example.AFreeLikeEngineTest" \
+            --tests "com.example.AntiDetectionEngineTest" \
             --tests "com.example.PerformanceEngineTest" \
             --tests "com.example.ExampleUnitTest" \
             --no-daemon \
@@ -92,15 +135,17 @@ jobs:
             --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
-      - name: Build Release APK (${{ env.BETA_TAG }})
+      - name: Build Release APK (${{ env.APK_NAME }})
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: taskpilot_release_key_2026
-          KEY_PASSWORD: taskpilot_release_key_2026
+          STORE_PASSWORD: aeasybot_release_key_2026
+          KEY_PASSWORD: aeasybot_release_key_2026
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
+            -PAPP_VERSION_NAME="0.0.1" \
             -PBETA_SUFFIX="${BETA_TAG}" \
+            -PAPP_VERSION_CODE="${BETA_NUM}" \
             -PBETA_DISCLAIMER_ENABLED=true \
             --no-daemon \
             --no-configuration-cache \
@@ -117,12 +162,12 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Turbautom-${{ env.BETA_TAG }}
+          name: A-E-B_${{ env.VERSION_FULL }}
           path: |
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
 
-      - name: Publish new Turbautom beta pre-release (preserve all PR BOT releases)
+      - name: Publish A-Easy-Bot pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -130,28 +175,29 @@ jobs:
           COMMIT_MSG=$(git log -1 --pretty=%s)
           APK_SHA256=$(cut -d' ' -f1 "${APK_NAME}.sha256")
 
-          cat > /tmp/beta_release_notes.md << EOF
+          cat > /tmp/aeasybot_release_notes.md << EOF
           ## ${RELEASE_TITLE}
 
-          Version **Pré-release (${BETA_TAG})** de l'application Android **Turbautom ${BETA_TAG}** dédiée à **TurboAbonnés** (\`https://app.turboabonnes.com/tasks?net=instagram\`).
-          Toutes les releases et pré-releases précédentes de **PR BOT** restent intégralement conservées.
+          Version **Pré-release (${VERSION_FULL})** de **A-Easy-Bot** dédiée à l'auto-like de vidéos **AFree Shorts** (\`com.arround.afree\`).
+          Les sauvegardes **PR BOT** (\`backup-pr-bot-latest\`), **PR BOT b4** (\`backup-b4-sans-multifenetre\`) et **Turbautom** (\`backup-turbautom-latest\`) sont vérifiées et préservées avant la publication.
 
-          ### Informations du build bêta
-          - **Build bêta** : \`${BETA_TAG}\` (nom affiché : \`Turbautom ${BETA_TAG}\`, avertissement bêta activé)
+          ### Informations du build
           - **Fichier APK** : \`${APK_NAME}\`
+          - **Version** : \`${VERSION_FULL}\` (\`com.aistudio.aeasybot.q8r4mz\`, n'écrase ni PR BOT ni Turbautom)
           - **SHA-256** : \`${APK_SHA256}\`
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
-          ### Spécificités TurboAbonnés & fonctionnalités conservées
-          - **Vérification directe ultra-rapide** : suppression de l'attente anti-« Revérifier » (TurboAbonnés accepte la validation directement).
-          - **Gestion du bandeau « Toutes les places sont prises » en haut d'écran** : comptage propre et sélection immédiate d'une autre tâche Instagram.
-          - **Support multi-navigateurs complet** : détection de tous les navigateurs installés, IG & IG Lite, 3 boutons Récents/Retour.
-          - **Filtre strict Instagram (Abonnement & J'aime)**, **Overdrive 150 %**, **Boost détection (+20 %)**, **OSD flottant** et **Popup Don Créateur (\`0345132836\` — \`ANDRIATAHINARIVELO\`)**.
+          ### Fonctionnalités principales
+          - **Auto-like Shorts AFree** : ouvre AFree automatiquement, appuie sur le cœur, vérifie qu'il devient **orange**.
+          - **Anti-double-like intelligent** : détecte si le bouton cœur est déjà **orange** (HSV) + mémorise les vidéos déjà likées (@auteur + légende).
+          - **Système anti-détection** (mode Équilibré par défaut) : swipes courbés Bézier, points de clic organiques, temps de visionnage variables, sauts aléatoires, pauses automatiques et plafond horaire réglable.
+          - **Interface claire blanc & orange** inspirée d'AFree + **fenêtre flottante (HUD)** et gestion de performance (Éco → Overdrive 150 %).
           EOF
 
+          git tag -d "${RELEASE_TAG}" >/dev/null 2>&1 || true
           gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
             --target "${GITHUB_SHA}" \
             --title "${RELEASE_TITLE}" \
-            --notes-file /tmp/beta_release_notes.md \
+            --notes-file /tmp/aeasybot_release_notes.md \
             --prerelease \
             --latest=false
