@@ -62,8 +62,8 @@ data class PerformanceProfile(
 object PerformanceEngine {
   const val MIN_POWER_PERCENT = 10
   const val STANDARD_MAX_POWER_PERCENT = 100
-  const val MAX_POWER_PERCENT = 150
-  const val DEFAULT_POWER_PERCENT = 75
+  const val MAX_POWER_PERCENT = 200
+  const val DEFAULT_POWER_PERCENT = 115
 
   fun detectDeviceHardware(context: Context): DeviceHardwareProfile {
     val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
@@ -100,7 +100,8 @@ object PerformanceEngine {
 
     val baseModeLabel =
       when {
-        p >= 135 -> "Overdrive Max (+${p - 100}%)"
+        p >= 175 -> "Ultra x2 (+${p - 100}%)"
+        p >= 135 -> "Overdrive (+${p - 100}%)"
         p > 100 -> "Turbo (+${p - 100}%)"
         p >= 85 -> "Rapide"
         p >= 55 -> "Équilibré"
@@ -111,53 +112,53 @@ object PerformanceEngine {
     val fastCurve = t * t
     val boostFactor = if (fastDetectionBoost) 0.80f else 1.0f
 
-    val baseLoopFloor = lerpLong(130L, 10L, t)
+    val baseLoopFloor = lerpLong(110L, 8L, t)
     val loopFloorDelayMs =
-      if (overdriveRatio > 0f) lerpLong(baseLoopFloor, 4L, overdriveRatio) else baseLoopFloor
+      if (overdriveRatio > 0f) lerpLong(baseLoopFloor, 2L, overdriveRatio) else baseLoopFloor
 
     val stepPollIntervalMs =
-      ((if (overdriveRatio > 0f) lerpLong(45L, 18L, overdriveRatio) else lerpLong(540L, 45L, t)) * boostFactor)
-        .roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 14L else 36L)
+      ((if (overdriveRatio > 0f) lerpLong(38L, 12L, overdriveRatio) else lerpLong(420L, 38L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 9L else 28L)
 
     val sameActionDebounceMs =
-      ((if (overdriveRatio > 0f) lerpLong(180L, 95L, overdriveRatio) else lerpLong(720L, 180L, t)) * boostFactor)
-        .roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 76L else 144L)
+      ((if (overdriveRatio > 0f) lerpLong(140L, 65L, overdriveRatio) else lerpLong(580L, 140L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(if (overdriveRatio > 0f) 52L else 112L)
 
     val stepTransitionDelayMs =
-      if (p >= 95) 0L else (lerpLong(420L, 12L, fastCurve) * boostFactor).roundToLong().coerceAtLeast(0L)
+      if (p >= 95) 0L else (lerpLong(320L, 10L, fastCurve) * boostFactor).roundToLong().coerceAtLeast(0L)
 
     val ocrThrottleMs =
-      ((if (overdriveRatio > 0f) lerpLong(140L, 65L, overdriveRatio) else lerpLong(820L, 140L, t)) * boostFactor)
-        .roundToLong().coerceAtLeast(48L)
+      ((if (overdriveRatio > 0f) lerpLong(110L, 42L, overdriveRatio) else lerpLong(680L, 110L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(32L)
 
     val tapGestureDurationMs =
-      if (overdriveRatio > 0f) lerpLong(24L, 12L, overdriveRatio) else lerpLong(55L, 24L, t)
+      if (overdriveRatio > 0f) lerpLong(20L, 10L, overdriveRatio) else lerpLong(46L, 20L, t)
 
     val recentsPollMs =
-      ((if (overdriveRatio > 0f) lerpLong(40L, 20L, overdriveRatio) else lerpLong(260L, 40L, t)) * boostFactor)
-        .roundToLong().coerceAtLeast(16L)
+      ((if (overdriveRatio > 0f) lerpLong(32L, 14L, overdriveRatio) else lerpLong(210L, 32L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(12L)
 
     val returnSettlementMs =
-      ((if (overdriveRatio > 0f) lerpLong(65L, 30L, overdriveRatio) else lerpLong(300L, 65L, t)) * boostFactor)
-        .roundToLong().coerceAtLeast(24L)
+      ((if (overdriveRatio > 0f) lerpLong(48L, 20L, overdriveRatio) else lerpLong(240L, 48L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(16L)
 
     val postVerifyFollowDelayMs =
-      ((if (overdriveRatio > 0f) lerpLong(20L, 6L, overdriveRatio) else lerpLong(120L, 20L, t)) * boostFactor)
-        .roundToLong().coerceAtLeast(4L)
+      ((if (overdriveRatio > 0f) lerpLong(16L, 4L, overdriveRatio) else lerpLong(95L, 16L, t)) * boostFactor)
+        .roundToLong().coerceAtLeast(3L)
 
     val humanJitterMaxMs =
-      if (overdriveRatio > 0f) lerpLong(30L, 8L, overdriveRatio) else lerpLong(240L, 30L, t)
+      if (overdriveRatio > 0f) lerpLong(22L, 4L, overdriveRatio) else lerpLong(160L, 22L, t)
 
-    val pixelScanStridePx = if (p >= 70 || fastDetectionBoost) 2 else 3
+    val pixelScanStridePx = if (p >= 60 || fastDetectionBoost) 2 else 3
     val standardMaxWorkers = (cpuCores / 2).coerceIn(2, 4)
-    val overdriveMaxWorkers = ((cpuCores / 2) + 2).coerceIn(2, 6)
+    val overdriveMaxWorkers = ((cpuCores * 3) / 4).coerceIn(3, 8)
     val workerThreads =
       when {
         p > 100 -> lerpLong(standardMaxWorkers.toLong(), overdriveMaxWorkers.toLong(), overdriveRatio).toInt()
         p >= 85 -> standardMaxWorkers
         p >= 55 -> maxOf(2, standardMaxWorkers - 1)
         else -> 1
-      }.coerceIn(1, cpuCores.coerceAtLeast(1).coerceAtMost(6))
+      }.coerceIn(1, cpuCores.coerceAtLeast(1).coerceAtMost(8))
 
     return PerformanceProfile(
       powerPercent = p,
@@ -221,11 +222,11 @@ object PerformanceEngine {
     val overall = ((clampedVision + clampedScroll + clampedWorkflow) / 3f).roundToInt().coerceIn(25, 100)
     val recommendedMaxPower =
       when {
-        state.isLowRamDevice || state.cpuCores <= 2 -> 100
-        !state.isBatteryOptimizationIgnored && state.cpuCores < 6 -> 120
-        state.cpuCores >= 6 && !state.isLowRamDevice && (state.totalRamGb == 0.0 || state.totalRamGb >= 3.5) -> 140
-        state.cpuCores >= 4 -> 125
-        else -> 110
+        state.isLowRamDevice || state.cpuCores <= 2 -> 125
+        !state.isBatteryOptimizationIgnored && state.cpuCores < 6 -> 150
+        state.cpuCores >= 6 && !state.isLowRamDevice && (state.totalRamGb == 0.0 || state.totalRamGb >= 3.5) -> 185
+        state.cpuCores >= 4 -> 160
+        else -> 140
       }.coerceIn(STANDARD_MAX_POWER_PERCENT, MAX_POWER_PERCENT)
 
     val timings = state.afreeTimings
@@ -306,7 +307,7 @@ object PowerDispatcherManager {
     val previous = executor
     val threadCounter = AtomicInteger(1)
     val urgent = profile.useUrgentThreadPriority
-    val count = profile.workerThreads.coerceIn(1, 6)
+    val count = profile.workerThreads.coerceIn(1, 8)
 
     val newExecutor =
       Executors.newFixedThreadPool(count) { runnable ->

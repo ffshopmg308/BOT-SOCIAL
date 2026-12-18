@@ -15,7 +15,7 @@ class PerformanceEngineTest {
 
     assertEquals(100, profile.powerPercent)
     assertEquals(0L, profile.stepTransitionDelayMs)
-    assertEquals(10L, profile.loopFloorDelayMs)
+    assertEquals(8L, profile.loopFloorDelayMs)
     assertEquals(2, profile.pixelScanStridePx)
     assertEquals(4, profile.workerThreads)
     assertTrue(profile.useUrgentThreadPriority)
@@ -117,11 +117,11 @@ class PerformanceEngineTest {
     val highAnalysis = PerformanceEngine.analyzeSystemPower(highSpecState, measureBenchmark = true)
     val lowAnalysis = PerformanceEngine.analyzeSystemPower(lowSpecState, measureBenchmark = false)
 
-    assertTrue(highAnalysis.recommendedMaxPowerPercent >= 140)
+    assertTrue(highAnalysis.recommendedMaxPowerPercent >= 180)
     assertTrue(highAnalysis.overallScorePercent > lowAnalysis.overallScorePercent)
     assertTrue(highAnalysis.visionMetric.scorePercent > lowAnalysis.visionMetric.scorePercent)
     assertTrue(highAnalysis.scrollMetric.scorePercent > lowAnalysis.scrollMetric.scorePercent)
     assertTrue(highAnalysis.workflowMetric.scorePercent > lowAnalysis.workflowMetric.scorePercent)
-    assertTrue(lowAnalysis.recommendedMaxPowerPercent <= 100)
+    assertTrue(lowAnalysis.recommendedMaxPowerPercent <= 125)
   }
 }

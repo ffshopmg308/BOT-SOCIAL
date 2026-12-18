@@ -19,7 +19,7 @@ class ExampleUnitTest {
     assertEquals(BuildConfig.BETA_BUILD_TAG.isNotEmpty(), AutomationConfig.IS_BETA_RELEASE)
     assertTrue(AutomationConfig.appDisplayTitle().startsWith("A-Easy-Bot"))
     assertEquals("com.arround.afree", AutomationConfig.AFREE_DEFAULT_PACKAGE)
-    assertEquals(75, PerformanceEngine.DEFAULT_POWER_PERCENT)
+    assertEquals(115, PerformanceEngine.DEFAULT_POWER_PERCENT)
   }
 
   @Test

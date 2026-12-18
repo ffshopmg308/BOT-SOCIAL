@@ -52,9 +52,10 @@ object AFreeLikeEngine {
   // HSV thresholds tuned specifically for AFree's solid orange liked button (#FF7A00 range)
   const val ORANGE_HUE_MIN = 14f
   const val ORANGE_HUE_MAX = 44f
-  const val ORANGE_MIN_SAT = 0.52f
-  const val ORANGE_MIN_VAL = 0.58f
-  const val LIKED_ORANGE_RATIO_THRESHOLD = 0.28f
+  const val ORANGE_MIN_SAT = 0.54f
+  const val ORANGE_MIN_VAL = 0.60f
+  const val LIKED_ORANGE_RATIO_THRESHOLD = 0.48f
+  const val LIKED_INNER_WHITE_RATIO_THRESHOLD = 0.16f
 
   fun computeTimings(
     profile: PerformanceProfile,
@@ -63,14 +64,15 @@ object AFreeLikeEngine {
     val p = profile.powerPercent.coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT)
     val t = ((p - PerformanceEngine.MIN_POWER_PERCENT).toFloat() /
       (PerformanceEngine.MAX_POWER_PERCENT - PerformanceEngine.MIN_POWER_PERCENT).toFloat()).coerceIn(0f, 1f)
-    val boost = if (profile.fastDetectionBoost) 0.82f else 1.0f
+    val boost = if (profile.fastDetectionBoost) 0.80f else 1.0f
 
-    val settle = (lerp(1_350L, 380L, t) * boost).roundToLong().coerceAtLeast(320L)
-    val verify = (lerp(720L, 260L, t) * boost).roundToLong().coerceAtLeast(220L)
-    val swipe = lerp(420L, 175L, t).coerceAtLeast(150L)
-    val poll = (lerp(420L, 120L, t) * boost).roundToLong().coerceAtLeast(100L)
-    val retry = (lerp(560L, 220L, t) * boost).roundToLong().coerceAtLeast(180L)
-    val jitter = if (humanModeEnabled) lerp(260L, 45L, t) else 0L
+    // Roughly x2 faster overall compared to v0.0.1-beta01, scaling up to 200% Ultra x2
+    val settle = (lerp(720L, 140L, t) * boost).roundToLong().coerceAtLeast(110L)
+    val verify = (lerp(420L, 105L, t) * boost).roundToLong().coerceAtLeast(85L)
+    val swipe = (lerp(280L, 105L, t) * boost).roundToLong().coerceAtLeast(90L)
+    val poll = (lerp(260L, 60L, t) * boost).roundToLong().coerceAtLeast(45L)
+    val retry = (lerp(320L, 95L, t) * boost).roundToLong().coerceAtLeast(80L)
+    val jitter = if (humanModeEnabled) lerp(110L, 15L, t) else 0L
 
     return AFreeTimings(
       postScrollSettleMs = settle,
@@ -154,7 +156,7 @@ object AFreeLikeEngine {
     var white = 0
     var dark = 0
 
-    // Sample 2 concentric rings (inner 0.56r & outer 0.80r) around the circle background
+    // Sample 3 concentric outer rings around the circle background (ignoring the center heart)
     val radii = floatArrayOf(0.56f, 0.72f, 0.86f)
     val angles = 16
     for (rFactor in radii) {
@@ -179,13 +181,35 @@ object AFreeLikeEngine {
       return HeartColorAnalysis(HeartColorStatus.UNKNOWN, 0f, 0f, 0f, 0, centerX, centerY)
     }
 
+    // Verify inner heart icon contains bright white pixels so random orange video backgrounds
+    // never masquerade as a liked orange button.
+    var innerTotal = 0
+    var innerWhite = 0
+    val innerRadius = (buttonRadiusPx * 0.28f).coerceAtLeast(4f)
+    val innerSamples = 12
+    for (i in 0 until innerSamples) {
+      val theta = (2.0 * Math.PI * i) / innerSamples
+      val px = (centerX + innerRadius * cos(theta)).roundToInt()
+      val py = (centerY + innerRadius * sin(theta)).roundToInt()
+      if (px in 0 until width && py in 0 until height) {
+        innerTotal++
+        if (isWhitePixel(pixelReader(px, py))) innerWhite++
+      }
+    }
+    if (centerX in 0 until width && centerY in 0 until height) {
+      innerTotal++
+      if (isWhitePixel(pixelReader(centerX, centerY))) innerWhite++
+    }
+    val innerWhiteRatio = if (innerTotal > 0) innerWhite.toFloat() / innerTotal else 0f
+
     val orangeRatio = orange.toFloat() / total
     val whiteRatio = white.toFloat() / total
     val darkRatio = dark.toFloat() / total
 
     val status =
       when {
-        orangeRatio >= LIKED_ORANGE_RATIO_THRESHOLD -> HeartColorStatus.LIKED_ORANGE
+        orangeRatio >= LIKED_ORANGE_RATIO_THRESHOLD &&
+          innerWhiteRatio >= LIKED_INNER_WHITE_RATIO_THRESHOLD -> HeartColorStatus.LIKED_ORANGE
         darkRatio >= 0.30f -> HeartColorStatus.UNLIKED_DARK
         else -> HeartColorStatus.UNKNOWN
       }
@@ -202,8 +226,8 @@ object AFreeLikeEngine {
   }
 
   /**
-   * Checks the calibrated position first, then searches slightly up/down along the right rail
-   * in case different screen aspect ratios or navigation bars shift the Like circle by a few percent.
+   * Checks the calibrated position first, then searches only ±1.5% vertically so it NEVER
+   * accidentally latches onto a departing orange heart sliding away during a scroll animation.
    */
   fun analyzeHeartAroundCalibrated(
     screenWidth: Int,
@@ -217,19 +241,18 @@ object AFreeLikeEngine {
     val buttonRadius = (screenWidth * 0.056f).roundToInt().coerceIn(22, 92)
 
     val primary = analyzeHeartRing(cx, baseCy, buttonRadius, screenWidth, screenHeight, pixelReader)
-    if (primary.status == HeartColorStatus.LIKED_ORANGE) {
+    if (primary.status == HeartColorStatus.LIKED_ORANGE || primary.status == HeartColorStatus.UNLIKED_DARK) {
       return primary
     }
 
-    val offsets = intArrayOf(
-      -(screenHeight * 0.03f).roundToInt(),
-      (screenHeight * 0.03f).roundToInt(),
-      -(screenHeight * 0.06f).roundToInt(),
-      (screenHeight * 0.06f).roundToInt(),
+    // Only check tiny ±1.5% offsets when the primary spot is UNKNOWN (e.g. slight nav bar height diff)
+    val tinyOffsets = intArrayOf(
+      -(screenHeight * 0.015f).roundToInt(),
+      (screenHeight * 0.015f).roundToInt(),
     )
 
     var bestOrange = primary
-    for (dy in offsets) {
+    for (dy in tinyOffsets) {
       val candidateY = (baseCy + dy).coerceIn(buttonRadius, screenHeight - buttonRadius)
       val sample = analyzeHeartRing(cx, candidateY, buttonRadius, screenWidth, screenHeight, pixelReader)
       if (sample.orangeRatio > bestOrange.orangeRatio) {
@@ -240,7 +263,7 @@ object AFreeLikeEngine {
       }
     }
 
-    return if (bestOrange.orangeRatio >= LIKED_ORANGE_RATIO_THRESHOLD) bestOrange else primary
+    return if (bestOrange.status == HeartColorStatus.LIKED_ORANGE) bestOrange else primary
   }
 
   /**
@@ -352,10 +375,10 @@ object AFreeLikeEngine {
         caption == null &&
         clean.length >= 4 &&
         !clean.all { it.isDigit() || it == '.' || it == ',' || it == 'K' || it == 'k' || it == 'M' || it == ' ' } &&
-        lower !in setOf("shorts", "vidéos", "videos", "chaînes", "chaines", "afree", "video sans titre", "vidéo sans titre")
+        lower !in setOf("shorts", "vidéos", "videos", "chaînes", "chaines", "afree", "video sans titre", "vidéo sans titre", "untitled video")
       ) {
         caption = normalizeSignaturePart(clean)
-      } else if (caption == null && (lower == "video sans titre" || lower == "vidéo sans titre")) {
+      } else if (caption == null && (lower == "video sans titre" || lower == "vidéo sans titre" || lower == "untitled video")) {
         caption = "sans_titre"
       }
     }
@@ -372,6 +395,15 @@ object AFreeLikeEngine {
       .replace(Regex("\\s+"), " ")
       .take(48)
 
+  fun isSpecificSignature(signature: String?): Boolean {
+    if (signature.isNullOrBlank()) return false
+    // Do not skip purely on "@creator" or "@creator|sans_titre" because the same creator
+    // often posts multiple distinct Shorts with identical default titles ("Untitled video").
+    if (!signature.contains("|")) return false
+    val caption = signature.substringAfter("|").trim()
+    return caption.length >= 5 && caption != "sans_titre"
+  }
+
   fun shouldSkipBecauseAlreadyLiked(
     colorStatus: HeartColorStatus,
     nodeAlreadyLiked: Boolean,
@@ -380,7 +412,7 @@ object AFreeLikeEngine {
   ): Boolean {
     if (colorStatus == HeartColorStatus.LIKED_ORANGE) return true
     if (nodeAlreadyLiked) return true
-    if (videoSignature != null && recentLiked.contains(videoSignature)) return true
+    if (isSpecificSignature(videoSignature) && recentLiked.contains(videoSignature!!)) return true
     return false
   }
 

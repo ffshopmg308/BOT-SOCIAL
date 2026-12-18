@@ -351,7 +351,7 @@ class TaskPilotAccessibilityService :
         videoSignature != null &&
         AutomationCoordinator.recentVideoMemory.contains(videoSignature)
 
-    val shouldSkip =
+    val shouldSkipByColorOrMemory =
       AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(
         colorStatus = colorStatus,
         nodeAlreadyLiked = nodeAlreadyLiked,
@@ -359,12 +359,41 @@ class TaskPilotAccessibilityService :
         recentLiked = AutomationCoordinator.recentVideoMemory,
       )
 
+    // Guard against mid-scroll false positives: if the frame looked orange right after scrolling,
+    // wait ~95ms for the scroll animation to settle and re-sample strictly at the heart center.
+    var confirmedColorStatus = colorStatus
+    var confirmedOrangeRatio = orangeRatio
+    val shouldSkip =
+      if (
+        shouldSkipByColorOrMemory &&
+        colorStatus == HeartColorStatus.LIKED_ORANGE &&
+        !nodeAlreadyLiked &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        state.canTakeScreenshotCapability
+      ) {
+        delay(95L)
+        val recheck = confirmHeartStillOrange(state, targetTapX, targetTapY, screenW, screenH)
+        if (recheck != null) {
+          confirmedColorStatus = recheck.status
+          confirmedOrangeRatio = recheck.orangeRatio
+          AutomationCoordinator.updateHeartObservation(recheck.status, recheck.orangeRatio, videoSignature)
+        }
+        AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(
+          colorStatus = confirmedColorStatus,
+          nodeAlreadyLiked = nodeAlreadyLiked,
+          videoSignature = if (state.antiDuplicateEnabled) videoSignature else null,
+          recentLiked = AutomationCoordinator.recentVideoMemory,
+        )
+      } else {
+        shouldSkipByColorOrMemory
+      }
+
     if (shouldSkip) {
       AutomationCoordinator.updatePhase(AutomationPhase.SKIPPING_ALREADY_LIKED)
       AutomationCoordinator.recordAlreadyLikedSkip(videoSignature)
       val reason =
         when {
-          colorStatus == HeartColorStatus.LIKED_ORANGE -> "cœur déjà orange (${(orangeRatio * 100).toInt()}%)"
+          confirmedColorStatus == HeartColorStatus.LIKED_ORANGE -> "cœur déjà orange (${(confirmedOrangeRatio * 100).toInt()}%)"
           alreadyLikedByMemory -> "vidéo déjà vue/likée"
           else -> "état déjà liké"
         }
@@ -505,6 +534,34 @@ class TaskPilotAccessibilityService :
     }
   }
 
+  private suspend fun confirmHeartStillOrange(
+    state: AutomationState,
+    tapX: Int,
+    tapY: Int,
+    screenW: Int,
+    screenH: Int,
+  ): HeartColorAnalysis? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    val bmp = ocrHelper.captureScreenBitmap(this) { errCode -> logScreenshotError(errCode) } ?: return null
+    return try {
+      val xRatio = (tapX.toFloat() / screenW.coerceAtLeast(1)).coerceIn(0.75f, 0.96f)
+      val yRatio = (tapY.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.28f, 0.78f)
+      val cx = (bmp.width * xRatio).roundToInt()
+      val cy = (bmp.height * yRatio).roundToInt()
+      val r = (bmp.width * 0.056f).roundToInt().coerceIn(22, 92)
+      AFreeLikeEngine.analyzeHeartRing(
+        centerX = cx,
+        centerY = cy,
+        buttonRadiusPx = r,
+        width = bmp.width,
+        height = bmp.height,
+        pixelReader = { x, y -> bmp.getPixel(x, y) },
+      )
+    } finally {
+      if (!bmp.isRecycled) bmp.recycle()
+    }
+  }
+
   private suspend fun performLikeTap(
     node: UiNodeSnapshot?,
     x: Int,
@@ -600,7 +657,7 @@ class TaskPilotAccessibilityService :
         moveTo(plan.startX, plan.startY)
         quadTo(plan.controlX, plan.controlY, plan.endX, plan.endY)
       }
-      val stroke = GestureDescription.StrokeDescription(path, 0L, plan.durationMs.coerceIn(140L, 760L))
+      val stroke = GestureDescription.StrokeDescription(path, 0L, plan.durationMs.coerceIn(90L, 760L))
       val gesture = GestureDescription.Builder().addStroke(stroke).build()
       val accepted =
         runCatching {

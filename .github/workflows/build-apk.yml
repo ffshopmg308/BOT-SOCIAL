@@ -191,7 +191,7 @@ jobs:
           - **Auto-like Shorts AFree** : ouvre AFree automatiquement, appuie sur le cœur, vérifie qu'il devient **orange**.
           - **Anti-double-like intelligent** : détecte si le bouton cœur est déjà **orange** (HSV) + mémorise les vidéos déjà likées (@auteur + légende).
           - **Système anti-détection** (mode Équilibré par défaut) : swipes courbés Bézier, points de clic organiques, temps de visionnage variables, sauts aléatoires, pauses automatiques et plafond horaire réglable.
-          - **Interface claire blanc & orange** inspirée d'AFree + **fenêtre flottante (HUD)** et gestion de performance (Éco → Overdrive 150 %).
+          - **Interface claire blanc & orange** inspirée d'AFree + **fenêtre flottante (HUD)** et gestion de performance jusqu'à **200 % (mode x2)**.
           EOF
 
           git tag -d "${RELEASE_TAG}" >/dev/null 2>&1 || true

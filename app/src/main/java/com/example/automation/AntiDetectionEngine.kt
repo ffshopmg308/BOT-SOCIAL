@@ -20,10 +20,10 @@ data class AntiDetectionConfig(
   val level: AntiDetectionLevel = AntiDetectionLevel.BALANCED,
   val organicGestures: Boolean = true,
   val naturalWatchTime: Boolean = true,
-  val randomSkipEnabled: Boolean = true,
+  val randomSkipEnabled: Boolean = false,
   val autoRestBreaks: Boolean = true,
   val hourlyLikeCapEnabled: Boolean = true,
-  val maxLikesPerHour: Int = 120,
+  val maxLikesPerHour: Int = 200,
 ) {
   val effectiveLevel: AntiDetectionLevel
     get() = if (enabled) level else AntiDetectionLevel.OFF
@@ -76,9 +76,9 @@ object AntiDetectionEngine {
   fun defaultMaxLikesForLevel(level: AntiDetectionLevel): Int =
     when (level) {
       AntiDetectionLevel.OFF -> 0
-      AntiDetectionLevel.LIGHT -> 220
-      AntiDetectionLevel.BALANCED -> 120
-      AntiDetectionLevel.STEALTH -> 70
+      AntiDetectionLevel.LIGHT -> 300
+      AntiDetectionLevel.BALANCED -> 200
+      AntiDetectionLevel.STEALTH -> 90
     }
 
   fun presetConfig(level: AntiDetectionLevel): AntiDetectionConfig =
@@ -92,7 +92,7 @@ object AntiDetectionEngine {
           randomSkipEnabled = false,
           autoRestBreaks = false,
           hourlyLikeCapEnabled = false,
-          maxLikesPerHour = 180,
+          maxLikesPerHour = 240,
         )
       AntiDetectionLevel.LIGHT ->
         AntiDetectionConfig(
@@ -103,7 +103,7 @@ object AntiDetectionEngine {
           randomSkipEnabled = false,
           autoRestBreaks = true,
           hourlyLikeCapEnabled = true,
-          maxLikesPerHour = 220,
+          maxLikesPerHour = 300,
         )
       AntiDetectionLevel.BALANCED ->
         AntiDetectionConfig(
@@ -111,10 +111,10 @@ object AntiDetectionEngine {
           level = AntiDetectionLevel.BALANCED,
           organicGestures = true,
           naturalWatchTime = true,
-          randomSkipEnabled = true,
+          randomSkipEnabled = false,
           autoRestBreaks = true,
           hourlyLikeCapEnabled = true,
-          maxLikesPerHour = 120,
+          maxLikesPerHour = 200,
         )
       AntiDetectionLevel.STEALTH ->
         AntiDetectionConfig(
@@ -125,7 +125,7 @@ object AntiDetectionEngine {
           randomSkipEnabled = true,
           autoRestBreaks = true,
           hourlyLikeCapEnabled = true,
-          maxLikesPerHour = 70,
+          maxLikesPerHour = 90,
         )
     }
 
@@ -238,7 +238,7 @@ object AntiDetectionEngine {
     val arcOffset = nextCenteredFactor(random) * arcSpread
     val controlX = (midX + arcOffset).coerceIn(screenW * 0.12f, screenW * 0.85f)
     val controlY = ((startY + endY) * 0.5f) + nextCenteredFactor(random) * (screenH * 0.04f)
-    val dur = (baseDurationMs * durationMult).roundToLong().coerceIn(155L, 760L)
+    val dur = (baseDurationMs * durationMult).roundToLong().coerceIn(95L, 680L)
 
     return CurvedSwipePlan(
       startX = startX,
@@ -262,20 +262,20 @@ object AntiDetectionEngine {
   ): Long {
     val lvl = config.effectiveLevel
     if (lvl == AntiDetectionLevel.OFF || !config.naturalWatchTime) {
-      return baseSettleMs.coerceAtLeast(250L)
+      return baseSettleMs.coerceAtLeast(110L)
     }
     val (extraMin, extraMax, lingerChance, lingerMax) =
       when (lvl) {
-        AntiDetectionLevel.LIGHT -> Quad(180L, 620L, 0.08f, 1_400L)
-        AntiDetectionLevel.BALANCED -> Quad(450L, 1_450L, 0.15f, 3_100L)
-        AntiDetectionLevel.STEALTH -> Quad(950L, 2_700L, 0.22f, 5_400L)
+        AntiDetectionLevel.LIGHT -> Quad(40L, 160L, 0.04f, 380L)
+        AntiDetectionLevel.BALANCED -> Quad(110L, 380L, 0.08f, 820L)
+        AntiDetectionLevel.STEALTH -> Quad(420L, 1_150L, 0.16f, 2_400L)
         AntiDetectionLevel.OFF -> Quad(0L, 0L, 0f, 0L)
       }
     var delay = baseSettleMs + random.nextLong(extraMin, extraMax + 1L)
     if (random.nextFloat() < lingerChance) {
       delay += random.nextLong(extraMax / 2L, lingerMax + 1L)
     }
-    return delay.coerceAtLeast(300L)
+    return delay.coerceAtLeast(140L)
   }
 
   fun computePreLikePauseMs(
@@ -285,9 +285,9 @@ object AntiDetectionEngine {
     val lvl = config.effectiveLevel
     if (lvl == AntiDetectionLevel.OFF || !config.naturalWatchTime) return 0L
     return when (lvl) {
-      AntiDetectionLevel.LIGHT -> random.nextLong(90L, 280L)
-      AntiDetectionLevel.BALANCED -> random.nextLong(190L, 580L)
-      AntiDetectionLevel.STEALTH -> random.nextLong(380L, 1_100L)
+      AntiDetectionLevel.LIGHT -> random.nextLong(35L, 95L)
+      AntiDetectionLevel.BALANCED -> random.nextLong(70L, 190L)
+      AntiDetectionLevel.STEALTH -> random.nextLong(220L, 620L)
       AntiDetectionLevel.OFF -> 0L
     }
   }
@@ -296,9 +296,9 @@ object AntiDetectionEngine {
     val lvl = config.effectiveLevel
     if (lvl == AntiDetectionLevel.OFF || !config.randomSkipEnabled) return 0f
     return when (lvl) {
-      AntiDetectionLevel.LIGHT -> 0.04f
-      AntiDetectionLevel.BALANCED -> 0.10f
-      AntiDetectionLevel.STEALTH -> 0.18f
+      AntiDetectionLevel.LIGHT -> 0.03f
+      AntiDetectionLevel.BALANCED -> 0.06f
+      AntiDetectionLevel.STEALTH -> 0.12f
       AntiDetectionLevel.OFF -> 0f
     }
   }

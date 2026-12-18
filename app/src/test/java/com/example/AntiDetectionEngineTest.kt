@@ -67,7 +67,7 @@ class AntiDetectionEngineTest {
       assertTrue(swipe.startY > swipe.endY)
       assertTrue(swipe.startX in 180f..900f)
       assertTrue(swipe.endX in 180f..900f)
-      assertTrue(swipe.durationMs in 155L..760L)
+      assertTrue(swipe.durationMs in 95L..680L)
       val midX = (swipe.startX + swipe.endX) * 0.5f
       if (abs(swipe.controlX - midX) > 2f) sawCurve = true
     }
@@ -83,9 +83,14 @@ class AntiDetectionEngineTest {
     assertFalse(AntiDetectionEngine.shouldSkipVideoNaturally(off, Random(7)))
 
     val balanced = AntiDetectionEngine.presetConfig(AntiDetectionLevel.BALANCED)
+    assertFalse(balanced.randomSkipEnabled)
+    assertEquals(0f, AntiDetectionEngine.skipProbability(balanced), 0.0001f)
     assertTrue(AntiDetectionEngine.computeWatchDelayMs(500L, balanced, Random(7)) > 500L)
-    assertTrue(AntiDetectionEngine.computePreLikePauseMs(balanced, Random(7)) >= 190L)
-    assertTrue(AntiDetectionEngine.skipProbability(balanced) > 0f)
+    assertTrue(AntiDetectionEngine.computePreLikePauseMs(balanced, Random(7)) >= 70L)
+
+    val stealth = AntiDetectionEngine.presetConfig(AntiDetectionLevel.STEALTH)
+    assertTrue(stealth.randomSkipEnabled)
+    assertTrue(AntiDetectionEngine.skipProbability(stealth) > 0f)
   }
 
   @Test

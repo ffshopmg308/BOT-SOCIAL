@@ -93,11 +93,11 @@ class AutomationRepository(private val context: Context) {
               }.getOrDefault(AntiDetectionLevel.BALANCED),
             organicGestures = prefs[Keys.AD_ORGANIC_GESTURES] ?: true,
             naturalWatchTime = prefs[Keys.AD_NATURAL_WATCH] ?: true,
-            randomSkipEnabled = prefs[Keys.AD_RANDOM_SKIP] ?: true,
+            randomSkipEnabled = prefs[Keys.AD_RANDOM_SKIP] ?: false,
             autoRestBreaks = prefs[Keys.AD_AUTO_REST] ?: true,
             hourlyLikeCapEnabled = prefs[Keys.AD_HOURLY_CAP_ENABLED] ?: true,
             maxLikesPerHour =
-              (prefs[Keys.AD_MAX_LIKES_PER_HOUR] ?: 120)
+              (prefs[Keys.AD_MAX_LIKES_PER_HOUR] ?: 200)
                 .coerceIn(AntiDetectionEngine.MIN_HOURLY_CAP, AntiDetectionEngine.MAX_HOURLY_CAP),
           ),
         powerLevelPercent =

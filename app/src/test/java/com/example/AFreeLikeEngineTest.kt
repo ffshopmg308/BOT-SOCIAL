@@ -90,21 +90,55 @@ class AFreeLikeEngineTest {
   }
 
   @Test
-  fun analyzeHeartAroundCalibrated_findsOrangeButtonShiftedVertically() {
+  fun analyzeHeartAroundCalibrated_ignoresDepartingOrangeHeartAt6PercentAndAcceptsSmallShift() {
     val w = 1080
     val h = 2400
     val cx = (w * AFreeLikeEngine.DEFAULT_LIKE_X_RATIO).toInt()
-    val shiftedCy = (h * (AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO + 0.03f)).toInt()
+    val cy = (h * AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO).toInt()
     val r = (w * 0.056f).toInt()
 
-    val result = AFreeLikeEngine.analyzeHeartAroundCalibrated(
+    // Pure orange background without white heart center MUST NOT be detected as liked
+    val pureOrangePatch = AFreeLikeEngine.analyzeHeartRing(
+      centerX = cx,
+      centerY = cy,
+      buttonRadiusPx = r,
+      width = w,
+      height = h,
+      pixelReader = { _, _ -> rgb(255, 122, 0) },
+    )
+    assertTrue(pureOrangePatch.status != HeartColorStatus.LIKED_ORANGE)
+
+    // Departing orange heart shifted 6% upward during scroll MUST NOT hijack dark unliked heart at center
+    val departingCy = (h * (AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO - 0.06f)).toInt()
+    val unlikedAtCenter = AFreeLikeEngine.analyzeHeartAroundCalibrated(
       screenWidth = w,
       screenHeight = h,
       calibratedXRatio = AFreeLikeEngine.DEFAULT_LIKE_X_RATIO,
       calibratedYRatio = AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO,
-      pixelReader = buttonPixelReader(cx, shiftedCy, r, rgb(255, 122, 0), rgb(55, 60, 68)),
+      pixelReader = { x, y ->
+        val dOld = hypot((x - cx).toDouble(), (y - departingCy).toDouble())
+        val dCur = hypot((x - cx).toDouble(), (y - cy).toDouble())
+        when {
+          dCur <= r * 0.36 -> rgb(255, 255, 255)
+          dCur <= r -> rgb(32, 34, 40)
+          dOld <= r * 0.36 -> rgb(255, 255, 255)
+          dOld <= r -> rgb(255, 122, 0)
+          else -> rgb(14, 16, 20)
+        }
+      },
     )
-    assertEquals(HeartColorStatus.LIKED_ORANGE, result.status)
+    assertEquals(HeartColorStatus.UNLIKED_DARK, unlikedAtCenter.status)
+
+    // Tiny ±1.5% vertical shift on a non-dark unknown center still finds the real liked orange heart
+    val smallShiftCy = (h * (AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO + 0.015f)).toInt()
+    val smallShift = AFreeLikeEngine.analyzeHeartAroundCalibrated(
+      screenWidth = w,
+      screenHeight = h,
+      calibratedXRatio = AFreeLikeEngine.DEFAULT_LIKE_X_RATIO,
+      calibratedYRatio = AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO,
+      pixelReader = buttonPixelReader(cx, smallShiftCy, r, rgb(255, 122, 0), rgb(210, 215, 220)),
+    )
+    assertEquals(HeartColorStatus.LIKED_ORANGE, smallShift.status)
   }
 
   @Test
@@ -188,27 +222,35 @@ class AFreeLikeEngineTest {
 
     assertTrue(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.LIKED_ORANGE, false, null, memory))
     assertTrue(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.UNLIKED_DARK, true, null, memory))
-    assertTrue(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.UNLIKED_DARK, false, "@b|two", memory))
+    // Specific "@author|caption" signature triggers anti-duplicate skip
+    memory.record("@creator|ma superbe video")
+    assertTrue(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.UNLIKED_DARK, false, "@creator|ma superbe video", memory))
+    // Generic "@author|sans_titre" or "@author" alone must NOT skip a different unliked Short
+    memory.record("@creator|sans_titre")
+    assertFalse(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.UNLIKED_DARK, false, "@creator|sans_titre", memory))
+    assertFalse(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.UNLIKED_DARK, false, "@creator", memory))
     assertFalse(AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(HeartColorStatus.UNLIKED_DARK, false, "@new|video", memory))
   }
 
   @Test
-  fun computeTimings_scalesFromEcoToOverdriveAndAppliesBoostAndJitter() {
+  fun computeTimings_scalesFromEcoToUltraX2AndAppliesBoostAndJitter() {
     val eco = PerformanceEngine.computeProfile(rawPowerPercent = 20, cpuCores = 8, fastDetectionBoost = false)
-    val overdrive = PerformanceEngine.computeProfile(rawPowerPercent = 150, cpuCores = 8, fastDetectionBoost = false)
+    val ultraX2 = PerformanceEngine.computeProfile(rawPowerPercent = 200, cpuCores = 8, fastDetectionBoost = false)
     val boosted = PerformanceEngine.computeProfile(rawPowerPercent = 100, cpuCores = 8, fastDetectionBoost = true)
     val normal100 = PerformanceEngine.computeProfile(rawPowerPercent = 100, cpuCores = 8, fastDetectionBoost = false)
 
     val ecoTimings = AFreeLikeEngine.computeTimings(eco, humanModeEnabled = true)
-    val odTimings = AFreeLikeEngine.computeTimings(overdrive, humanModeEnabled = false)
+    val x2Timings = AFreeLikeEngine.computeTimings(ultraX2, humanModeEnabled = false)
     val boostTimings = AFreeLikeEngine.computeTimings(boosted, humanModeEnabled = false)
     val normalTimings = AFreeLikeEngine.computeTimings(normal100, humanModeEnabled = false)
 
-    assertTrue(ecoTimings.postScrollSettleMs > odTimings.postScrollSettleMs)
-    assertTrue(ecoTimings.postLikeVerifyDelayMs > odTimings.postLikeVerifyDelayMs)
-    assertTrue(ecoTimings.swipeDurationMs > odTimings.swipeDurationMs)
+    assertTrue(ecoTimings.postScrollSettleMs > x2Timings.postScrollSettleMs)
+    assertTrue(ecoTimings.postLikeVerifyDelayMs > x2Timings.postLikeVerifyDelayMs)
+    assertTrue(ecoTimings.swipeDurationMs > x2Timings.swipeDurationMs)
+    assertTrue(x2Timings.postScrollSettleMs <= 160L)
+    assertTrue(x2Timings.postLikeVerifyDelayMs <= 120L)
     assertTrue(ecoTimings.humanJitterMaxMs > 0L)
-    assertEquals(0L, odTimings.humanJitterMaxMs)
+    assertEquals(0L, x2Timings.humanJitterMaxMs)
     assertTrue(boostTimings.postScrollSettleMs < normalTimings.postScrollSettleMs)
   }
 }

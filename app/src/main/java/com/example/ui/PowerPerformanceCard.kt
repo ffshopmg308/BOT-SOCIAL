@@ -127,12 +127,12 @@ fun PerformanceSettingsScreen(
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          listOf(30 to "Éco", 65 to "Norm.", 95 to "Rapide", 120 to "Turbo", 150 to "Max").forEach { (pct, lbl) ->
-            val selected = kotlin.math.abs(state.powerLevelPercent - pct) <= 6
+          listOf(50 to "Éco", 100 to "Norm.", 140 to "Turbo", 170 to "Max", 200 to "x2").forEach { (pct, lbl) ->
+            val selected = kotlin.math.abs(state.powerLevelPercent - pct) <= 8
             FilterChip(
               selected = selected,
               onClick = { onPowerChange(pct) },
-              label = { Text(lbl, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+              label = { Text(lbl, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
               colors = FilterChipDefaults.filterChipColors(
                 selectedContainerColor = AFreeOrange,
                 selectedLabelColor = Color.White,
