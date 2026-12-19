@@ -243,6 +243,11 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
                 onFastBoostToggle = { viewModel.setFastDetectionBoost(it) },
                 onLikeXChange = { viewModel.setLikeButtonXRatio(it) },
                 onLikeYChange = { viewModel.setLikeButtonYRatio(it) },
+                onAutoDetectHeartToggle = { viewModel.setAutoDetectHeartPosition(it) },
+                onRescanHeart = {
+                  viewModel.triggerRescanHeart()
+                  Toast.makeText(context, "Re-scan auto activé", Toast.LENGTH_SHORT).show()
+                },
                 onResetCalibration = { viewModel.resetCalibration() },
                 onShowOverlayToggle = { viewModel.setShowOverlayWhenIdle(it) },
                 onAntiDuplicateToggle = { viewModel.setAntiDuplicateEnabled(it) },

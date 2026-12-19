@@ -39,6 +39,17 @@ data class DetectedPoint(
   val fromAccessibilityNode: Boolean = false,
 )
 
+data class AutoDetectedHeart(
+  val centerX: Int,
+  val centerY: Int,
+  val xRatio: Float,
+  val yRatio: Float,
+  val buttonRadiusPx: Int,
+  val analysis: HeartColorAnalysis,
+  val stackCount: Int,
+  val source: String,
+)
+
 object AFreeLikeEngine {
   // Default coordinates calibrated from AFree Shorts screenshots (1080x2400)
   const val DEFAULT_LIKE_X_RATIO = 0.908f
@@ -135,6 +146,70 @@ object AFreeLikeEngine {
     return r <= 115 && g <= 115 && b <= 115
   }
 
+  private fun computeInnerWhiteRatio(
+    centerX: Int,
+    centerY: Int,
+    buttonRadiusPx: Int,
+    width: Int,
+    height: Int,
+    pixelReader: (x: Int, y: Int) -> Int,
+  ): Float {
+    var innerTotal = 0
+    var innerWhite = 0
+    val innerRadius = (buttonRadiusPx * 0.28f).coerceAtLeast(4f)
+    val innerSamples = 12
+    for (i in 0 until innerSamples) {
+      val theta = (2.0 * Math.PI * i) / innerSamples
+      val px = (centerX + innerRadius * cos(theta)).roundToInt()
+      val py = (centerY + innerRadius * sin(theta)).roundToInt()
+      if (px in 0 until width && py in 0 until height) {
+        innerTotal++
+        if (isWhitePixel(pixelReader(px, py))) innerWhite++
+      }
+    }
+    if (centerX in 0 until width && centerY in 0 until height) {
+      innerTotal++
+      if (isWhitePixel(pixelReader(centerX, centerY))) innerWhite++
+    }
+    return if (innerTotal > 0) innerWhite.toFloat() / innerTotal else 0f
+  }
+
+  /**
+   * Samples center + two inner rings to detect both solid white icons (liked heart, mute)
+   * and hollow white outline icons (unliked heart, comment bubble, share).
+   */
+  private fun computeIconWhiteRatio(
+    centerX: Int,
+    centerY: Int,
+    buttonRadiusPx: Int,
+    width: Int,
+    height: Int,
+    pixelReader: (x: Int, y: Int) -> Int,
+  ): Float {
+    var total = 0
+    var white = 0
+    if (centerX in 0 until width && centerY in 0 until height) {
+      total++
+      if (isWhitePixel(pixelReader(centerX, centerY))) white++
+    }
+    val radii = floatArrayOf(0.20f, 0.34f)
+    val counts = intArrayOf(8, 12)
+    for (rIdx in radii.indices) {
+      val radius = (buttonRadiusPx * radii[rIdx]).coerceAtLeast(3f)
+      val count = counts[rIdx]
+      for (i in 0 until count) {
+        val theta = (2.0 * Math.PI * i) / count
+        val px = (centerX + radius * cos(theta)).roundToInt()
+        val py = (centerY + radius * sin(theta)).roundToInt()
+        if (px in 0 until width && py in 0 until height) {
+          total++
+          if (isWhitePixel(pixelReader(px, py))) white++
+        }
+      }
+    }
+    return if (total > 0) white.toFloat() / total else 0f
+  }
+
   /**
    * Analyzes a donut-ring around the circular AFree Like button so the white heart icon
    * in the middle does not skew orange background detection.
@@ -183,24 +258,7 @@ object AFreeLikeEngine {
 
     // Verify inner heart icon contains bright white pixels so random orange video backgrounds
     // never masquerade as a liked orange button.
-    var innerTotal = 0
-    var innerWhite = 0
-    val innerRadius = (buttonRadiusPx * 0.28f).coerceAtLeast(4f)
-    val innerSamples = 12
-    for (i in 0 until innerSamples) {
-      val theta = (2.0 * Math.PI * i) / innerSamples
-      val px = (centerX + innerRadius * cos(theta)).roundToInt()
-      val py = (centerY + innerRadius * sin(theta)).roundToInt()
-      if (px in 0 until width && py in 0 until height) {
-        innerTotal++
-        if (isWhitePixel(pixelReader(px, py))) innerWhite++
-      }
-    }
-    if (centerX in 0 until width && centerY in 0 until height) {
-      innerTotal++
-      if (isWhitePixel(pixelReader(centerX, centerY))) innerWhite++
-    }
-    val innerWhiteRatio = if (innerTotal > 0) innerWhite.toFloat() / innerTotal else 0f
+    val innerWhiteRatio = computeInnerWhiteRatio(centerX, centerY, buttonRadiusPx, width, height, pixelReader)
 
     val orangeRatio = orange.toFloat() / total
     val whiteRatio = white.toFloat() / total
@@ -226,7 +284,7 @@ object AFreeLikeEngine {
   }
 
   /**
-   * Checks the calibrated position first, then searches only ±1.5% vertically so it NEVER
+   * Checks the calibrated/learned position first, then searches only ±1.5% vertically so it NEVER
    * accidentally latches onto a departing orange heart sliding away during a scroll animation.
    */
   fun analyzeHeartAroundCalibrated(
@@ -237,7 +295,7 @@ object AFreeLikeEngine {
     pixelReader: (x: Int, y: Int) -> Int,
   ): HeartColorAnalysis {
     val cx = (screenWidth * calibratedXRatio.coerceIn(0.75f, 0.96f)).roundToInt()
-    val baseCy = (screenHeight * calibratedYRatio.coerceIn(0.28f, 0.78f)).roundToInt()
+    val baseCy = (screenHeight * calibratedYRatio.coerceIn(0.20f, 0.80f)).roundToInt()
     val buttonRadius = (screenWidth * 0.056f).roundToInt().coerceIn(22, 92)
 
     val primary = analyzeHeartRing(cx, baseCy, buttonRadius, screenWidth, screenHeight, pixelReader)
@@ -266,6 +324,254 @@ object AFreeLikeEngine {
     return if (bestOrange.status == HeartColorStatus.LIKED_ORANGE) bestOrange else primary
   }
 
+  private data class RailButtonCandidate(
+    val x: Int,
+    val y: Int,
+    val isOrangeLiked: Boolean,
+    val score: Float,
+    val orangeRatio: Float,
+    val darkRatio: Float,
+    val iconWhiteRatio: Float,
+  )
+
+  private fun evaluateRailCandidate(
+    cx: Int,
+    cy: Int,
+    buttonRadius: Int,
+    width: Int,
+    height: Int,
+    pixelReader: (x: Int, y: Int) -> Int,
+  ): RailButtonCandidate? {
+    var total = 0
+    var orange = 0
+    var white = 0
+    var dark = 0
+    val outerRadii = floatArrayOf(0.56f, 0.74f)
+    val angles = 8
+    for (rFactor in outerRadii) {
+      val radius = buttonRadius * rFactor
+      for (i in 0 until angles) {
+        val theta = (2.0 * Math.PI * i) / angles
+        val px = (cx + radius * cos(theta)).roundToInt()
+        val py = (cy + radius * sin(theta)).roundToInt()
+        if (px in 0 until width && py in 0 until height) {
+          val argb = pixelReader(px, py)
+          total++
+          when {
+            isOrangePixel(argb) -> orange++
+            isWhitePixel(argb) -> white++
+            isDarkButtonPixel(argb) -> dark++
+          }
+        }
+      }
+    }
+    if (total < 10) return null
+
+    val orangeRatio = orange.toFloat() / total
+    val whiteRatio = white.toFloat() / total
+    val darkRatio = dark.toFloat() / total
+
+    // Quick reject: neither orange nor dark translucent circle
+    if (orangeRatio < LIKED_ORANGE_RATIO_THRESHOLD && darkRatio < 0.45f) return null
+
+    if (orangeRatio >= LIKED_ORANGE_RATIO_THRESHOLD) {
+      val innerWhite = computeInnerWhiteRatio(cx, cy, buttonRadius, width, height, pixelReader)
+      if (innerWhite >= LIKED_INNER_WHITE_RATIO_THRESHOLD) {
+        val score = 1.0f + orangeRatio * 0.8f + innerWhite * 0.5f
+        return RailButtonCandidate(cx, cy, isOrangeLiked = true, score = score, orangeRatio = orangeRatio, darkRatio = darkRatio, iconWhiteRatio = innerWhite)
+      }
+    }
+
+    if (darkRatio >= 0.45f && whiteRatio <= 0.22f) {
+      val iconWhite = computeIconWhiteRatio(cx, cy, buttonRadius, width, height, pixelReader)
+      if (iconWhite in 0.06f..0.85f) {
+        val score = darkRatio * 0.65f + (1f - whiteRatio) * 0.2f + min(iconWhite, 0.45f) * 0.6f
+        return RailButtonCandidate(cx, cy, isOrangeLiked = false, score = score, orangeRatio = orangeRatio, darkRatio = darkRatio, iconWhiteRatio = iconWhite)
+      }
+    }
+
+    return null
+  }
+
+  /**
+   * Automatically discovers the AFree Shorts Like/Heart button anywhere along the right rail,
+   * adapting to any phone resolution, aspect ratio, notch, or navigation bar height.
+   *
+   * Strategy:
+   * 1. Scan candidate circular buttons along the right rail (x: 81%..95%, y: 22%..78%).
+   * 2. Suppress duplicates inside the same circle (keep strongest center per button).
+   * 3. Group peaks into aligned vertical columns and pick the TOPMOST button of the best
+   *    vertical stack (Heart sits above Comment, Share, Mute, Report).
+   * 4. Refine the winning center locally and run a full [analyzeHeartRing] verification.
+   */
+  fun autoDetectLikeButton(
+    screenWidth: Int,
+    screenHeight: Int,
+    pixelReader: (x: Int, y: Int) -> Int,
+  ): AutoDetectedHeart? {
+    if (screenWidth < 160 || screenHeight < 240) return null
+
+    val buttonRadius = (screenWidth * 0.056f).roundToInt().coerceIn(22, 92)
+    val xStart = (screenWidth * 0.81f).roundToInt().coerceAtLeast(buttonRadius)
+    val xEnd = (screenWidth * 0.95f).roundToInt().coerceAtMost(screenWidth - buttonRadius - 1)
+    val yStart = (screenHeight * 0.22f).roundToInt().coerceAtLeast(buttonRadius)
+    val yEnd = (screenHeight * 0.78f).roundToInt().coerceAtMost(screenHeight - buttonRadius - 1)
+    if (xEnd <= xStart || yEnd <= yStart) return null
+
+    val xStep = (screenWidth * 0.016f).roundToInt().coerceAtLeast(8)
+    val yStep = (screenHeight * 0.012f).roundToInt().coerceAtLeast(8)
+
+    val rawCandidates = ArrayList<RailButtonCandidate>(32)
+    var y = yStart
+    while (y <= yEnd) {
+      var x = xStart
+      while (x <= xEnd) {
+        val cand = evaluateRailCandidate(x, y, buttonRadius, screenWidth, screenHeight, pixelReader)
+        if (cand != null) rawCandidates.add(cand)
+        x += xStep
+      }
+      y += yStep
+    }
+
+    if (rawCandidates.isEmpty()) return null
+
+    // Non-maximum suppression: keep the highest-scoring peak for each distinct circular button
+    val minSeparation = buttonRadius * 1.45f
+    val minSepSq = minSeparation * minSeparation
+    val peaks = ArrayList<RailButtonCandidate>(12)
+    for (cand in rawCandidates.sortedByDescending { it.score }) {
+      val overlaps = peaks.any { p ->
+        val dx = (p.x - cand.x).toFloat()
+        val dy = (p.y - cand.y).toFloat()
+        dx * dx + dy * dy < minSepSq
+      }
+      if (!overlaps) peaks.add(cand)
+    }
+
+    // Build aligned vertical chains within a narrow right-rail X tolerance (±3.8% of width)
+    val xAlignTol = (screenWidth * 0.038f).roundToInt().coerceAtLeast(buttonRadius / 2)
+    val minDy = (buttonRadius * 1.75f).roundToInt()
+    val maxDy = (buttonRadius * 4.8f).roundToInt()
+    val maxJumpDy = (buttonRadius * 7.6f).roundToInt() // tolerates 1 occluded middle button
+
+    var bestChain: List<RailButtonCandidate> = emptyList()
+    var bestChainRank = -1f
+
+    for (anchor in peaks) {
+      val colPeaks =
+        peaks.filter { abs(it.x - anchor.x) <= xAlignTol }
+          .sortedBy { it.y }
+
+      // Build chains starting at each peak in this column
+      for (i in colPeaks.indices) {
+        val chain = ArrayList<RailButtonCandidate>(6)
+        chain.add(colPeaks[i])
+        var lastY = colPeaks[i].y
+        var usedSkipGap = false
+        for (j in i + 1 until colPeaks.size) {
+          val dy = colPeaks[j].y - lastY
+          if (dy in minDy..maxDy) {
+            chain.add(colPeaks[j])
+            lastY = colPeaks[j].y
+          } else if (!usedSkipGap && dy in (maxDy + 1)..maxJumpDy) {
+            chain.add(colPeaks[j])
+            lastY = colPeaks[j].y
+            usedSkipGap = true
+          }
+        }
+        val avgScore = chain.map { it.score }.average().toFloat()
+        val orangeTopBonus = if (chain.first().isOrangeLiked) 0.45f else 0f
+        // Strong preference for vertical stacks of 3-4+ buttons over isolated blobs
+        val rank = chain.size * 2.0f + avgScore + orangeTopBonus
+        if (rank > bestChainRank) {
+          bestChainRank = rank
+          bestChain = chain
+        }
+      }
+    }
+
+    val chosenTop: RailButtonCandidate
+    val stackCount: Int
+    val source: String
+
+    if (bestChain.size >= 2) {
+      chosenTop = bestChain.first()
+      stackCount = bestChain.size
+      source = "Pile droite auto (${stackCount} boutons)"
+    } else {
+      val strongOrange =
+        peaks.filter { it.isOrangeLiked && it.orangeRatio >= 0.65f }
+          .maxByOrNull { it.score }
+      if (strongOrange != null) {
+        chosenTop = strongOrange
+        stackCount = 1
+        source = "Cœur orange auto"
+      } else {
+        // Not confident enough from a single dark icon without a vertical rail stack
+        return null
+      }
+    }
+
+    // Fine local refinement around chosen center
+    var refinedX = chosenTop.x
+    var refinedY = chosenTop.y
+    var bestAnalysis = analyzeHeartRing(refinedX, refinedY, buttonRadius, screenWidth, screenHeight, pixelReader)
+    var bestRefineScore = refineCenterScore(bestAnalysis, chosenTop.isOrangeLiked, refinedX, refinedY, buttonRadius, screenWidth, screenHeight, pixelReader)
+
+    val fineDx = (screenWidth * 0.008f).roundToInt().coerceAtLeast(3)
+    val fineDy = (screenHeight * 0.005f).roundToInt().coerceAtLeast(3)
+    val offsets = intArrayOf(-1, 0, 1)
+    for (oy in offsets) {
+      for (ox in offsets) {
+        if (ox == 0 && oy == 0) continue
+        val cx = (chosenTop.x + ox * fineDx).coerceIn(buttonRadius, screenWidth - buttonRadius - 1)
+        val cy = (chosenTop.y + oy * fineDy).coerceIn(buttonRadius, screenHeight - buttonRadius - 1)
+        val a = analyzeHeartRing(cx, cy, buttonRadius, screenWidth, screenHeight, pixelReader)
+        val s = refineCenterScore(a, chosenTop.isOrangeLiked, cx, cy, buttonRadius, screenWidth, screenHeight, pixelReader)
+        if (s > bestRefineScore) {
+          bestRefineScore = s
+          bestAnalysis = a
+          refinedX = cx
+          refinedY = cy
+        }
+      }
+    }
+
+    return AutoDetectedHeart(
+      centerX = refinedX,
+      centerY = refinedY,
+      xRatio = refinedX.toFloat() / screenWidth.toFloat(),
+      yRatio = refinedY.toFloat() / screenHeight.toFloat(),
+      buttonRadiusPx = buttonRadius,
+      analysis = bestAnalysis,
+      stackCount = stackCount,
+      source = source,
+    )
+  }
+
+  private fun refineCenterScore(
+    analysis: HeartColorAnalysis,
+    expectOrange: Boolean,
+    cx: Int,
+    cy: Int,
+    buttonRadius: Int,
+    width: Int,
+    height: Int,
+    pixelReader: (x: Int, y: Int) -> Int,
+  ): Float {
+    val iconWhite =
+      if (expectOrange) {
+        computeInnerWhiteRatio(cx, cy, buttonRadius, width, height, pixelReader)
+      } else {
+        computeIconWhiteRatio(cx, cy, buttonRadius, width, height, pixelReader)
+      }
+    return if (expectOrange || analysis.status == HeartColorStatus.LIKED_ORANGE) {
+      analysis.orangeRatio * 1.4f + iconWhite * 0.6f
+    } else {
+      analysis.darkRatio * 1.2f + min(iconWhite, 0.45f) * 0.8f - analysis.whiteRatio * 0.5f
+    }
+  }
+
   /**
    * Detects the AFree Shorts screen via bottom tabs ("Shorts", "Vidéos", "Chaînes")
    * when accessibility text nodes are exposed.
@@ -288,15 +594,16 @@ object AFreeLikeEngine {
 
   /**
    * Locates the Like button accessibility node if AFree exposes one on the right rail.
+   * Falls back to detecting an unnamed vertical stack of 3+ similarly sized clickable right-rail buttons.
    */
   fun findLikeButtonNode(
     nodes: List<UiNodeSnapshot>,
     screenWidth: Int,
     screenHeight: Int,
   ): UiNodeSnapshot? {
-    val rightEdgeMin = (screenWidth * 0.76f).roundToInt()
-    val midTop = (screenHeight * 0.25f).roundToInt()
-    val midBottom = (screenHeight * 0.72f).roundToInt()
+    val rightEdgeMin = (screenWidth * 0.72f).roundToInt()
+    val midTop = (screenHeight * 0.20f).roundToInt()
+    val midBottom = (screenHeight * 0.80f).roundToInt()
 
     val explicit =
       nodes.firstOrNull { node ->
@@ -311,7 +618,50 @@ object AFreeLikeEngine {
             id.contains("heart")
           )
       }
-    return explicit
+    if (explicit != null) return explicit
+
+    // Fallback: unnamed vertical cluster of right-rail circular action buttons
+    val minRightClusterX = (screenWidth * 0.76f).roundToInt()
+    val maxBtnSize = (screenWidth * 0.22f).roundToInt().coerceAtLeast(160)
+    val minBtnSize = (screenWidth * 0.03f).roundToInt().coerceAtLeast(24)
+
+    val rightButtons =
+      nodes.filter { node ->
+        val w = node.bounds.width
+        val h = node.bounds.height
+        val aspect = if (h > 0) w.toFloat() / h.toFloat() else 0f
+        node.isClickable &&
+          node.isVisibleToUser &&
+          node.bounds.centerX() >= minRightClusterX &&
+          node.bounds.centerY() in midTop..midBottom &&
+          w in minBtnSize..maxBtnSize &&
+          h in minBtnSize..maxBtnSize &&
+          aspect in 0.55f..1.8f
+      }
+    if (rightButtons.size < 3) return null
+
+    val xTol = (screenWidth * 0.045f).roundToInt().coerceAtLeast(32)
+    var bestStack: List<UiNodeSnapshot> = emptyList()
+    for (anchor in rightButtons) {
+      val aligned =
+        rightButtons.filter { abs(it.bounds.centerX() - anchor.bounds.centerX()) <= xTol }
+          .sortedBy { it.bounds.centerY() }
+      if (aligned.size < 3) continue
+      val avgH = aligned.map { it.bounds.height }.average().toFloat().coerceAtLeast(24f)
+      val chain = ArrayList<UiNodeSnapshot>(aligned.size)
+      chain.add(aligned.first())
+      for (i in 1 until aligned.size) {
+        val prevY = chain.last().bounds.centerY()
+        val dy = aligned[i].bounds.centerY() - prevY
+        if (dy >= avgH * 1.1f && dy <= avgH * 4.5f) {
+          chain.add(aligned[i])
+        }
+      }
+      if (chain.size >= 3 && chain.size > bestStack.size) {
+        bestStack = chain
+      }
+    }
+    return bestStack.firstOrNull()
   }
 
   fun isNodeAlreadyLiked(node: UiNodeSnapshot?): Boolean {

@@ -66,6 +66,7 @@ object AutomationCoordinator {
           likeTargetLimit = saved.likeTargetLimit,
           likeButtonXRatio = saved.likeButtonXRatio,
           likeButtonYRatio = saved.likeButtonYRatio,
+          autoDetectHeartPosition = saved.autoDetectHeartPosition,
           autoRefreshOnStuck = saved.autoRefreshOnStuck,
           antiDuplicateEnabled = saved.antiDuplicateEnabled,
           showOverlayWhenIdle = saved.showOverlayWhenIdle,
@@ -312,6 +313,41 @@ object AutomationCoordinator {
     }
   }
 
+  fun updateAutoDetectedHeart(
+    xRatio: Float,
+    yRatio: Float,
+    stackCount: Int,
+    sourceLabel: String,
+  ) {
+    val clampedX = xRatio.coerceIn(0.75f, 0.96f)
+    val clampedY = yRatio.coerceIn(0.20f, 0.80f)
+    val cur = _state.value
+    val dx = cur.autoDetectedHeartXRatio?.let { kotlin.math.abs(it - clampedX) } ?: 1f
+    val dy = cur.autoDetectedHeartYRatio?.let { kotlin.math.abs(it - clampedY) } ?: 1f
+    if (dx < 0.008f && dy < 0.006f && cur.autoDetectStackCount == stackCount && cur.autoDetectSourceLabel == sourceLabel) {
+      return
+    }
+    _state.update {
+      it.copy(
+        autoDetectedHeartXRatio = clampedX,
+        autoDetectedHeartYRatio = clampedY,
+        autoDetectStackCount = stackCount,
+        autoDetectSourceLabel = sourceLabel,
+      )
+    }
+  }
+
+  fun clearAutoDetectedHeart(statusLabel: String = "En attente de scan") {
+    _state.update {
+      it.copy(
+        autoDetectedHeartXRatio = null,
+        autoDetectedHeartYRatio = null,
+        autoDetectStackCount = 0,
+        autoDetectSourceLabel = statusLabel,
+      )
+    }
+  }
+
   fun updateDiagnostics(windowPkg: String, nodeCount: Int) {
     _state.update {
       it.copy(
@@ -418,6 +454,7 @@ object AutomationCoordinator {
     likeTargetLimit: Int = _state.value.likeTargetLimit,
     likeButtonXRatio: Float = _state.value.likeButtonXRatio,
     likeButtonYRatio: Float = _state.value.likeButtonYRatio,
+    autoDetectHeartPosition: Boolean = _state.value.autoDetectHeartPosition,
     autoRefreshOnStuck: Boolean = _state.value.autoRefreshOnStuck,
     antiDuplicateEnabled: Boolean = _state.value.antiDuplicateEnabled,
     showOverlayWhenIdle: Boolean = _state.value.showOverlayWhenIdle,
@@ -442,7 +479,8 @@ object AutomationCoordinator {
       it.copy(
         likeTargetLimit = likeTargetLimit.coerceAtLeast(0),
         likeButtonXRatio = likeButtonXRatio.coerceIn(0.75f, 0.96f),
-        likeButtonYRatio = likeButtonYRatio.coerceIn(0.28f, 0.78f),
+        likeButtonYRatio = likeButtonYRatio.coerceIn(0.20f, 0.80f),
+        autoDetectHeartPosition = autoDetectHeartPosition,
         autoRefreshOnStuck = autoRefreshOnStuck,
         antiDuplicateEnabled = antiDuplicateEnabled,
         showOverlayWhenIdle = showOverlayWhenIdle,
@@ -530,7 +568,13 @@ object AutomationCoordinator {
       appendLine("Accessibilité: ${s.isAccessibilityEnabled} • Service lié: ${s.isServiceConnected}")
       appendLine("Capture écran: ${s.canTakeScreenshotCapability} • Gestes: ${s.canPerformGestures} • OCR: ${s.effectiveOcrEnabled}")
       appendLine("Overlay: ${s.isOverlayPermissionGranted} • Batterie libre: ${s.isBatteryOptimizationIgnored}")
-      appendLine("Calibration cœur: X=${(s.likeButtonXRatio * 100).toInt()}%, Y=${(s.likeButtonYRatio * 100).toInt()}%")
+      val autoPos =
+        if (s.autoDetectedHeartXRatio != null && s.autoDetectedHeartYRatio != null) {
+          "X=${(s.autoDetectedHeartXRatio * 100).toInt()}%, Y=${(s.autoDetectedHeartYRatio * 100).toInt()}% (${s.autoDetectSourceLabel})"
+        } else {
+          "en attente de scan"
+        }
+      appendLine("Détection cœur: auto=${s.autoDetectHeartPosition} • $autoPos • manuel=X=${(s.likeButtonXRatio * 100).toInt()}%, Y=${(s.likeButtonYRatio * 100).toInt()}%")
       appendLine("Puissance: ${s.powerLevelPercent}% (${s.performanceProfile.modeLabel}) • Boost: ${s.fastDetectionBoost}")
       appendLine("Anti-détection: ${s.antiDetectionConfig.effectiveLevel.label} (${s.stealthScore.scorePercent}% ${s.stealthScore.label}) • 1h=${s.likesInLastHour}/${s.antiDetectionConfig.maxLikesPerHour} • sauts=${s.naturalSkipsCount} • pauses=${s.restBreaksCount}")
       appendLine("Stats: likés=${s.likesCount}, déjàLikés=${s.alreadyLikedSkippedCount}, scrolls=${s.scrollsCount}, échecsVérif=${s.failedVerifyCount}, mémoire=${s.knownLikedMemorySize}")
@@ -554,6 +598,7 @@ object AutomationCoordinator {
         likeTargetLimit = s.likeTargetLimit,
         likeButtonXRatio = s.likeButtonXRatio,
         likeButtonYRatio = s.likeButtonYRatio,
+        autoDetectHeartPosition = s.autoDetectHeartPosition,
         autoRefreshOnStuck = s.autoRefreshOnStuck,
         antiDuplicateEnabled = s.antiDuplicateEnabled,
         showOverlayWhenIdle = s.showOverlayWhenIdle,

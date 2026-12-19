@@ -59,6 +59,11 @@ data class AutomationState(
   val likeTargetLimit: Int = 0, // 0 = illimité
   val likeButtonXRatio: Float = AFreeLikeEngine.DEFAULT_LIKE_X_RATIO,
   val likeButtonYRatio: Float = AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO,
+  val autoDetectHeartPosition: Boolean = true,
+  val autoDetectedHeartXRatio: Float? = null,
+  val autoDetectedHeartYRatio: Float? = null,
+  val autoDetectStackCount: Int = 0,
+  val autoDetectSourceLabel: String = "En attente de scan",
   val autoRefreshOnStuck: Boolean = true,
   val antiDuplicateEnabled: Boolean = true,
   val showOverlayWhenIdle: Boolean = true,

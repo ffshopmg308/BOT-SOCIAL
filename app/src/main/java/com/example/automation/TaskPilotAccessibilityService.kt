@@ -59,6 +59,8 @@ class TaskPilotAccessibilityService :
   private var consecutiveSameSignature = 0
   private var lastSeenSignature: String? = null
   private var currentActivePkg: String = ""
+  private var lastScreenDims: Pair<Int, Int>? = null
+  private var needsFullHeartScan: Boolean = true
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -148,6 +150,9 @@ class TaskPilotAccessibilityService :
     consecutiveUnknownFrames = 0
     consecutiveSameSignature = 0
     lastSeenSignature = null
+    needsFullHeartScan = true
+    lastScreenDims = null
+    AutomationCoordinator.clearAutoDetectedHeart("Scan en cours...")
     val state = AutomationCoordinator.state.value
     val launched = AutomationConfig.launchAFree(this, state.afreePackageName)
     if (launched) {
@@ -231,6 +236,11 @@ class TaskPilotAccessibilityService :
     }
 
     val (screenW, screenH) = getScreenSize()
+    if (lastScreenDims != null && lastScreenDims != (screenW to screenH)) {
+      needsFullHeartScan = true
+      AutomationCoordinator.clearAutoDetectedHeart("Écran redimensionné — re-scan")
+    }
+    lastScreenDims = screenW to screenH
     val root = runCatching { rootInActiveWindow }.getOrNull()
     val activePkg = root?.packageName?.toString().orEmpty().ifBlank { currentActivePkg }
 
@@ -286,27 +296,128 @@ class TaskPilotAccessibilityService :
       }
     }
 
-    // 2. Analyze heart button ring color (orange = already liked)
-    val colorAnalysis =
-      if (screenshotBitmap != null) {
-        val bw = screenshotBitmap.width
-        val bh = screenshotBitmap.height
-        val xRatio =
-          if (likeNode != null) (likeNode.bounds.centerX().toFloat() / screenW.coerceAtLeast(1))
-          else state.likeButtonXRatio
-        val yRatio =
-          if (likeNode != null) (likeNode.bounds.centerY().toFloat() / screenH.coerceAtLeast(1))
-          else state.likeButtonYRatio
-        AFreeLikeEngine.analyzeHeartAroundCalibrated(
-          screenWidth = bw,
-          screenHeight = bh,
-          calibratedXRatio = xRatio,
-          calibratedYRatio = yRatio,
-          pixelReader = { x, y -> screenshotBitmap.getPixel(x, y) },
-        )
+    // 2. Discover & analyze heart button automatically (no manual X/Y required across devices)
+    var resolvedXRatio =
+      if (state.autoDetectHeartPosition) {
+        state.autoDetectedHeartXRatio ?: state.likeButtonXRatio
       } else {
-        null
+        state.likeButtonXRatio
       }
+    var resolvedYRatio =
+      if (state.autoDetectHeartPosition) {
+        state.autoDetectedHeartYRatio ?: state.likeButtonYRatio
+      } else {
+        state.likeButtonYRatio
+      }
+
+    var colorAnalysis: HeartColorAnalysis? = null
+    var autoDetectedThisFrame: AutoDetectedHeart? = null
+    var skipCycleBecauseNoButtonFound = false
+
+    if (likeNode != null) {
+      val nxRatio = (likeNode.bounds.centerX().toFloat() / screenW.coerceAtLeast(1)).coerceIn(0.75f, 0.96f)
+      val nyRatio = (likeNode.bounds.centerY().toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.20f, 0.80f)
+      resolvedXRatio = nxRatio
+      resolvedYRatio = nyRatio
+      if (state.autoDetectHeartPosition) {
+        AutomationCoordinator.updateAutoDetectedHeart(nxRatio, nyRatio, 1, "Bouton AFree détecté")
+        needsFullHeartScan = false
+      }
+    }
+
+    if (screenshotBitmap != null) {
+      val bw = screenshotBitmap.width
+      val bh = screenshotBitmap.height
+
+      if (state.autoDetectHeartPosition && likeNode == null) {
+        val shouldScanNow =
+          needsFullHeartScan ||
+            state.autoDetectedHeartXRatio == null ||
+            state.autoDetectedHeartYRatio == null
+
+        if (!shouldScanNow) {
+          val fastCheck =
+            AFreeLikeEngine.analyzeHeartAroundCalibrated(
+              screenWidth = bw,
+              screenHeight = bh,
+              calibratedXRatio = resolvedXRatio,
+              calibratedYRatio = resolvedYRatio,
+              pixelReader = { x, y -> screenshotBitmap.getPixel(x, y) },
+            )
+          colorAnalysis = fastCheck
+          if (fastCheck.status == HeartColorStatus.UNKNOWN) {
+            // Self-heal: locked coordinates no longer see a clear heart — scan entire right rail
+            val rescanned = runRightRailAutoScan(screenshotBitmap)
+            if (rescanned != null) {
+              autoDetectedThisFrame = rescanned
+              colorAnalysis = rescanned.analysis
+              resolvedXRatio = rescanned.xRatio
+              resolvedYRatio = rescanned.yRatio
+              needsFullHeartScan = false
+              AutomationCoordinator.updateAutoDetectedHeart(
+                xRatio = rescanned.xRatio,
+                yRatio = rescanned.yRatio,
+                stackCount = rescanned.stackCount,
+                sourceLabel = rescanned.source,
+              )
+            }
+          }
+        } else {
+          val detected = runRightRailAutoScan(screenshotBitmap)
+          if (detected != null) {
+            autoDetectedThisFrame = detected
+            colorAnalysis = detected.analysis
+            resolvedXRatio = detected.xRatio
+            resolvedYRatio = detected.yRatio
+            needsFullHeartScan = false
+            val wasUnset = state.autoDetectedHeartXRatio == null
+            AutomationCoordinator.updateAutoDetectedHeart(
+              xRatio = detected.xRatio,
+              yRatio = detected.yRatio,
+              stackCount = detected.stackCount,
+              sourceLabel = detected.source,
+            )
+            if (wasUnset) {
+              AutomationCoordinator.log(
+                LogLevel.SUCCESS,
+                "Cœur auto-localisé : X=${(detected.xRatio * 100).toInt()}%, Y=${(detected.yRatio * 100).toInt()}% (${detected.source}).",
+              )
+            }
+          } else {
+            consecutiveUnknownFrames++
+            if (consecutiveUnknownFrames <= 2) {
+              // Give AFree a moment to finish drawing the right-rail icons before falling back
+              skipCycleBecauseNoButtonFound = true
+            } else {
+              colorAnalysis =
+                AFreeLikeEngine.analyzeHeartAroundCalibrated(
+                  screenWidth = bw,
+                  screenHeight = bh,
+                  calibratedXRatio = state.likeButtonXRatio,
+                  calibratedYRatio = state.likeButtonYRatio,
+                  pixelReader = { x, y -> screenshotBitmap.getPixel(x, y) },
+                )
+            }
+          }
+        }
+      } else {
+        colorAnalysis =
+          AFreeLikeEngine.analyzeHeartAroundCalibrated(
+            screenWidth = bw,
+            screenHeight = bh,
+            calibratedXRatio = resolvedXRatio,
+            calibratedYRatio = resolvedYRatio,
+            pixelReader = { x, y -> screenshotBitmap.getPixel(x, y) },
+          )
+      }
+    }
+
+    if (skipCycleBecauseNoButtonFound) {
+      screenshotBitmap?.let { if (!it.isRecycled) it.recycle() }
+      AutomationCoordinator.updateHeartObservation(HeartColorStatus.UNKNOWN, 0f, null)
+      delay(timings.pollIntervalMs + 160L)
+      return
+    }
 
     // 3. Extract video signature (@author + caption) for double anti-duplicate safety
     var videoSignature = AFreeLikeEngine.extractVideoSignature(snapshotNodes, screenW, screenH)
@@ -331,17 +442,24 @@ class TaskPilotAccessibilityService :
 
     val targetTapX =
       likeNode?.bounds?.centerX()
-        ?: (screenW * state.likeButtonXRatio).roundToInt()
+        ?: autoDetectedThisFrame?.let {
+          if (screenshotBitmap != null && screenshotBitmap.width > 0) {
+            (it.centerX.toFloat() * screenW / screenshotBitmap.width).roundToInt()
+          } else {
+            (screenW * resolvedXRatio).roundToInt()
+          }
+        }
+        ?: (screenW * resolvedXRatio).roundToInt()
     val targetTapY =
       likeNode?.bounds?.centerY()
         ?: colorAnalysis?.let {
           if (screenshotBitmap != null && screenshotBitmap.height > 0) {
             (it.centerY.toFloat() * screenH / screenshotBitmap.height).roundToInt()
           } else {
-            (screenH * state.likeButtonYRatio).roundToInt()
+            (screenH * resolvedYRatio).roundToInt()
           }
         }
-        ?: (screenH * state.likeButtonYRatio).roundToInt()
+        ?: (screenH * resolvedYRatio).roundToInt()
 
     // Release bitmap early before delays/gestures
     screenshotBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -452,8 +570,11 @@ class TaskPilotAccessibilityService :
           AutomationCoordinator.recordLikeSuccess(videoSignature)
           AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée au 2e essai (cœur orange ✓).")
         } else {
+          if (state.autoDetectHeartPosition) {
+            needsFullHeartScan = true
+          }
           AutomationCoordinator.recordVerifyFailure()
-          AutomationCoordinator.log(LogLevel.WARNING, "Cœur non devenu orange — passage à la vidéo suivante.")
+          AutomationCoordinator.log(LogLevel.WARNING, "Cœur non devenu orange — re-scan auto au prochain cycle.")
         }
       }
     }
@@ -528,6 +649,14 @@ class TaskPilotAccessibilityService :
           pixelReader = { x, y -> verifyBmp.getPixel(x, y) },
         )
       AutomationCoordinator.updateHeartObservation(check.status, check.orangeRatio, state.lastDetectedSignature)
+      if (state.autoDetectHeartPosition && check.status == HeartColorStatus.LIKED_ORANGE && verifyBmp.width > 0 && verifyBmp.height > 0) {
+        AutomationCoordinator.updateAutoDetectedHeart(
+          xRatio = check.centerX.toFloat() / verifyBmp.width.toFloat(),
+          yRatio = check.centerY.toFloat() / verifyBmp.height.toFloat(),
+          stackCount = state.autoDetectStackCount.coerceAtLeast(1),
+          sourceLabel = state.autoDetectSourceLabel.ifBlank { "Cœur orange vérifié" },
+        )
+      }
       check.status == HeartColorStatus.LIKED_ORANGE
     } finally {
       if (!verifyBmp.isRecycled) verifyBmp.recycle()
@@ -545,7 +674,7 @@ class TaskPilotAccessibilityService :
     val bmp = ocrHelper.captureScreenBitmap(this) { errCode -> logScreenshotError(errCode) } ?: return null
     return try {
       val xRatio = (tapX.toFloat() / screenW.coerceAtLeast(1)).coerceIn(0.75f, 0.96f)
-      val yRatio = (tapY.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.28f, 0.78f)
+      val yRatio = (tapY.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.20f, 0.80f)
       val cx = (bmp.width * xRatio).roundToInt()
       val cy = (bmp.height * yRatio).roundToInt()
       val r = (bmp.width * 0.056f).roundToInt().coerceIn(22, 92)
@@ -560,6 +689,34 @@ class TaskPilotAccessibilityService :
     } finally {
       if (!bmp.isRecycled) bmp.recycle()
     }
+  }
+
+  /**
+   * Copies only the right 28% strip of the bitmap into a flat IntArray once so scanning
+   * hundreds of right-rail candidates takes < 1 ms even on mid-range Android devices.
+   */
+  private fun runRightRailAutoScan(bitmap: android.graphics.Bitmap): AutoDetectedHeart? {
+    val bw = bitmap.width
+    val bh = bitmap.height
+    if (bw < 160 || bh < 240) return null
+    val stripX = (bw * 0.72f).roundToInt().coerceIn(0, bw - 1)
+    val stripW = (bw - stripX).coerceAtLeast(1)
+    val pixels = IntArray(stripW * bh)
+    return runCatching {
+      bitmap.getPixels(pixels, 0, stripW, stripX, 0, stripW, bh)
+      AFreeLikeEngine.autoDetectLikeButton(
+        screenWidth = bw,
+        screenHeight = bh,
+        pixelReader = { x, y ->
+          val sx = x - stripX
+          if (sx in 0 until stripW && y in 0 until bh) {
+            pixels[y * stripW + sx]
+          } else {
+            0
+          }
+        },
+      )
+    }.getOrNull()
   }
 
   private suspend fun performLikeTap(

@@ -78,6 +78,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setLikeTargetLimit(limit: Int) = AutomationCoordinator.updatePreferences(likeTargetLimit = limit)
   fun setLikeButtonXRatio(x: Float) = AutomationCoordinator.updatePreferences(likeButtonXRatio = x)
   fun setLikeButtonYRatio(y: Float) = AutomationCoordinator.updatePreferences(likeButtonYRatio = y)
+  fun setAutoDetectHeartPosition(enabled: Boolean) {
+    AutomationCoordinator.updatePreferences(autoDetectHeartPosition = enabled)
+    if (enabled) {
+      AutomationCoordinator.clearAutoDetectedHeart("Scan prévu au prochain démarrage")
+    }
+  }
+  fun triggerRescanHeart() {
+    AutomationCoordinator.clearAutoDetectedHeart("Re-scan automatique demandé")
+    AutomationCoordinator.log(com.example.automation.LogLevel.INFO, "Re-scan automatique du cœur activé.")
+  }
   fun setAutoRefreshOnStuck(enabled: Boolean) = AutomationCoordinator.updatePreferences(autoRefreshOnStuck = enabled)
   fun setAntiDuplicateEnabled(enabled: Boolean) = AutomationCoordinator.updatePreferences(antiDuplicateEnabled = enabled)
   fun setOcrEnabled(enabled: Boolean) = AutomationCoordinator.updatePreferences(ocrEnabled = enabled)

@@ -24,6 +24,7 @@ data class PersistedSettings(
   val likeTargetLimit: Int = 0,
   val likeButtonXRatio: Float = AFreeLikeEngine.DEFAULT_LIKE_X_RATIO,
   val likeButtonYRatio: Float = AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO,
+  val autoDetectHeartPosition: Boolean = true,
   val autoRefreshOnStuck: Boolean = true,
   val antiDuplicateEnabled: Boolean = true,
   val showOverlayWhenIdle: Boolean = true,
@@ -47,6 +48,7 @@ class AutomationRepository(private val context: Context) {
     val LIKE_TARGET_LIMIT = intPreferencesKey("like_target_limit")
     val LIKE_X_RATIO = floatPreferencesKey("like_x_ratio")
     val LIKE_Y_RATIO = floatPreferencesKey("like_y_ratio")
+    val AUTO_DETECT_HEART = booleanPreferencesKey("auto_detect_heart_position")
     val AUTO_REFRESH_ON_STUCK = booleanPreferencesKey("auto_refresh_on_stuck")
     val ANTI_DUPLICATE_ENABLED = booleanPreferencesKey("anti_duplicate_enabled")
     val SHOW_OVERLAY_WHEN_IDLE = booleanPreferencesKey("show_overlay_when_idle")
@@ -76,7 +78,8 @@ class AutomationRepository(private val context: Context) {
         failedVerifyCount = prefs[Keys.FAILED_VERIFY_COUNT] ?: 0,
         likeTargetLimit = prefs[Keys.LIKE_TARGET_LIMIT] ?: 0,
         likeButtonXRatio = (prefs[Keys.LIKE_X_RATIO] ?: AFreeLikeEngine.DEFAULT_LIKE_X_RATIO).coerceIn(0.75f, 0.96f),
-        likeButtonYRatio = (prefs[Keys.LIKE_Y_RATIO] ?: AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO).coerceIn(0.28f, 0.78f),
+        likeButtonYRatio = (prefs[Keys.LIKE_Y_RATIO] ?: AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO).coerceIn(0.20f, 0.80f),
+        autoDetectHeartPosition = prefs[Keys.AUTO_DETECT_HEART] ?: true,
         autoRefreshOnStuck = prefs[Keys.AUTO_REFRESH_ON_STUCK] ?: true,
         antiDuplicateEnabled = prefs[Keys.ANTI_DUPLICATE_ENABLED] ?: true,
         showOverlayWhenIdle = prefs[Keys.SHOW_OVERLAY_WHEN_IDLE] ?: true,
@@ -134,6 +137,7 @@ class AutomationRepository(private val context: Context) {
     likeTargetLimit: Int,
     likeButtonXRatio: Float,
     likeButtonYRatio: Float,
+    autoDetectHeartPosition: Boolean,
     autoRefreshOnStuck: Boolean,
     antiDuplicateEnabled: Boolean,
     showOverlayWhenIdle: Boolean,
@@ -146,7 +150,8 @@ class AutomationRepository(private val context: Context) {
     context.aEasyBotDataStore.edit { prefs ->
       prefs[Keys.LIKE_TARGET_LIMIT] = likeTargetLimit.coerceAtLeast(0)
       prefs[Keys.LIKE_X_RATIO] = likeButtonXRatio.coerceIn(0.75f, 0.96f)
-      prefs[Keys.LIKE_Y_RATIO] = likeButtonYRatio.coerceIn(0.28f, 0.78f)
+      prefs[Keys.LIKE_Y_RATIO] = likeButtonYRatio.coerceIn(0.20f, 0.80f)
+      prefs[Keys.AUTO_DETECT_HEART] = autoDetectHeartPosition
       prefs[Keys.AUTO_REFRESH_ON_STUCK] = autoRefreshOnStuck
       prefs[Keys.ANTI_DUPLICATE_ENABLED] = antiDuplicateEnabled
       prefs[Keys.SHOW_OVERLAY_WHEN_IDLE] = showOverlayWhenIdle

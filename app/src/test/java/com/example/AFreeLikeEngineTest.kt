@@ -253,4 +253,177 @@ class AFreeLikeEngineTest {
     assertEquals(0L, x2Timings.humanJitterMaxMs)
     assertTrue(boostTimings.postScrollSettleMs < normalTimings.postScrollSettleMs)
   }
+
+  private fun rightRailStackReader(
+    circleCenters: List<Pair<Int, Int>>,
+    radius: Int,
+    topCircleColor: Int,
+    otherCircleColor: Int,
+    videoBgColor: Int,
+    hollowTopHeart: Boolean = true,
+    extraBlobCenter: Pair<Int, Int>? = null,
+    extraBlobColor: Int = rgb(255, 122, 0),
+  ): (Int, Int) -> Int = { x, y ->
+    var out = videoBgColor
+    for ((idx, center) in circleCenters.withIndex()) {
+      val d = hypot((x - center.first).toDouble(), (y - center.second).toDouble())
+      if (d <= radius) {
+        val isWhiteIcon =
+          if (idx == 0 && hollowTopHeart) {
+            d in (radius * 0.24)..(radius * 0.38)
+          } else {
+            d <= radius * 0.34
+          }
+        out =
+          when {
+            isWhiteIcon -> rgb(255, 255, 255)
+            idx == 0 -> topCircleColor
+            else -> otherCircleColor
+          }
+        break
+      }
+    }
+    if (out == videoBgColor && extraBlobCenter != null) {
+      val d = hypot((x - extraBlobCenter.first).toDouble(), (y - extraBlobCenter.second).toDouble())
+      if (d <= radius * 0.26) out = rgb(255, 255, 255)
+      else if (d <= radius) out = extraBlobColor
+    }
+    out
+  }
+
+  @Test
+  fun autoDetectLikeButton_tall21x9Phone_picksTopHeartNotComment() {
+    val w = 1080
+    val h = 2520
+    val r = (w * 0.056f).toInt()
+    val cx = (w * 0.91f).toInt()
+    val heartY = (h * 0.57f).toInt()
+    val stepY = (r * 3.1f).toInt()
+    val centers = listOf(cx to heartY, cx to heartY + stepY, cx to heartY + stepY * 2, cx to heartY + stepY * 3)
+
+    val detected =
+      AFreeLikeEngine.autoDetectLikeButton(
+        screenWidth = w,
+        screenHeight = h,
+        pixelReader = rightRailStackReader(
+          circleCenters = centers,
+          radius = r,
+          topCircleColor = rgb(34, 36, 42),
+          otherCircleColor = rgb(34, 36, 42),
+          videoBgColor = rgb(140, 145, 155),
+          hollowTopHeart = true,
+        ),
+      )
+
+    assertNotNull(detected)
+    assertTrue("Expected stack of >= 3 buttons, got ${detected!!.stackCount}", detected.stackCount >= 3)
+    assertEquals(0.91f, detected.xRatio, 0.03f)
+    assertEquals(0.57f, detected.yRatio, 0.025f)
+    assertEquals(HeartColorStatus.UNLIKED_DARK, detected.analysis.status)
+  }
+
+  @Test
+  fun autoDetectLikeButton_compact16x9Phone_picksHighHeart() {
+    val w = 1080
+    val h = 1920
+    val r = (w * 0.056f).toInt()
+    val cx = (w * 0.89f).toInt()
+    val heartY = (h * 0.36f).toInt()
+    val stepY = (r * 3.0f).toInt()
+    val centers = listOf(cx to heartY, cx to heartY + stepY, cx to heartY + stepY * 2, cx to heartY + stepY * 3)
+
+    val detected =
+      AFreeLikeEngine.autoDetectLikeButton(
+        screenWidth = w,
+        screenHeight = h,
+        pixelReader = rightRailStackReader(
+          circleCenters = centers,
+          radius = r,
+          topCircleColor = rgb(28, 30, 36),
+          otherCircleColor = rgb(28, 30, 36),
+          videoBgColor = rgb(95, 110, 125),
+          hollowTopHeart = true,
+        ),
+      )
+
+    assertNotNull(detected)
+    assertTrue(detected!!.stackCount >= 3)
+    assertEquals(0.89f, detected.xRatio, 0.03f)
+    assertEquals(0.36f, detected.yRatio, 0.025f)
+    assertEquals(HeartColorStatus.UNLIKED_DARK, detected.analysis.status)
+  }
+
+  @Test
+  fun autoDetectLikeButton_likedOrangeHeart_ignoresUnrelatedOrangeBlobAbove() {
+    val w = 1080
+    val h = 2400
+    val r = (w * 0.056f).toInt()
+    val cx = (w * 0.908f).toInt()
+    val heartY = (h * 0.495f).toInt()
+    val stepY = (r * 3.2f).toInt()
+    val centers = listOf(cx to heartY, cx to heartY + stepY, cx to heartY + stepY * 2, cx to heartY + stepY * 3)
+    val fakeBlob = (w * 0.86f).toInt() to (h * 0.26f).toInt()
+
+    val detected =
+      AFreeLikeEngine.autoDetectLikeButton(
+        screenWidth = w,
+        screenHeight = h,
+        pixelReader = rightRailStackReader(
+          circleCenters = centers,
+          radius = r,
+          topCircleColor = rgb(255, 122, 0),
+          otherCircleColor = rgb(32, 34, 40),
+          videoBgColor = rgb(160, 165, 175),
+          hollowTopHeart = false,
+          extraBlobCenter = fakeBlob,
+        ),
+      )
+
+    assertNotNull(detected)
+    assertTrue(detected!!.stackCount >= 3)
+    assertEquals(0.495f, detected.yRatio, 0.025f)
+    assertEquals(HeartColorStatus.LIKED_ORANGE, detected.analysis.status)
+  }
+
+  @Test
+  fun autoDetectLikeButton_pureBlackVideoFrameAndBlankScreen() {
+    val w = 1080
+    val h = 2400
+    val r = (w * 0.056f).toInt()
+    val cx = (w * 0.91f).toInt()
+    val heartY = (h * 0.50f).toInt()
+    val stepY = (r * 3.2f).toInt()
+    val centers = listOf(cx to heartY, cx to heartY + stepY, cx to heartY + stepY * 2, cx to heartY + stepY * 3)
+
+    val onBlack =
+      AFreeLikeEngine.autoDetectLikeButton(
+        screenWidth = w,
+        screenHeight = h,
+        pixelReader = rightRailStackReader(
+          circleCenters = centers,
+          radius = r,
+          topCircleColor = rgb(30, 30, 34),
+          otherCircleColor = rgb(30, 30, 34),
+          videoBgColor = rgb(0, 0, 0),
+          hollowTopHeart = true,
+        ),
+      )
+    assertNotNull(onBlack)
+    assertEquals(0.50f, onBlack!!.yRatio, 0.025f)
+
+    val blank = AFreeLikeEngine.autoDetectLikeButton(w, h) { _, _ -> rgb(0, 0, 0) }
+    assertNull(blank)
+  }
+
+  @Test
+  fun findLikeButtonNode_unnamedRightRailStack_returnsTopmost() {
+    val btn1 = UiNodeSnapshot("", "", "", "android.view.View", NodeBounds(920, 1100, 1040, 1220), true, false, true, true)
+    val btn2 = UiNodeSnapshot("", "", "", "android.view.View", NodeBounds(920, 1300, 1040, 1420), true, false, true, true)
+    val btn3 = UiNodeSnapshot("", "", "", "android.view.View", NodeBounds(920, 1500, 1040, 1620), true, false, true, true)
+    val btn4 = UiNodeSnapshot("", "", "", "android.view.View", NodeBounds(920, 1700, 1040, 1820), true, false, true, true)
+
+    val found = AFreeLikeEngine.findLikeButtonNode(listOf(btn3, btn1, btn4, btn2), 1080, 2400)
+    assertNotNull(found)
+    assertEquals(1160, found!!.bounds.centerY())
+  }
 }
