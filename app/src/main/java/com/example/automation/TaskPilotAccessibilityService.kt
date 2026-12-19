@@ -269,9 +269,10 @@ class TaskPilotAccessibilityService :
     val likeNode = AFreeLikeEngine.findLikeButtonNode(snapshotNodes, screenW, screenH)
     val nodeAlreadyLiked = AFreeLikeEngine.isNodeAlreadyLiked(likeNode)
 
+    val screenshotRequired = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state.canTakeScreenshotCapability
     val screenshotBitmap =
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state.canTakeScreenshotCapability) {
-        ocrHelper.captureScreenBitmap(this) { errCode -> logScreenshotError(errCode) }
+      if (screenshotRequired) {
+        captureScreenWithThrottleRetry()
       } else {
         null
       }
@@ -478,33 +479,46 @@ class TaskPilotAccessibilityService :
       )
 
     // Guard against mid-scroll false positives: if the frame looked orange right after scrolling,
-    // wait ~95ms for the scroll animation to settle and re-sample strictly at the heart center.
+    // wait ~120ms for the scroll animation to settle and re-sample. Only override `shouldSkip`
+    // if the fresh screenshot POSITIVELY confirms the heart is UNLIKED_DARK with low orange!
     var confirmedColorStatus = colorStatus
     var confirmedOrangeRatio = orangeRatio
+    var confirmedAnalysis = colorAnalysis
     val shouldSkip =
       if (
         shouldSkipByColorOrMemory &&
         colorStatus == HeartColorStatus.LIKED_ORANGE &&
         !nodeAlreadyLiked &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-        state.canTakeScreenshotCapability
+        !alreadyLikedByMemory &&
+        screenshotRequired
       ) {
-        delay(95L)
+        delay(120L)
         val recheck = confirmHeartStillOrange(state, targetTapX, targetTapY, screenW, screenH)
         if (recheck != null) {
           confirmedColorStatus = recheck.status
           confirmedOrangeRatio = recheck.orangeRatio
+          confirmedAnalysis = recheck
           AutomationCoordinator.updateHeartObservation(recheck.status, recheck.orangeRatio, videoSignature)
+          if (AFreeLikeEngine.recheckConfirmsUnliked(recheck)) {
+            false
+          } else {
+            // Still orange, ambiguous, or faint orange -> keep skipping to NEVER un-like
+            true
+          }
+        } else {
+          // Screenshot unavailable/throttled -> keep skipping to NEVER un-like
+          true
         }
-        AFreeLikeEngine.shouldSkipBecauseAlreadyLiked(
-          colorStatus = confirmedColorStatus,
-          nodeAlreadyLiked = nodeAlreadyLiked,
-          videoSignature = if (state.antiDuplicateEnabled) videoSignature else null,
-          recentLiked = AutomationCoordinator.recentVideoMemory,
-        )
       } else {
         shouldSkipByColorOrMemory
       }
+
+    val safeToTap =
+      AFreeLikeEngine.isSafeToTapLike(
+        analysis = confirmedAnalysis,
+        nodeAlreadyLiked = nodeAlreadyLiked,
+        screenshotRequired = screenshotRequired,
+      )
 
     if (shouldSkip) {
       AutomationCoordinator.updatePhase(AutomationPhase.SKIPPING_ALREADY_LIKED)
@@ -513,10 +527,32 @@ class TaskPilotAccessibilityService :
         when {
           confirmedColorStatus == HeartColorStatus.LIKED_ORANGE -> "cœur déjà orange (${(confirmedOrangeRatio * 100).toInt()}%)"
           alreadyLikedByMemory -> "vidéo déjà vue/likée"
+          confirmedOrangeRatio >= AFreeLikeEngine.SAFE_TAP_MAX_ORANGE_RATIO -> "cœur orange détecté (${(confirmedOrangeRatio * 100).toInt()}%)"
           else -> "état déjà liké"
         }
       AutomationCoordinator.log(LogLevel.INFO, "Ignorée ($reason) → scroll suivant.")
       consecutiveUnknownFrames = 0
+    } else if (!safeToTap) {
+      // Anti-unlike protection: never blind-tap when screenshot failed or heart is ambiguous/orange-tinted
+      if (confirmedAnalysis != null && confirmedAnalysis.orangeRatio >= AFreeLikeEngine.SAFE_TAP_MAX_ORANGE_RATIO) {
+        AutomationCoordinator.updatePhase(AutomationPhase.SKIPPING_ALREADY_LIKED)
+        AutomationCoordinator.recordAlreadyLikedSkip(videoSignature)
+        AutomationCoordinator.log(
+          LogLevel.INFO,
+          "Protection anti-délike (${(confirmedAnalysis.orangeRatio * 100).toInt()}% orange) → vidéo ignorée.",
+        )
+        consecutiveUnknownFrames = 0
+      } else {
+        consecutiveUnknownFrames++
+        if (consecutiveUnknownFrames <= 2) {
+          AutomationCoordinator.log(LogLevel.INFO, "Lecture cœur incertaine — nouvelle vérification avant de cliquer.")
+          delay(220L)
+          return
+        } else {
+          consecutiveUnknownFrames = 0
+          AutomationCoordinator.log(LogLevel.WARNING, "Cœur illisible — scroll sans cliquer (protection anti-délike).")
+        }
+      }
     } else if (AntiDetectionEngine.shouldSkipVideoNaturally(antiCfg)) {
       // Natural human skip: do not like 100% of videos consecutively
       AutomationCoordinator.updatePhase(AutomationPhase.NATURAL_SKIP)
@@ -541,40 +577,80 @@ class TaskPilotAccessibilityService :
         return
       }
 
-      // Wait briefly then verify the heart turned orange
+      // Wait enough for AFree's orange fill animation to render before reading screenshot
       AutomationCoordinator.updatePhase(AutomationPhase.VERIFYING_ORANGE)
-      delay(timings.postLikeVerifyDelayMs + randomJitter(timings.humanJitterMaxMs))
+      delay(timings.postLikeVerifyDelayMs.coerceAtLeast(165L) + randomJitter(timings.humanJitterMaxMs))
 
-      val verified =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state.canTakeScreenshotCapability) {
+      val firstVerify =
+        if (screenshotRequired) {
           verifyHeartTurnedOrange(state, targetTapX, targetTapY, screenW, screenH)
         } else {
-          true // On Android < 11 without takeScreenshot, assume tap registered
+          null
         }
 
-      if (verified) {
-        consecutiveUnknownFrames = 0
-        AutomationCoordinator.recordLikeSuccess(videoSignature)
-        val latency = (System.currentTimeMillis() - cycleStartMs).coerceAtLeast(1L)
-        AutomationCoordinator.updateReactionLatency(latency)
-        val sigSuffix = videoSignature?.let { " • ${it.substringBefore("|")}" } ?: ""
-        AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée (cœur orange ✓)$sigSuffix")
-      } else {
-        // Retry tap once in case video was still finishing load/animation
-        delay(timings.retryLikeDelayMs)
-        performLikeTap(null, targetTapX, targetTapY, screenW, AutomationCoordinator.state.value)
-        delay(timings.postLikeVerifyDelayMs)
-        val verifiedRetry = verifyHeartTurnedOrange(state, targetTapX, targetTapY, screenW, screenH)
-        if (verifiedRetry) {
+      when {
+        !screenshotRequired || firstVerify?.status == HeartColorStatus.LIKED_ORANGE -> {
           consecutiveUnknownFrames = 0
           AutomationCoordinator.recordLikeSuccess(videoSignature)
-          AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée au 2e essai (cœur orange ✓).")
-        } else {
-          if (state.autoDetectHeartPosition) {
-            needsFullHeartScan = true
+          val latency = (System.currentTimeMillis() - cycleStartMs).coerceAtLeast(1L)
+          AutomationCoordinator.updateReactionLatency(latency)
+          val sigSuffix = videoSignature?.let { " • ${it.substringBefore("|")}" } ?: ""
+          AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée (cœur orange ✓)$sigSuffix")
+        }
+
+        AFreeLikeEngine.shouldRetryLikeTap(firstVerify) -> {
+          // Wait briefly and re-check one last time right before retrying, in case the 1st tap
+          // finished turning orange during the delay (prevents double-tap un-like).
+          delay(timings.retryLikeDelayMs.coerceAtLeast(160L))
+          val preRetryCheck = verifyHeartTurnedOrange(state, targetTapX, targetTapY, screenW, screenH)
+          if (preRetryCheck?.status == HeartColorStatus.LIKED_ORANGE ||
+            (preRetryCheck != null && preRetryCheck.orangeRatio >= AFreeLikeEngine.SAFE_TAP_MAX_ORANGE_RATIO)
+          ) {
+            consecutiveUnknownFrames = 0
+            AutomationCoordinator.recordLikeSuccess(videoSignature)
+            AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée (confirmé avant 2e essai ✓).")
+          } else if (AFreeLikeEngine.shouldRetryLikeTap(preRetryCheck)) {
+            performLikeTap(null, targetTapX, targetTapY, screenW, AutomationCoordinator.state.value)
+            delay(timings.postLikeVerifyDelayMs.coerceAtLeast(180L))
+            val retryVerify = verifyHeartTurnedOrange(state, targetTapX, targetTapY, screenW, screenH)
+            if (retryVerify?.status == HeartColorStatus.LIKED_ORANGE) {
+              consecutiveUnknownFrames = 0
+              AutomationCoordinator.recordLikeSuccess(videoSignature)
+              AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée au 2e essai (cœur orange ✓).")
+            } else {
+              if (state.autoDetectHeartPosition && retryVerify?.status == HeartColorStatus.UNLIKED_DARK) {
+                needsFullHeartScan = true
+              }
+              AutomationCoordinator.recordVerifyFailure()
+              AutomationCoordinator.log(LogLevel.WARNING, "Cœur non confirmé orange — passage au suivant sans re-cliquer.")
+            }
+          } else {
+            AutomationCoordinator.log(LogLevel.INFO, "Capture incertaine avant 2e essai — pas de 2e clic (anti-délike).")
           }
-          AutomationCoordinator.recordVerifyFailure()
-          AutomationCoordinator.log(LogLevel.WARNING, "Cœur non devenu orange — re-scan auto au prochain cycle.")
+        }
+
+        else -> {
+          // Anti-unlike guard: screenshot failed/throttled, ambiguous, or already showing partial orange!
+          // NEVER tap a 2nd time here — just wait briefly and re-check the color.
+          delay(210L)
+          val settleCheck = verifyHeartTurnedOrange(state, targetTapX, targetTapY, screenW, screenH)
+          if (settleCheck?.status == HeartColorStatus.LIKED_ORANGE ||
+            (settleCheck != null && settleCheck.orangeRatio >= AFreeLikeEngine.SAFE_TAP_MAX_ORANGE_RATIO)
+          ) {
+            consecutiveUnknownFrames = 0
+            AutomationCoordinator.recordLikeSuccess(videoSignature)
+            val latency = (System.currentTimeMillis() - cycleStartMs).coerceAtLeast(1L)
+            AutomationCoordinator.updateReactionLatency(latency)
+            val sigSuffix = videoSignature?.let { " • ${it.substringBefore("|")}" } ?: ""
+            AutomationCoordinator.log(LogLevel.SUCCESS, "Vidéo likée (confirmé après transition ✓)$sigSuffix")
+          } else if (settleCheck == null) {
+            // Rate-limited screenshot: assume first tap went through and DO NOT re-tap
+            consecutiveUnknownFrames = 0
+            AutomationCoordinator.log(LogLevel.INFO, "Capture différée — pas de 2e clic (protection anti-délike).")
+          } else {
+            AutomationCoordinator.recordVerifyFailure()
+            AutomationCoordinator.log(LogLevel.WARNING, "État incertain après clic — pas de 2e clic (protection anti-délike).")
+          }
         }
       }
     }
@@ -628,15 +704,34 @@ class TaskPilotAccessibilityService :
     AutomationCoordinator.updateCooldown(0, null)
   }
 
+  /**
+   * Captures a screenshot, transparently retrying once if Android rate-limits
+   * takeScreenshot (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3).
+   */
+  private suspend fun captureScreenWithThrottleRetry(): android.graphics.Bitmap? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    var lastError = 0
+    val first = ocrHelper.captureScreenBitmap(this) { errCode ->
+      lastError = errCode
+      if (errCode != 3) logScreenshotError(errCode)
+    }
+    if (first != null) return first
+    if (lastError == 3) {
+      delay(250L)
+      return ocrHelper.captureScreenBitmap(this) { errCode -> logScreenshotError(errCode) }
+    }
+    return null
+  }
+
   private suspend fun verifyHeartTurnedOrange(
     state: AutomationState,
     tapX: Int,
     tapY: Int,
     screenW: Int,
     screenH: Int,
-  ): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
-    val verifyBmp = ocrHelper.captureScreenBitmap(this) { errCode -> logScreenshotError(errCode) } ?: return false
+  ): HeartColorAnalysis? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    val verifyBmp = captureScreenWithThrottleRetry() ?: return null
     return try {
       val xRatio = tapX.toFloat() / screenW.coerceAtLeast(1)
       val yRatio = tapY.toFloat() / screenH.coerceAtLeast(1)
@@ -657,7 +752,7 @@ class TaskPilotAccessibilityService :
           sourceLabel = state.autoDetectSourceLabel.ifBlank { "Cœur orange vérifié" },
         )
       }
-      check.status == HeartColorStatus.LIKED_ORANGE
+      check
     } finally {
       if (!verifyBmp.isRecycled) verifyBmp.recycle()
     }
@@ -671,7 +766,7 @@ class TaskPilotAccessibilityService :
     screenH: Int,
   ): HeartColorAnalysis? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-    val bmp = ocrHelper.captureScreenBitmap(this) { errCode -> logScreenshotError(errCode) } ?: return null
+    val bmp = captureScreenWithThrottleRetry() ?: return null
     return try {
       val xRatio = (tapX.toFloat() / screenW.coerceAtLeast(1)).coerceIn(0.75f, 0.96f)
       val yRatio = (tapY.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.20f, 0.80f)

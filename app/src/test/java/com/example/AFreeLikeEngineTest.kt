@@ -426,4 +426,43 @@ class AFreeLikeEngineTest {
     assertNotNull(found)
     assertEquals(1160, found!!.bounds.centerY())
   }
+
+  @Test
+  fun antiUnlikeGuards_preventBlindTapsAndDoubleTapUnlikes() {
+    val cleanDark = com.example.automation.HeartColorAnalysis(HeartColorStatus.UNLIKED_DARK, 0.02f, 0.1f, 0.7f, 48, 980, 1180)
+    val faintOrange = com.example.automation.HeartColorAnalysis(HeartColorStatus.UNLIKED_DARK, 0.24f, 0.05f, 0.5f, 48, 980, 1180)
+    val partialOrange = com.example.automation.HeartColorAnalysis(HeartColorStatus.UNKNOWN, 0.30f, 0.05f, 0.2f, 48, 980, 1180)
+    val unknownZero = com.example.automation.HeartColorAnalysis(HeartColorStatus.UNKNOWN, 0.0f, 0.3f, 0.1f, 48, 980, 1180)
+    val likedOrange = com.example.automation.HeartColorAnalysis(HeartColorStatus.LIKED_ORANGE, 0.78f, 0.02f, 0.0f, 48, 980, 1180)
+
+    // Pre-tap guard
+    assertTrue(AFreeLikeEngine.isSafeToTapLike(cleanDark, nodeAlreadyLiked = false, screenshotRequired = true))
+    assertFalse(AFreeLikeEngine.isSafeToTapLike(null, nodeAlreadyLiked = false, screenshotRequired = true))
+    assertTrue(AFreeLikeEngine.isSafeToTapLike(null, nodeAlreadyLiked = false, screenshotRequired = false))
+    assertFalse(AFreeLikeEngine.isSafeToTapLike(cleanDark, nodeAlreadyLiked = true, screenshotRequired = true))
+    assertFalse(AFreeLikeEngine.isSafeToTapLike(faintOrange, nodeAlreadyLiked = false, screenshotRequired = true))
+    assertFalse(AFreeLikeEngine.isSafeToTapLike(partialOrange, nodeAlreadyLiked = false, screenshotRequired = true))
+    assertFalse(AFreeLikeEngine.isSafeToTapLike(unknownZero, nodeAlreadyLiked = false, screenshotRequired = true))
+    assertFalse(AFreeLikeEngine.isSafeToTapLike(likedOrange, nodeAlreadyLiked = false, screenshotRequired = true))
+
+    // Retry guard: NEVER double-tap on null (throttled screenshot), UNKNOWN, or emerging orange
+    assertTrue(AFreeLikeEngine.shouldRetryLikeTap(cleanDark))
+    assertFalse(AFreeLikeEngine.shouldRetryLikeTap(null))
+    assertFalse(AFreeLikeEngine.shouldRetryLikeTap(likedOrange))
+    assertFalse(AFreeLikeEngine.shouldRetryLikeTap(partialOrange))
+    assertFalse(AFreeLikeEngine.shouldRetryLikeTap(unknownZero))
+    assertFalse(AFreeLikeEngine.shouldRetryLikeTap(faintOrange))
+
+    // Post-scroll recheck guard: only override skip when positively UNLIKED_DARK with low orange
+    assertTrue(AFreeLikeEngine.recheckConfirmsUnliked(cleanDark))
+    assertFalse(AFreeLikeEngine.recheckConfirmsUnliked(null))
+    assertFalse(AFreeLikeEngine.recheckConfirmsUnliked(partialOrange))
+    assertFalse(AFreeLikeEngine.recheckConfirmsUnliked(likedOrange))
+    assertFalse(AFreeLikeEngine.recheckConfirmsUnliked(faintOrange))
+
+    // Dimmed / night-light orange heart pixels are now recognized
+    assertTrue(AFreeLikeEngine.isOrangePixel(rgb(210, 96, 18)))
+    assertTrue(AFreeLikeEngine.isOrangePixel(rgb(175, 82, 16)))
+    assertFalse(AFreeLikeEngine.isOrangePixel(rgb(215, 175, 145))) // skin tone / beige rejected
+  }
 }

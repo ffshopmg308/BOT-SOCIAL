@@ -60,13 +60,16 @@ object AFreeLikeEngine {
   const val SWIPE_END_Y_RATIO = 0.24f
   const val SWIPE_X_RATIO = 0.50f
 
-  // HSV thresholds tuned specifically for AFree's solid orange liked button (#FF7A00 range)
-  const val ORANGE_HUE_MIN = 14f
-  const val ORANGE_HUE_MAX = 44f
-  const val ORANGE_MIN_SAT = 0.54f
-  const val ORANGE_MIN_VAL = 0.60f
-  const val LIKED_ORANGE_RATIO_THRESHOLD = 0.48f
-  const val LIKED_INNER_WHITE_RATIO_THRESHOLD = 0.16f
+  // HSV thresholds tuned for AFree's solid orange liked button (#FF7A00 range),
+  // resilient to night light, dimmed brightness, and subtle video transparency.
+  const val ORANGE_HUE_MIN = 11f
+  const val ORANGE_HUE_MAX = 46f
+  const val ORANGE_MIN_SAT = 0.48f
+  const val ORANGE_MIN_VAL = 0.50f
+  const val LIKED_ORANGE_RATIO_THRESHOLD = 0.44f
+  const val LIKED_INNER_WHITE_RATIO_THRESHOLD = 0.14f
+  const val SAFE_TAP_MAX_ORANGE_RATIO = 0.22f
+  const val RETRY_TAP_MAX_ORANGE_RATIO = 0.18f
 
   fun computeTimings(
     profile: PerformanceProfile,
@@ -109,7 +112,7 @@ object AFreeLikeEngine {
     val g = green(argb)
     val b = blue(argb)
     // Fast rejection for dark or neutral pixels
-    if (r < 145 || r <= b + 45 || r <= g + 15) return false
+    if (r < 128 || r <= b + 40 || r <= g + 14) return false
 
     val rf = r / 255f
     val gf = g / 255f
@@ -764,6 +767,43 @@ object AFreeLikeEngine {
     if (nodeAlreadyLiked) return true
     if (isSpecificSignature(videoSignature) && recentLiked.contains(videoSignature!!)) return true
     return false
+  }
+
+  /**
+   * Anti-unlike safety guard: only allows tapping Like when we have positive confirmation
+   * that the heart button is currently UNLIKED_DARK with negligible orange pixels.
+   * Never blind-tap on null/UNKNOWN frames or partial orange readings.
+   */
+  fun isSafeToTapLike(
+    analysis: HeartColorAnalysis?,
+    nodeAlreadyLiked: Boolean,
+    screenshotRequired: Boolean,
+  ): Boolean {
+    if (nodeAlreadyLiked) return false
+    if (analysis == null) return !screenshotRequired
+    if (analysis.status == HeartColorStatus.LIKED_ORANGE) return false
+    if (analysis.orangeRatio >= SAFE_TAP_MAX_ORANGE_RATIO) return false
+    return analysis.status == HeartColorStatus.UNLIKED_DARK
+  }
+
+  /**
+   * Anti-unlike retry guard: only retry tapping Like when a fresh post-tap screenshot
+   * positively confirms the button is STILL dark and unliked. If the screenshot failed,
+   * is ambiguous, or already shows emerging orange pixels, retrying would UN-LIKE the video!
+   */
+  fun shouldRetryLikeTap(postTapAnalysis: HeartColorAnalysis?): Boolean {
+    if (postTapAnalysis == null) return false
+    if (postTapAnalysis.status != HeartColorStatus.UNLIKED_DARK) return false
+    return postTapAnalysis.orangeRatio < RETRY_TAP_MAX_ORANGE_RATIO
+  }
+
+  /**
+   * Decides whether a post-scroll recheck positively confirmed a mid-scroll false positive
+   * (departing orange heart from previous video), so tapping is genuinely safe.
+   */
+  fun recheckConfirmsUnliked(recheck: HeartColorAnalysis?): Boolean {
+    if (recheck == null) return false
+    return recheck.status == HeartColorStatus.UNLIKED_DARK && recheck.orangeRatio < RETRY_TAP_MAX_ORANGE_RATIO
   }
 
   fun isDarkLoadingScreen(
