@@ -12,8 +12,10 @@ import androidx.lifecycle.AndroidViewModel
 import com.example.automation.AutomationCoordinator
 import com.example.automation.AutomationState
 import com.example.automation.BrowserCommand
+import com.example.automation.BrowserPane
 import com.example.automation.CrashLogStore
 import com.example.automation.CrashReport
+import com.example.automation.InstagramWebEngine
 import com.example.automation.LogCategory
 import com.example.automation.LogLevel
 import com.example.automation.SiteMode
@@ -46,32 +48,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     AutomationCoordinator.sendBrowserCommand(BrowserCommand.FlushCookies)
   }
 
+  fun onPipModeChanged(inPip: Boolean) {
+    AutomationCoordinator.setInPipMode(inPip)
+  }
+
   fun startAutomation() = AutomationCoordinator.startAutomation()
   fun togglePause() = AutomationCoordinator.togglePause()
   fun stopAutomation() = AutomationCoordinator.stopAutomation("Arrêt manuel")
   fun resumeAfterAlert() = AutomationCoordinator.resumeAfterUserAlert()
 
   fun switchSite(site: TaskSite) = AutomationCoordinator.switchActiveSite(site, forceLoad = true)
+  fun selectBrowserPane(pane: BrowserPane) = AutomationCoordinator.setBrowserPane(pane)
   fun setSiteMode(mode: SiteMode) = AutomationCoordinator.setSiteMode(mode)
   fun setSpeedPercent(percent: Int) = AutomationCoordinator.setSpeedPercent(percent)
   fun setHumanJitterEnabled(enabled: Boolean) = AutomationCoordinator.setHumanJitterEnabled(enabled)
   fun setAutoSwitchOnNoTasks(enabled: Boolean) = AutomationCoordinator.setAutoSwitchOnNoTasks(enabled)
   fun setSkipComments(enabled: Boolean) = AutomationCoordinator.setSkipComments(enabled)
+  fun setUseEmbeddedInstagram(enabled: Boolean) = AutomationCoordinator.setUseEmbeddedInstagram(enabled)
   fun setPreferIgLite(enabled: Boolean) = AutomationCoordinator.setPreferIgLite(enabled)
   fun setMaxTasksPerHour(cap: Int) = AutomationCoordinator.setMaxTasksPerHour(cap)
   fun setShowOverlayWhenIdle(enabled: Boolean) = AutomationCoordinator.setShowOverlayWhenIdle(enabled)
   fun setHideOverlayInsideApp(enabled: Boolean) = AutomationCoordinator.setHideOverlayInsideApp(enabled)
 
-  fun browserReload() = AutomationCoordinator.sendBrowserCommand(BrowserCommand.Reload)
-  fun browserBack() = AutomationCoordinator.sendBrowserCommand(BrowserCommand.GoBack)
-  fun browserForward() = AutomationCoordinator.sendBrowserCommand(BrowserCommand.GoForward)
-  fun browserOpenTasksUrl() {
-    val site = state.value.activeSite
-    AutomationCoordinator.sendBrowserCommand(BrowserCommand.LoadUrl(site.tasksUrl))
+  fun browserReload() {
+    val cmd = if (state.value.browserPane == BrowserPane.INSTAGRAM) BrowserCommand.ReloadInstagram else BrowserCommand.Reload
+    AutomationCoordinator.sendBrowserCommand(cmd)
   }
+
+  fun browserBack() {
+    val cmd = if (state.value.browserPane == BrowserPane.INSTAGRAM) BrowserCommand.GoBackInstagram else BrowserCommand.GoBack
+    AutomationCoordinator.sendBrowserCommand(cmd)
+  }
+
+  fun browserForward() {
+    val cmd = if (state.value.browserPane == BrowserPane.INSTAGRAM) BrowserCommand.GoForwardInstagram else BrowserCommand.GoForward
+    AutomationCoordinator.sendBrowserCommand(cmd)
+  }
+
+  fun browserOpenTasksUrl() {
+    if (state.value.browserPane == BrowserPane.INSTAGRAM) {
+      AutomationCoordinator.sendBrowserCommand(BrowserCommand.LoadInstagramUrl(InstagramWebEngine.INSTAGRAM_HOME_URL))
+    } else {
+      AutomationCoordinator.sendBrowserCommand(BrowserCommand.LoadUrl(state.value.activeSite.tasksUrl))
+    }
+  }
+
   fun browserClearCookies() {
     AutomationCoordinator.sendBrowserCommand(BrowserCommand.ClearCookiesAndReload)
-    AutomationCoordinator.log(LogLevel.INFO, "Cookies & session navigateur effacés", category = LogCategory.WEB)
+    AutomationCoordinator.log(LogLevel.INFO, "Cookies & sessions navigateur effacés", category = LogCategory.WEB)
   }
 
   fun resetStats() = AutomationCoordinator.resetStats()
@@ -80,13 +104,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun refreshCrashReports() = AutomationCoordinator.refreshCrashReports()
   fun dismissDonationPopup() = AutomationCoordinator.dismissDonationPopup()
 
-  fun copyTextToClipboard(label: String, text: String): Boolean {
-    return runCatching {
+  fun copyTextToClipboard(label: String, text: String): Boolean =
+    runCatching {
       val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
       cm.setPrimaryClip(ClipData.newPlainText(label, text))
       true
     }.getOrDefault(false)
-  }
 
   fun buildFullReport(): String = AutomationCoordinator.buildFullDiagnosticReport()
   fun formatCrashReport(report: CrashReport): String = CrashLogStore.formatSingleReport(report)
@@ -99,9 +122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       putExtra(Intent.EXTRA_TEXT, text)
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    val chooser = Intent.createChooser(intent, title).apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    val chooser = Intent.createChooser(intent, title).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
     runCatching { ctx.startActivity(chooser) }.onFailure { err ->
       CrashLogStore.recordThrowable("SHARE_INTENT", err)
     }
@@ -109,49 +130,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun openAccessibilitySettings() {
     val ctx = getApplication<Application>()
-    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching {
+      ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
     }
-    runCatching { ctx.startActivity(intent) }
   }
 
   fun openOverlaySettings() {
     val ctx = getApplication<Application>()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      val intent = Intent(
-        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-        Uri.parse("package:${ctx.packageName}"),
-      ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-      runCatching { ctx.startActivity(intent) }
+      runCatching {
+        ctx.startActivity(
+          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          },
+        )
+      }
     }
   }
 
   fun openBatterySettings() {
     val ctx = getApplication<Application>()
     val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      Intent(
-        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-        Uri.parse("package:${ctx.packageName}"),
-      )
+      Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
     } else {
       Intent(Settings.ACTION_SETTINGS)
     }.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-    runCatching {
-      ctx.startActivity(intent)
-    }.onFailure {
-      val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(intent) }.onFailure {
+      runCatching {
+        ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
       }
-      runCatching { ctx.startActivity(fallback) }
     }
   }
 
   fun openInstagramPlayStore() {
     val ctx = getApplication<Application>()
-    val intent = Intent(
-      Intent.ACTION_VIEW,
-      Uri.parse("https://play.google.com/store/apps/details?id=com.instagram.lite"),
-    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-    runCatching { ctx.startActivity(intent) }
+    runCatching {
+      ctx.startActivity(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.instagram.lite")).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        },
+      )
+    }
   }
 }

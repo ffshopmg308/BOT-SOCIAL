@@ -73,6 +73,7 @@ fun SpeedSettingsScreen(
   onToggleJitter: (Boolean) -> Unit,
   onToggleAutoSwitch: (Boolean) -> Unit,
   onToggleSkipComments: (Boolean) -> Unit,
+  onToggleEmbeddedInstagram: (Boolean) -> Unit,
   onTogglePreferIgLite: (Boolean) -> Unit,
   onHourlyCapChange: (Int) -> Unit,
   onToggleOverlayIdle: (Boolean) -> Unit,
@@ -252,8 +253,15 @@ fun SpeedSettingsScreen(
           tag = "toggle_skip_comments",
         )
         SettingToggleRow(
-          title = "Prioriser Instagram Lite",
-          subtitle = "Plus léger et beaucoup plus rapide qu'Instagram complet",
+          title = "Instagram 100 % navigateur (recommandé)",
+          subtitle = "Exécute Follow / Like dans l'onglet IG intégré avec Vue Double et mode flottant PiP",
+          checked = state.useEmbeddedInstagram,
+          onCheckedChange = onToggleEmbeddedInstagram,
+          tag = "toggle_embedded_instagram",
+        )
+        SettingToggleRow(
+          title = "Prioriser Instagram Lite (secours)",
+          subtitle = "Utilisé uniquement si le mode 100 % navigateur est désactivé",
           checked = state.preferIgLite,
           onCheckedChange = onTogglePreferIgLite,
           tag = "toggle_prefer_ig_lite",

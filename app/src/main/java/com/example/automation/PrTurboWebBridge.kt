@@ -3,12 +3,13 @@ package com.example.automation
 import android.webkit.JavascriptInterface
 
 /**
- * Minimal, hardened JavaScript bridge exposed as `window.PrTurboBridge` inside the embedded WebView.
- * Never exposes filesystem, reflection, or arbitrary intent execution to untrusted web pages.
+ * Minimal, hardened JavaScript bridge exposed as `window.PrTurboBridge` inside BOTH embedded WebViews
+ * (Task WebView for PR Social / TurboAbonnés AND Instagram WebView for instagram.com).
  */
 class PrTurboWebBridge(
   private val onDomEventCallback: (String) -> Unit,
   private val onInstagramUrlCallback: (String, String) -> Unit,
+  private val onInstagramDomEventCallback: (String) -> Unit = {},
   private val onJsErrorCallback: (String, String) -> Unit,
 ) {
 
@@ -31,6 +32,16 @@ class PrTurboWebBridge(
       onInstagramUrlCallback(safeUrl, (label ?: "").take(80))
     }.onFailure { err ->
       CrashLogStore.recordThrowable("WEBVIEW_BRIDGE", err)
+    }
+  }
+
+  @JavascriptInterface
+  fun onInstagramDomEvent(json: String?) {
+    if (json.isNullOrBlank() || json.length > 16_000) return
+    runCatching {
+      onInstagramDomEventCallback(json)
+    }.onFailure { err ->
+      CrashLogStore.recordThrowable("IG_WEBVIEW_BRIDGE", err)
     }
   }
 

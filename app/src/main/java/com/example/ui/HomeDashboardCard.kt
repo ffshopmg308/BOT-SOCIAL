@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
@@ -75,6 +76,8 @@ fun HomeDashboardCard(
   onStartPause: () -> Unit,
   onStop: () -> Unit,
   onOpenBrowser: () -> Unit,
+  onOpenInstagramTab: () -> Unit = {},
+  onEnterPipMode: () -> Unit = {},
   onSelectSiteMode: (SiteMode) -> Unit,
   onOpenAccessibility: () -> Unit,
   onOpenOverlay: () -> Unit,
@@ -193,6 +196,30 @@ fun HomeDashboardCard(
             Icon(Icons.Rounded.Language, contentDescription = "Navigateur", tint = Color.White, modifier = Modifier.size(18.dp))
           }
         }
+
+        // Quick actions for 100% browser Instagram tab & floating PiP mode
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(
+            onClick = onOpenInstagramTab,
+            border = BorderStroke(1.dp, PrCyan.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("home_open_ig_tab_button"),
+          ) {
+            Icon(Icons.Rounded.Language, contentDescription = null, tint = PrCyan, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Onglet IG", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+          }
+          OutlinedButton(
+            onClick = onEnterPipMode,
+            border = BorderStroke(1.dp, PrEmerald.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("home_enter_pip_button"),
+          ) {
+            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = PrEmerald, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Flottant (PiP)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+          }
+        }
       }
     }
 
@@ -298,25 +325,51 @@ fun HomeDashboardCard(
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Préparation & protections", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
         SetupCheckRow(
+          icon = Icons.Rounded.Language,
+          title = "Instagram intégré (${state.activeInstagramPackageLabel})",
+          subtitle = if (state.useEmbeddedInstagram) {
+            "Actif : connecte-toi 1 fois dans l'onglet IG (zéro IG Lite requis)"
+          } else {
+            "Désactivé : mode externe IG Lite / Instagram utilisé"
+          },
+          ok = state.useEmbeddedInstagram,
+          onClick = onOpenInstagramTab,
+          tag = "setup_embedded_ig_row",
+        )
+        SetupCheckRow(
+          icon = Icons.Rounded.PictureInPictureAlt,
+          title = "Mode flottant (PiP) & Vue Double",
+          subtitle = "Surveille les tâches et Instagram en faisant autre chose",
+          ok = true,
+          onClick = onEnterPipMode,
+          tag = "setup_pip_row",
+        )
+        SetupCheckRow(
           icon = Icons.Rounded.AccessibilityNew,
-          title = "Pont Accessibilité IG Lite",
-          subtitle = if (state.isAccessibilityEnabled) "Actif et prêt" else "Requis pour cliquer S'abonner / Like dans IG Lite",
-          ok = state.isAccessibilityEnabled,
+          title = "Pont Accessibilité (optionnel)",
+          subtitle = if (state.isAccessibilityEnabled) {
+            "Actif (secours externe IG Lite prêt)"
+          } else if (state.useEmbeddedInstagram) {
+            "Non requis en mode 100 % navigateur"
+          } else {
+            "Requis pour cliquer S'abonner / Like hors navigateur"
+          },
+          ok = state.isAccessibilityEnabled || state.useEmbeddedInstagram,
           onClick = onOpenAccessibility,
           tag = "setup_accessibility_row",
         )
         SetupCheckRow(
           icon = Icons.Rounded.Download,
-          title = "Instagram Lite (${state.activeInstagramPackageLabel})",
-          subtitle = if (state.hasAnyInstagramApp) "Détecté et prioritaire" else "Installe Instagram Lite pour plus de vitesse",
-          ok = state.hasAnyInstagramApp,
+          title = "Instagram Lite (secours externe)",
+          subtitle = if (state.hasAnyInstagramApp) "Détecté en secours" else "Optionnel si le mode intégré est actif",
+          ok = state.hasAnyInstagramApp || state.useEmbeddedInstagram,
           onClick = onOpenIgStore,
           tag = "setup_ig_row",
         )
         SetupCheckRow(
           icon = Icons.Rounded.Layers,
           title = "Fenêtre flottante (HUD)",
-          subtitle = if (state.isOverlayPermissionGranted) "Autorisée" else "Optionnel : contrôle depuis IG Lite",
+          subtitle = if (state.isOverlayPermissionGranted) "Autorisée" else "Optionnel : mini compteur hors appli",
           ok = state.isOverlayPermissionGranted,
           onClick = onOpenOverlay,
           tag = "setup_overlay_row",

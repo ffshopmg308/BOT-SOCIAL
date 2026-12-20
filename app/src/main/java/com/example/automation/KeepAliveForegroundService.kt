@@ -230,8 +230,8 @@ class KeepAliveForegroundService : Service() {
     private const val ACTION_STOP = "com.example.automation.ACTION_STOP_KEEPALIVE"
 
     fun shouldStayActive(state: AutomationState): Boolean =
-      state.isAccessibilityEnabled &&
-        (state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser))
+      state.isRunning ||
+        (state.isAccessibilityEnabled && state.showOverlayWhenIdle && !state.isHudClosedByUser)
 
     fun syncWithState(context: Context, state: AutomationState) {
       val appCtx = context.applicationContext

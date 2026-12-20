@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.automation.BrowserPane
 import com.example.ui.theme.PrAmber
 import com.example.ui.theme.PrBg
 import com.example.ui.theme.PrBorder
@@ -67,37 +68,48 @@ private enum class PrTurboTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun TaskPilotDashboard(viewModel: MainViewModel) {
+fun TaskPilotDashboard(
+  viewModel: MainViewModel,
+  onRequestPipMode: () -> Unit = {},
+) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var activeTab by rememberSaveable { mutableStateOf(PrTurboTab.NAV) }
   var showManualDonation by rememberSaveable { mutableStateOf(false) }
+  val effectiveTab = if (state.isInPipMode) PrTurboTab.NAV else activeTab
 
   Scaffold(
     containerColor = PrBg,
     contentWindowInsets = WindowInsets.safeDrawing,
     bottomBar = {
-      PrTurboBottomBar(
-        activeTab = activeTab,
-        isRunning = state.isRunning && !state.isPaused,
-        crashCount = state.crashReports.size,
-        onSelectTab = { activeTab = it },
-        onCenterPlayPause = { viewModel.togglePause() },
-      )
+      if (!state.isInPipMode) {
+        PrTurboBottomBar(
+          activeTab = activeTab,
+          isRunning = state.isRunning && !state.isPaused,
+          crashCount = state.crashReports.size,
+          onSelectTab = { activeTab = it },
+          onCenterPlayPause = { viewModel.togglePause() },
+        )
+      }
     },
   ) { innerPadding ->
-    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-      // Keep BrowserScreen mounted at all times so the WebView session stays alive while switching tabs!
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .then(if (state.isInPipMode) Modifier else Modifier.padding(innerPadding)),
+    ) {
+      // Keep BrowserScreen mounted at all times so both WebView sessions stay alive while switching tabs!
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .zIndex(if (activeTab == PrTurboTab.NAV) 1f else 0f)
-          .alpha(if (activeTab == PrTurboTab.NAV) 1f else 0f),
+          .zIndex(if (effectiveTab == PrTurboTab.NAV) 1f else 0f)
+          .alpha(if (effectiveTab == PrTurboTab.NAV) 1f else 0f),
       ) {
         BrowserScreen(
           state = state,
           commands = viewModel.browserCommands,
           onSwitchSite = viewModel::switchSite,
+          onSelectPane = viewModel::selectBrowserPane,
           onBack = viewModel::browserBack,
           onForward = viewModel::browserForward,
           onReload = viewModel::browserReload,
@@ -107,15 +119,21 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
             Toast.makeText(context, "Cookies navigateur effacés", Toast.LENGTH_SHORT).show()
           },
           onResumeAfterAlert = viewModel::resumeAfterAlert,
+          onEnterPipMode = onRequestPipMode,
         )
       }
 
-      if (activeTab == PrTurboTab.HOME) {
+      if (effectiveTab == PrTurboTab.HOME) {
         HomeDashboardCard(
           state = state,
           onStartPause = viewModel::togglePause,
           onStop = viewModel::stopAutomation,
           onOpenBrowser = { activeTab = PrTurboTab.NAV },
+          onOpenInstagramTab = {
+            viewModel.selectBrowserPane(BrowserPane.INSTAGRAM)
+            activeTab = PrTurboTab.NAV
+          },
+          onEnterPipMode = onRequestPipMode,
           onSelectSiteMode = viewModel::setSiteMode,
           onOpenAccessibility = viewModel::openAccessibilitySettings,
           onOpenOverlay = viewModel::openOverlaySettings,
@@ -131,13 +149,14 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
         )
       }
 
-      if (activeTab == PrTurboTab.SPEED) {
+      if (effectiveTab == PrTurboTab.SPEED) {
         SpeedSettingsScreen(
           state = state,
           onSpeedChange = viewModel::setSpeedPercent,
           onToggleJitter = viewModel::setHumanJitterEnabled,
           onToggleAutoSwitch = viewModel::setAutoSwitchOnNoTasks,
           onToggleSkipComments = viewModel::setSkipComments,
+          onToggleEmbeddedInstagram = viewModel::setUseEmbeddedInstagram,
           onTogglePreferIgLite = viewModel::setPreferIgLite,
           onHourlyCapChange = viewModel::setMaxTasksPerHour,
           onToggleOverlayIdle = viewModel::setShowOverlayWhenIdle,
@@ -154,7 +173,7 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
         )
       }
 
-      if (activeTab == PrTurboTab.LOGS) {
+      if (effectiveTab == PrTurboTab.LOGS) {
         LogsDiagnosticScreen(
           state = state,
           onCopyFullReport = {

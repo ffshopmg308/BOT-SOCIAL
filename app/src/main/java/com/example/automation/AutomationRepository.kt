@@ -20,6 +20,7 @@ data class PersistedSettings(
   val humanJitterEnabled: Boolean = true,
   val autoSwitchOnNoTasks: Boolean = true,
   val skipComments: Boolean = true,
+  val useEmbeddedInstagram: Boolean = true,
   val preferIgLite: Boolean = true,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
   val showOverlayWhenIdle: Boolean = true,
@@ -41,6 +42,7 @@ class AutomationRepository(private val context: Context) {
     val HUMAN_JITTER = booleanPreferencesKey("human_jitter_enabled")
     val AUTO_SWITCH_NO_TASKS = booleanPreferencesKey("auto_switch_no_tasks")
     val SKIP_COMMENTS = booleanPreferencesKey("skip_comments")
+    val USE_EMBEDDED_IG = booleanPreferencesKey("use_embedded_instagram")
     val PREFER_IG_LITE = booleanPreferencesKey("prefer_ig_lite")
     val MAX_TASKS_PER_HOUR = intPreferencesKey("max_tasks_per_hour")
     val SHOW_OVERLAY = booleanPreferencesKey("show_overlay_when_idle")
@@ -65,6 +67,7 @@ class AutomationRepository(private val context: Context) {
         humanJitterEnabled = prefs[Keys.HUMAN_JITTER] ?: true,
         autoSwitchOnNoTasks = prefs[Keys.AUTO_SWITCH_NO_TASKS] ?: true,
         skipComments = prefs[Keys.SKIP_COMMENTS] ?: true,
+        useEmbeddedInstagram = prefs[Keys.USE_EMBEDDED_IG] ?: true,
         preferIgLite = prefs[Keys.PREFER_IG_LITE] ?: true,
         maxTasksPerHour = (prefs[Keys.MAX_TASKS_PER_HOUR] ?: PrTurboSpeedEngine.DEFAULT_HOURLY_CAP)
           .coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP),
@@ -87,6 +90,7 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.HUMAN_JITTER] = s.humanJitterEnabled
       prefs[Keys.AUTO_SWITCH_NO_TASKS] = s.autoSwitchOnNoTasks
       prefs[Keys.SKIP_COMMENTS] = s.skipComments
+      prefs[Keys.USE_EMBEDDED_IG] = s.useEmbeddedInstagram
       prefs[Keys.PREFER_IG_LITE] = s.preferIgLite
       prefs[Keys.MAX_TASKS_PER_HOUR] = s.maxTasksPerHour.coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP)
       prefs[Keys.SHOW_OVERLAY] = s.showOverlayWhenIdle

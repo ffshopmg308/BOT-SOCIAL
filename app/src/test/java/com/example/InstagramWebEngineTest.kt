@@ -1,0 +1,76 @@
+package com.example
+
+import com.example.automation.IgActionType
+import com.example.automation.InstagramWebEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class InstagramWebEngineTest {
+
+  @Test
+  fun homeUrlPointsToInstagramWeb() {
+    assertEquals("https://www.instagram.com/", InstagramWebEngine.INSTAGRAM_HOME_URL)
+  }
+
+  @Test
+  fun followScriptIncludesAntiUnfollowLoginAndErrorChecks() {
+    val script = InstagramWebEngine.buildInstagramActionScript(
+      actionType = IgActionType.FOLLOW,
+      stepCooldownMs = 300L,
+      verifyOnly = false,
+    )
+    assertTrue(script.contains("onInstagramDomEvent"))
+    assertTrue(script.contains("actionType: 'FOLLOW'"))
+    assertTrue(script.contains("now + 300"))
+    assertTrue(script.contains("s\\'abonner"))
+    assertTrue(script.contains("suivre"))
+    assertTrue(script.contains("follow"))
+    assertTrue(script.contains("abonné(e)"))
+    assertTrue(script.contains("following"))
+    assertTrue(script.contains("requested"))
+    assertTrue(script.contains("ig_login_required"))
+    assertTrue(script.contains("ig_error"))
+    assertTrue(script.contains("ig_popup_dismissed"))
+    assertTrue(script.contains("ig_already_done"))
+    assertTrue(script.contains("ig_clicked"))
+    assertTrue(script.contains("\\u2018\\u2019"))
+    assertTrue(script.contains("if (false)"))
+    assertFalse(script.contains("inRange"))
+  }
+
+  @Test
+  fun likeScriptUsesSvgAriaLabelAndAntiUnlikeGuard() {
+    val script = InstagramWebEngine.buildInstagramActionScript(
+      actionType = IgActionType.LIKE,
+      stepCooldownMs = 220L,
+      verifyOnly = false,
+    )
+    assertTrue(script.contains("actionType: 'LIKE'"))
+    assertTrue(script.contains("now + 220"))
+    assertTrue(script.contains("svg[aria-label]"))
+    assertTrue(script.contains("je n\\'aime plus"))
+    assertTrue(script.contains("unlike"))
+    assertTrue(script.contains("j\\'aime"))
+    assertFalse(script.contains("inRange"))
+  }
+
+  @Test
+  fun verifyOnlyFlagIsInjectedCorrectly() {
+    val verifyFollow = InstagramWebEngine.buildInstagramActionScript(
+      actionType = IgActionType.FOLLOW,
+      stepCooldownMs = 150L,
+      verifyOnly = true,
+    )
+    val verifyLike = InstagramWebEngine.buildInstagramActionScript(
+      actionType = IgActionType.LIKE,
+      stepCooldownMs = 150L,
+      verifyOnly = true,
+    )
+    assertTrue(verifyFollow.contains("if (true)"))
+    assertTrue(verifyLike.contains("if (true)"))
+    assertTrue(verifyFollow.contains("Confirmation abonnement"))
+    assertTrue(verifyLike.contains("Vérification du like"))
+  }
+}

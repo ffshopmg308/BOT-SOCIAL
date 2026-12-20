@@ -2,12 +2,20 @@ package com.example.automation
 
 import android.os.Build
 
+enum class BrowserPane(val label: String) {
+  TASKS("Tâches"),
+  INSTAGRAM("Instagram"),
+  SPLIT("Double"),
+}
+
 enum class AutomationPhase(val label: String) {
   IDLE("Prêt"),
   SCANNING_BROWSER("Analyse page tâches"),
+  OPENING_IG_WEB("Ouverture Instagram web"),
+  ACTING_IN_IG_WEB("Action sur Instagram"),
   OPENING_IG_LITE("Ouverture Instagram Lite"),
   ACTING_IN_IG_LITE("Action dans IG Lite"),
-  RETURNING_TO_BROWSER("Retour navigateur"),
+  RETURNING_TO_BROWSER("Retour page tâches"),
   VERIFYING_TASK("Vérification tâche"),
   NEXT_TASK("Tâche suivante"),
   WAITING_FOR_USER("Intervention requise"),
@@ -23,12 +31,14 @@ data class PendingIgTask(
   val startedAtMs: Long = System.currentTimeMillis(),
   val label: String = "",
   val handle: String = "",
+  val useInBrowser: Boolean = true,
 )
 
 data class AutomationState(
   val isRunning: Boolean = false,
   val isPaused: Boolean = false,
   val isAppInForeground: Boolean = true,
+  val isInPipMode: Boolean = false,
   val isAccessibilityEnabled: Boolean = false,
   val isServiceConnected: Boolean = false,
   val isOverlayPermissionGranted: Boolean = false,
@@ -37,7 +47,13 @@ data class AutomationState(
   val isKeepAliveServiceActive: Boolean = false,
   val isIgLiteInstalled: Boolean = false,
   val isIgAndroidInstalled: Boolean = false,
+  val useEmbeddedInstagram: Boolean = true,
   val preferIgLite: Boolean = true,
+  val browserPane: BrowserPane = BrowserPane.TASKS,
+  val igCurrentUrl: String = InstagramWebEngine.INSTAGRAM_HOME_URL,
+  val igPageTitle: String = "",
+  val isIgPageLoading: Boolean = false,
+  val igPageProgress: Int = 0,
   val androidSdkInt: Int = Build.VERSION.SDK_INT,
   val androidRelease: String = Build.VERSION.RELEASE ?: "?",
   val siteMode: SiteMode = SiteMode.PR_SOCIAL_ONLY,
@@ -69,7 +85,7 @@ data class AutomationState(
   val shouldShowDonationPopup: Boolean = false,
   val lastDonationPopupAtMs: Long = 0L,
   val lastTaskLatencyMs: Long = 0L,
-  val hudTelemetry: String = "Connecte-toi sur PR Social ou TurboAbonnés puis Play",
+  val hudTelemetry: String = "Connecte-toi sur PR Social / Turbo et Instagram puis Play",
   val crashReports: List<CrashReport> = emptyList(),
   val logs: List<AutomationLogEntry> = emptyList(),
 ) {
@@ -84,9 +100,10 @@ data class AutomationState(
 
   val activeInstagramPackageLabel: String
     get() = when {
-      preferIgLite && isIgLiteInstalled -> "Instagram Lite"
-      isIgAndroidInstalled -> "Instagram"
-      isIgLiteInstalled -> "Instagram Lite"
-      else -> "Non installé"
+      useEmbeddedInstagram -> "Navigateur intégré (100 %)"
+      preferIgLite && isIgLiteInstalled -> "Instagram Lite (externe)"
+      isIgAndroidInstalled -> "Instagram (externe)"
+      isIgLiteInstalled -> "Instagram Lite (externe)"
+      else -> "Navigateur intégré"
     }
 }

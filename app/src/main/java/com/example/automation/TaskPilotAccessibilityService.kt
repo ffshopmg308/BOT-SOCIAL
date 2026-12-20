@@ -64,7 +64,7 @@ class TaskPilotAccessibilityService : AccessibilityService() {
           CrashLogStore.recordThrowable("FLOATING_HUD", err)
         }
         val task = state.pendingTask
-        if (state.isRunning && !state.isPaused && task != null) {
+        if (state.isRunning && !state.isPaused && task != null && !task.useInBrowser) {
           if (task.startedAtMs != activeTaskTimestampMs) {
             activeTaskTimestampMs = task.startedAtMs
             startInstagramTaskLoop(task, state.timings, initialDelayMs = state.timings.igLoadWaitMs / 2)
@@ -72,7 +72,7 @@ class TaskPilotAccessibilityService : AccessibilityService() {
         } else {
           igActionJob?.cancel()
           igActionJob = null
-          if (task == null) activeTaskTimestampMs = 0L
+          if (task == null || task.useInBrowser) activeTaskTimestampMs = 0L
         }
       }
     }
@@ -83,7 +83,7 @@ class TaskPilotAccessibilityService : AccessibilityService() {
     val pkg = event.packageName?.toString()
     if (InstagramLiteEngine.isInstagramPackage(pkg)) {
       val state = AutomationCoordinator.state.value
-      state.pendingTask?.let { task ->
+      state.pendingTask?.takeIf { !it.useInBrowser }?.let { task ->
         if (igActionJob?.isActive != true) {
           activeTaskTimestampMs = task.startedAtMs
           startInstagramTaskLoop(task, state.timings, initialDelayMs = 80L)

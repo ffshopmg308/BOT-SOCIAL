@@ -1,6 +1,10 @@
 package com.example
 
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -33,7 +37,10 @@ class MainActivity : ComponentActivity() {
       TaskPilotTheme(darkTheme = false) {
         var showSplash by rememberSaveable { mutableStateOf(true) }
         Box(modifier = Modifier.fillMaxSize()) {
-          TaskPilotDashboard(viewModel = viewModel)
+          TaskPilotDashboard(
+            viewModel = viewModel,
+            onRequestPipMode = { enterFloatingPip() },
+          )
           PrBotSplashOverlay(
             visible = showSplash,
             betaNoticeEnabled = AutomationConfig.IS_BETA_RELEASE,
@@ -43,6 +50,20 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  fun enterFloatingPip() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val params = PictureInPictureParams.Builder()
+        .setAspectRatio(Rational(9, 14))
+        .build()
+      runCatching { enterPictureInPictureMode(params) }
+    }
+  }
+
+  override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    viewModel.onPipModeChanged(isInPictureInPictureMode)
   }
 
   override fun onResume() {
