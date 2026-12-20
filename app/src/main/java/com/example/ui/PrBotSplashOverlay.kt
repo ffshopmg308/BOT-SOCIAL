@@ -55,13 +55,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.AFreeBorder
-import com.example.ui.theme.AFreeOrange
-import com.example.ui.theme.AFreeOrangeDark
-import com.example.ui.theme.AFreeOrangeSoft
-import com.example.ui.theme.AFreeSurface
-import com.example.ui.theme.AFreeTextPrimary
-import com.example.ui.theme.AFreeTextSecondary
+import com.example.automation.AutomationConfig
+import com.example.ui.theme.PrBorder
+import com.example.ui.theme.PrCyan
+import com.example.ui.theme.PrCyanDark
+import com.example.ui.theme.PrCyanSoft
+import com.example.ui.theme.PrNavy
+import com.example.ui.theme.PrSurface
+import com.example.ui.theme.PrTextPrimary
+import com.example.ui.theme.PrTextSecondary
 import kotlinx.coroutines.delay
 
 @Composable
@@ -80,7 +82,7 @@ fun PrBotSplashOverlay(
       1f,
       animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
     )
-    delay(700L)
+    delay(650L)
     if (betaNoticeEnabled) {
       showBetaGate = true
     } else {
@@ -90,11 +92,11 @@ fun PrBotSplashOverlay(
 
   AnimatedVisibility(visible = visible, exit = fadeOut(tween(220))) {
     Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .background(AFreeSurface)
-          .safeDrawingPadding()
-          .padding(horizontal = 24.dp),
+      modifier = Modifier
+        .fillMaxSize()
+        .background(PrNavy)
+        .safeDrawingPadding()
+        .padding(horizontal = 24.dp),
       contentAlignment = Alignment.Center,
     ) {
       Column(
@@ -104,47 +106,43 @@ fun PrBotSplashOverlay(
       ) {
         Surface(
           shape = CircleShape,
-          color = AFreeSurface,
-          shadowElevation = 10.dp,
-          border = BorderStroke(2.dp, AFreeOrangeSoft),
+          color = PrNavy,
+          shadowElevation = 12.dp,
+          border = BorderStroke(2.dp, PrCyan),
           modifier = Modifier.size(104.dp).scale(logoScale.value),
         ) {
           Image(
-            painter = painterResource(id = R.drawable.aeasybot_icon_fg_1797624325171),
-            contentDescription = "Logo A-Easy-Bot",
+            painter = painterResource(id = R.drawable.prturbo_icon_fg_1797752968462),
+            contentDescription = "Logo PR-Turbo",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().clip(CircleShape),
           )
         }
 
         Text(
-          text = "A-Easy-Bot",
+          text = "PR-Turbo",
           style = MaterialTheme.typography.headlineMedium,
           fontWeight = FontWeight.ExtraBold,
-          color = AFreeTextPrimary,
+          color = Color.White,
         )
 
-        Surface(
-          shape = RoundedCornerShape(99.dp),
-          color = AFreeOrangeSoft,
-        ) {
+        Surface(shape = RoundedCornerShape(99.dp), color = PrCyanSoft) {
           Text(
-            text = "A-E-B 0.0.1-beta01 • AFree Shorts",
+            text = "${AutomationConfig.appDisplayTitle()} • PR Social & Turbo",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            color = AFreeOrangeDark,
+            color = PrCyanDark,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
           )
         }
 
         if (showBetaGate) {
-          Spacer(Modifier.height(8.dp))
+          Spacer(Modifier.height(6.dp))
           Surface(
             shape = RoundedCornerShape(22.dp),
-            color = AFreeSurface,
-            border = BorderStroke(1.2.dp, AFreeBorder),
-            tonalElevation = 2.dp,
-            shadowElevation = 4.dp,
+            color = PrSurface,
+            border = BorderStroke(1.dp, PrBorder),
+            shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth().testTag("beta_disclaimer_card"),
           ) {
             Column(
@@ -156,26 +154,33 @@ fun PrBotSplashOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Icon(Icons.Rounded.Info, contentDescription = null, tint = AFreeOrange, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.Info, contentDescription = null, tint = PrCyan, modifier = Modifier.size(22.dp))
                 Text(
                   text = stringResource(R.string.beta_disclaimer_title),
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
-                  color = AFreeTextPrimary,
+                  color = PrTextPrimary,
                 )
               }
 
               Text(
                 text = stringResource(R.string.beta_disclaimer_body),
                 style = MaterialTheme.typography.bodyMedium,
-                color = AFreeTextSecondary,
+                color = PrTextSecondary,
                 textAlign = TextAlign.Center,
                 lineHeight = 20.sp,
               )
 
+              Text(
+                text = stringResource(R.string.beta_disclaimer_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = PrCyanDark,
+                textAlign = TextAlign.Center,
+              )
+
               Button(
                 onClick = onSplashFinished,
-                colors = ButtonDefaults.buttonColors(containerColor = AFreeOrange, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = PrCyan, contentColor = Color.White),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp).minimumInteractiveComponentSize().testTag("beta_accept_button"),
               ) {
@@ -186,11 +191,11 @@ fun PrBotSplashOverlay(
 
               OutlinedButton(
                 onClick = onDeclineAndExit,
-                border = BorderStroke(1.dp, AFreeBorder),
+                border = BorderStroke(1.dp, PrBorder),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("beta_decline_button"),
               ) {
-                Text(stringResource(R.string.beta_decline_exit), color = AFreeTextSecondary, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.beta_decline_exit), color = PrTextSecondary, fontWeight = FontWeight.SemiBold)
               }
             }
           }

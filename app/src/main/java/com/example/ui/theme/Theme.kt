@@ -5,30 +5,31 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val AFreeLightColorScheme =
-  lightColorScheme(
-    primary = AFreeOrange,
-    onPrimary = Color.White,
-    primaryContainer = AFreeOrangeSoft,
-    onPrimaryContainer = AFreeOrangeDark,
-    secondary = AFreeGreen,
-    onSecondary = Color.White,
-    secondaryContainer = AFreeGreenSoft,
-    onSecondaryContainer = AFreeGreen,
-    tertiary = AFreeRed,
-    onTertiary = Color.White,
-    tertiaryContainer = AFreeRedSoft,
-    onTertiaryContainer = AFreeRed,
-    background = AFreeBg,
-    onBackground = AFreeTextPrimary,
-    surface = AFreeSurface,
-    onSurface = AFreeTextPrimary,
-    surfaceVariant = AFreeSurfaceMuted,
-    onSurfaceVariant = AFreeTextSecondary,
-    outline = AFreeBorder,
-    error = AFreeRed,
-    onError = Color.White,
-  )
+private val PrTurboLightColorScheme = lightColorScheme(
+  primary = PrCyan,
+  onPrimary = Color.White,
+  primaryContainer = PrCyanSoft,
+  onPrimaryContainer = PrCyanDark,
+  secondary = PrEmerald,
+  onSecondary = Color.White,
+  secondaryContainer = PrEmeraldSoft,
+  onSecondaryContainer = PrEmerald,
+  tertiary = PrNavy,
+  onTertiary = Color.White,
+  tertiaryContainer = PrSurfaceMuted,
+  onTertiaryContainer = PrNavy,
+  background = PrBg,
+  onBackground = PrTextPrimary,
+  surface = PrSurface,
+  onSurface = PrTextPrimary,
+  surfaceVariant = PrSurfaceMuted,
+  onSurfaceVariant = PrTextSecondary,
+  outline = PrBorder,
+  error = PrRed,
+  onError = Color.White,
+  errorContainer = PrRedSoft,
+  onErrorContainer = PrRed,
+)
 
 @Composable
 fun TaskPilotTheme(
@@ -36,7 +37,7 @@ fun TaskPilotTheme(
   content: @Composable () -> Unit,
 ) {
   MaterialTheme(
-    colorScheme = AFreeLightColorScheme,
+    colorScheme = PrTurboLightColorScheme,
     typography = TaskPilotTypography,
     content = content,
   )

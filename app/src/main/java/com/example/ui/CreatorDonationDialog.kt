@@ -51,16 +51,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
-import com.example.ui.theme.AFreeBorder
-import com.example.ui.theme.AFreeGreen
-import com.example.ui.theme.AFreeGreenSoft
-import com.example.ui.theme.AFreeOrange
-import com.example.ui.theme.AFreeOrangeDark
-import com.example.ui.theme.AFreeOrangeSoft
-import com.example.ui.theme.AFreeSurface
-import com.example.ui.theme.AFreeSurfaceMuted
-import com.example.ui.theme.AFreeTextPrimary
-import com.example.ui.theme.AFreeTextSecondary
+import com.example.ui.theme.PrBorder
+import com.example.ui.theme.PrCyan
+import com.example.ui.theme.PrCyanDark
+import com.example.ui.theme.PrCyanSoft
+import com.example.ui.theme.PrEmerald
+import com.example.ui.theme.PrEmeraldSoft
+import com.example.ui.theme.PrSurface
+import com.example.ui.theme.PrSurfaceMuted
+import com.example.ui.theme.PrTextPrimary
+import com.example.ui.theme.PrTextSecondary
 import kotlinx.coroutines.delay
 
 const val CREATOR_DONATION_NUMBER = "0345132836"
@@ -92,8 +92,8 @@ fun CreatorDonationDialog(
     ) {
       Surface(
         shape = RoundedCornerShape(24.dp),
-        color = AFreeSurface,
-        border = BorderStroke(1.2.dp, AFreeBorder),
+        color = PrSurface,
+        border = BorderStroke(1.2.dp, PrBorder),
         shadowElevation = 10.dp,
         modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().testTag("creator_donation_dialog"),
       ) {
@@ -102,7 +102,7 @@ fun CreatorDonationDialog(
             onClick = onDismiss,
             modifier = Modifier.align(Alignment.TopEnd).minimumInteractiveComponentSize().testTag("donation_close_icon_button"),
           ) {
-            Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = AFreeTextSecondary)
+            Icon(Icons.Rounded.Close, contentDescription = "Fermer", tint = PrTextSecondary)
           }
 
           Column(
@@ -111,36 +111,36 @@ fun CreatorDonationDialog(
             verticalArrangement = Arrangement.spacedBy(14.dp),
           ) {
             Box(
-              modifier = Modifier.size(60.dp).clip(CircleShape).background(AFreeOrangeSoft),
+              modifier = Modifier.size(60.dp).clip(CircleShape).background(PrCyanSoft),
               contentAlignment = Alignment.Center,
             ) {
-              Icon(Icons.Rounded.Favorite, contentDescription = null, tint = AFreeOrange, modifier = Modifier.size(30.dp))
+              Icon(Icons.Rounded.Favorite, contentDescription = null, tint = PrCyan, modifier = Modifier.size(30.dp))
             }
 
             Text(
               text = stringResource(R.string.donation_dialog_title),
               style = MaterialTheme.typography.headlineSmall,
               fontWeight = FontWeight.Bold,
-              color = AFreeTextPrimary,
+              color = PrTextPrimary,
               textAlign = TextAlign.Center,
             )
 
             Text(
               text = stringResource(R.string.donation_dialog_subtitle),
               style = MaterialTheme.typography.bodyMedium,
-              color = AFreeTextSecondary,
+              color = PrTextSecondary,
               textAlign = TextAlign.Center,
             )
 
             Surface(
               shape = RoundedCornerShape(16.dp),
-              color = if (copied) AFreeGreenSoft else AFreeSurfaceMuted,
-              border = BorderStroke(1.dp, if (copied) AFreeGreen else AFreeBorder),
-              modifier =
-                Modifier.fillMaxWidth()
-                  .clip(RoundedCornerShape(16.dp))
-                  .clickable { if (onCopyNumber(CREATOR_DONATION_NUMBER)) copied = true }
-                  .testTag("donation_number_card"),
+              color = if (copied) PrEmeraldSoft else PrSurfaceMuted,
+              border = BorderStroke(1.dp, if (copied) PrEmerald else PrBorder),
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { if (onCopyNumber(CREATOR_DONATION_NUMBER)) copied = true }
+                .testTag("donation_number_card"),
             ) {
               Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -152,22 +152,22 @@ fun CreatorDonationDialog(
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                   modifier = Modifier.weight(1f),
                 ) {
-                  Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = AFreeOrange, modifier = Modifier.size(22.dp))
+                  Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = PrCyan, modifier = Modifier.size(22.dp))
                   Column {
-                    Text("Numéro Mobile Money", style = MaterialTheme.typography.labelSmall, color = AFreeTextSecondary)
+                    Text("Numéro Mobile Money", style = MaterialTheme.typography.labelSmall, color = PrTextSecondary)
                     Text(
                       text = CREATOR_DONATION_NUMBER,
                       style = MaterialTheme.typography.titleLarge,
                       fontWeight = FontWeight.ExtraBold,
                       letterSpacing = 1.2.sp,
-                      color = AFreeTextPrimary,
+                      color = PrTextPrimary,
                     )
                   }
                 }
                 Icon(
                   imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
                   contentDescription = "Copier",
-                  tint = if (copied) AFreeGreen else AFreeOrangeDark,
+                  tint = if (copied) PrEmerald else PrCyanDark,
                   modifier = Modifier.size(20.dp),
                 )
               }
@@ -175,8 +175,8 @@ fun CreatorDonationDialog(
 
             Surface(
               shape = RoundedCornerShape(14.dp),
-              color = AFreeSurfaceMuted,
-              border = BorderStroke(1.dp, AFreeBorder),
+              color = PrSurfaceMuted,
+              border = BorderStroke(1.dp, PrBorder),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Row(
@@ -184,14 +184,14 @@ fun CreatorDonationDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Icon(Icons.Rounded.Person, contentDescription = null, tint = AFreeOrangeDark, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Person, contentDescription = null, tint = PrCyanDark, modifier = Modifier.size(20.dp))
                 Column {
-                  Text("Nom inscrit au numéro", style = MaterialTheme.typography.labelSmall, color = AFreeTextSecondary)
+                  Text("Nom inscrit au numéro", style = MaterialTheme.typography.labelSmall, color = PrTextSecondary)
                   Text(
                     text = CREATOR_DONATION_NAME,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = AFreeTextPrimary,
+                    color = PrTextPrimary,
                   )
                 }
               }
@@ -200,7 +200,7 @@ fun CreatorDonationDialog(
             Button(
               onClick = { if (onCopyNumber(CREATOR_DONATION_NUMBER)) copied = true },
               colors = ButtonDefaults.buttonColors(
-                containerColor = if (copied) AFreeGreen else AFreeOrange,
+                containerColor = if (copied) PrEmerald else PrCyan,
                 contentColor = Color.White,
               ),
               shape = RoundedCornerShape(14.dp),
@@ -217,11 +217,11 @@ fun CreatorDonationDialog(
 
             OutlinedButton(
               onClick = onDismiss,
-              border = BorderStroke(1.dp, AFreeBorder),
+              border = BorderStroke(1.dp, PrBorder),
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("donation_dismiss_button"),
             ) {
-              Text("Plus tard", color = AFreeTextSecondary, fontWeight = FontWeight.SemiBold)
+              Text("Plus tard", color = PrTextSecondary, fontWeight = FontWeight.SemiBold)
             }
           }
         }

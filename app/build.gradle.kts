@@ -39,7 +39,7 @@ android {
       ?: betaSuffix.isNotEmpty()
 
   defaultConfig {
-    applicationId = "com.aistudio.aeasybot.q8r4mz"
+    applicationId = "com.aistudio.prturbo.w7k3nx"
     minSdk = 25
     targetSdk = 36
     versionCode = appVersionCode
@@ -49,7 +49,7 @@ android {
     }
     buildConfigField("boolean", "BETA_DISCLAIMER_ENABLED", betaDisclaimerEnabled.toString())
     buildConfigField("String", "BETA_BUILD_TAG", "\"$betaSuffix\"")
-    manifestPlaceholders["appLabel"] = "A-Easy-Bot"
+    manifestPlaceholders["appLabel"] = "PR-Turbo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -163,7 +163,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.mlkit.text.recognition)
+  // implementation(libs.mlkit.text.recognition)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

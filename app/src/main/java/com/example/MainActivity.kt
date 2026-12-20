@@ -47,6 +47,11 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    viewModel.refreshAccessibilityStatus()
+    viewModel.onAppResumed()
+  }
+
+  override fun onPause() {
+    viewModel.onAppPaused()
+    super.onPause()
   }
 }

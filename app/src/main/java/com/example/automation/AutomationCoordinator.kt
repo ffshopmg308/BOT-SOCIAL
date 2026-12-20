@@ -1,625 +1,1021 @@
 package com.example.automation
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
+sealed class BrowserCommand {
+  data class LoadUrl(val url: String) : BrowserCommand()
+  data object Reload : BrowserCommand()
+  data object GoBack : BrowserCommand()
+  data object GoForward : BrowserCommand()
+  data object ClearCookiesAndReload : BrowserCommand()
+  data object FlushCookies : BrowserCommand()
+  data class InjectDomScan(
+    val site: TaskSite,
+    val phaseName: String,
+    val allowOpenTask: Boolean,
+    val allowClickVerify: Boolean,
+    val allowClickNext: Boolean,
+  ) : BrowserCommand()
+}
+
+object ServiceControlBridge {
+  @Volatile var onStartRequested: (() -> Unit)? = null
+  @Volatile var onPauseToggled: (() -> Unit)? = null
+  @Volatile var onStopRequested: (() -> Unit)? = null
+  @Volatile var onReturnToBrowserRequested: (() -> Unit)? = null
+}
+
+/**
+ * Central state & orchestration hub for PR-Turbo:
+ * coordinates the embedded WebView (PR Social / TurboAbonnés), the strict Instagram Lite bridge,
+ * speed/anti-bot pacing, hourly caps, and full disk-backed crash/activity logging.
+ */
 object AutomationCoordinator {
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private const val MAX_LOGS = 260
+  private const val DONATION_POPUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
+
+  private val coroutineErrorHandler = CoroutineExceptionHandler { _, throwable ->
+    CrashLogStore.recordThrowable("COROUTINE", throwable)
+    refreshCrashReportsInternal()
+    log(
+      LogLevel.CRASH,
+      "Exception coroutine capturée : ${throwable.javaClass.simpleName}",
+      details = throwable.message,
+      category = LogCategory.CRASH,
+    )
+  }
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + coroutineErrorHandler)
+  private val logCounter = AtomicLong(1L)
+  private val completedTimestampsMs = ArrayDeque<Long>()
 
   private val _state = MutableStateFlow(AutomationState())
   val state: StateFlow<AutomationState> = _state.asStateFlow()
 
-  val recentVideoMemory = RecentVideoMemory(maxEntries = 300)
-  private val hourlyLikeTimestamps = mutableListOf<Long>()
-  private var likesSinceLastBreak = 0
-  private var nextBreakThresholdLikes = 18
+  private val _browserCommands = MutableSharedFlow<BrowserCommand>(extraBufferCapacity = 32)
+  val browserCommands: SharedFlow<BrowserCommand> = _browserCommands.asSharedFlow()
 
-  private var appContext: Context? = null
-  private var repository: AutomationRepository? = null
-  private var serviceBridge: ServiceControlBridge? = null
-  private var nextLogId = 1L
-  private var initialized = false
+  @Volatile private var repository: AutomationRepository? = null
+  @Volatile private var appContext: Context? = null
+  @Volatile private var initialized = false
 
-  interface ServiceControlBridge {
-    fun onStartRequested()
-    fun onPauseToggled(paused: Boolean)
-    fun onStopRequested()
-    fun onOpenAFreeRequested()
-    fun onRefreshOverlayRequested()
-    fun onWatchdogPulse()
-  }
+  private var domLoopJob: Job? = null
+  private var cooldownJob: Job? = null
+  private var pendingTimeoutJob: Job? = null
+  private var noTaskIdleTicks = 0
+  private var lastLaunchedUrl: String = ""
+  private var lastLaunchedAtMs: Long = 0L
+  private var verifyAttemptsForCurrentTask = 0
 
   fun init(context: Context) {
-    val appCtx = context.applicationContext
-    appContext = appCtx
-    refreshDeviceEnvironment(appCtx)
-    if (initialized) return
+    val ctx = context.applicationContext
+    appContext = ctx
+    if (initialized) {
+      refreshEnvironmentFlags(ctx)
+      refreshCrashReportsInternal()
+      return
+    }
     initialized = true
-    val repo = AutomationRepository(appCtx)
+    val repo = AutomationRepository(ctx)
     repository = repo
+
+    refreshEnvironmentFlags(ctx)
+    refreshCrashReportsInternal()
+
     scope.launch {
-      val saved = repo.settingsFlow.first()
-      recentVideoMemory.restore(saved.rememberedVideos)
-      val nextOpenCount = saved.appOpenCount + 1
-      repo.incrementAppOpenCount(nextOpenCount)
-      val now = System.currentTimeMillis()
-      val cooldownElapsed = (now - saved.lastDonationPopupAtMs) >= 6L * 60L * 60L * 1000L
-      val triggerOnLaunch =
-        !_state.value.isRunning &&
-          ((nextOpenCount == 2 && saved.lastDonationPopupAtMs == 0L) ||
-            (nextOpenCount >= 3 && nextOpenCount % 3 == 0 && cooldownElapsed))
-      _state.update {
-        it.copy(
-          likesCount = saved.likesCount,
-          alreadyLikedSkippedCount = saved.alreadyLikedSkippedCount,
-          scrollsCount = saved.scrollsCount,
-          failedVerifyCount = saved.failedVerifyCount,
-          knownLikedMemorySize = recentVideoMemory.size(),
-          likeTargetLimit = saved.likeTargetLimit,
-          likeButtonXRatio = saved.likeButtonXRatio,
-          likeButtonYRatio = saved.likeButtonYRatio,
-          autoDetectHeartPosition = saved.autoDetectHeartPosition,
-          autoRefreshOnStuck = saved.autoRefreshOnStuck,
-          antiDuplicateEnabled = saved.antiDuplicateEnabled,
-          showOverlayWhenIdle = saved.showOverlayWhenIdle,
-          ocrEnabled = if (it.isOcrSupportedOnDevice) saved.ocrEnabled else false,
-          humanModeEnabled = saved.humanModeEnabled,
-          antiDetectionConfig = saved.antiDetectionConfig,
-          powerLevelPercent = saved.powerLevelPercent,
-          fastDetectionBoost = saved.fastDetectionBoost,
-          lastDonationPopupAtMs = saved.lastDonationPopupAtMs,
-          shouldShowDonationPopup = triggerOnLaunch,
-        )
+      runCatching {
+        val saved = repo.settingsFlow.first()
+        val initialSite = when (saved.siteMode) {
+          SiteMode.TURBO_ONLY -> TaskSite.TURBO_ABONNES
+          else -> TaskSite.PR_SOCIAL
+        }
+        _state.update {
+          it.copy(
+            siteMode = saved.siteMode,
+            activeSite = initialSite,
+            currentUrl = initialSite.tasksUrl,
+            speedPercent = saved.speedPercent,
+            humanJitterEnabled = saved.humanJitterEnabled,
+            autoSwitchOnNoTasks = saved.autoSwitchOnNoTasks,
+            preferIgLite = saved.preferIgLite,
+            maxTasksPerHour = saved.maxTasksPerHour,
+            showOverlayWhenIdle = saved.showOverlayWhenIdle,
+            followsDone = saved.followsDone,
+            likesDone = saved.likesDone,
+            alreadyDoneSkipped = saved.alreadyDoneSkipped,
+            nonIgBlockedCount = saved.nonIgBlockedCount,
+            errorsCount = saved.errorsCount,
+            lastDonationPopupAtMs = saved.lastDonationPopupAtMs,
+          )
+        }
+        val nextOpens = saved.appOpenCount + 1
+        repo.incrementAppOpenCount(nextOpens)
+        val now = System.currentTimeMillis()
+        if (nextOpens >= 2 && (now - saved.lastDonationPopupAtMs) > DONATION_POPUP_INTERVAL_MS) {
+          _state.update { it.copy(shouldShowDonationPopup = true, lastDonationPopupAtMs = now) }
+          repo.saveLastDonationPopupAt(now)
+        }
+      }.onFailure { err ->
+        CrashLogStore.recordThrowable("INIT_SETTINGS", err)
       }
-      nextBreakThresholdLikes = AntiDetectionEngine.nextBreakThreshold(saved.antiDetectionConfig)
-    }
-  }
-
-  fun refreshDeviceEnvironment(context: Context) {
-    val appCtx = context.applicationContext
-    val afreePkg = AutomationConfig.findAFreePackage(appCtx)
-    val hw = PerformanceEngine.detectDeviceHardware(appCtx)
-    _state.update { cur ->
-      cur.copy(
-        isAFreeInstalled = afreePkg != null,
-        afreePackageName = afreePkg ?: AutomationConfig.AFREE_DEFAULT_PACKAGE,
-        cpuCores = hw.cpuCores,
-        totalRamGb = hw.totalRamGb,
-        isLowRamDevice = hw.isLowRamDevice,
+      log(
+        LogLevel.INFO,
+        "PR-Turbo initialisé (${AutomationConfig.appDisplayTitle()})",
+        details = AutomationConfig.androidCompatibilitySummary(),
+        category = LogCategory.SYSTEM,
       )
+      syncKeepAlive()
     }
   }
 
-  fun attachService(bridge: ServiceControlBridge) {
-    serviceBridge = bridge
+  fun refreshEnvironmentFlags(context: Context? = appContext) {
+    val ctx = context ?: return
+    val a11yEnabled = AutomationConfig.isAccessibilityServiceEnabledInSettings(
+      ctx,
+      TaskPilotAccessibilityService::class.java,
+    )
+    val overlayGranted =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(ctx) else true
+    val notifGranted = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+    val batteryIgnored =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        (ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+          ?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+      } else {
+        true
+      }
+    val igLite = AutomationConfig.isPackageInstalled(ctx, InstagramLiteEngine.IG_LITE_PACKAGE)
+    val igFull = AutomationConfig.isPackageInstalled(ctx, InstagramLiteEngine.IG_ANDROID_PACKAGE)
+
     _state.update {
       it.copy(
-        isAccessibilityEnabled = true,
-        isServiceConnected = true,
+        isAccessibilityEnabled = a11yEnabled,
+        isOverlayPermissionGranted = overlayGranted,
+        isNotificationPermissionGranted = notifGranted,
+        isBatteryOptimizationIgnored = batteryIgnored,
+        isIgLiteInstalled = igLite,
+        isIgAndroidInstalled = igFull,
       )
     }
-    log(LogLevel.INFO, "Service A-Easy-Bot connecté (${AutomationConfig.androidCompatibilitySummary()}).")
-    syncKeepAliveService()
+    syncKeepAlive()
   }
 
-  fun detachService() {
-    serviceBridge = null
+  fun setServiceConnected(connected: Boolean) {
     _state.update {
       it.copy(
-        isAccessibilityEnabled = false,
-        isServiceConnected = false,
-        isRunning = false,
-        isPaused = false,
-        phase = AutomationPhase.IDLE,
+        isServiceConnected = connected,
+        isAccessibilityEnabled = connected || it.isAccessibilityEnabled,
       )
     }
-    syncKeepAliveService()
-  }
-
-  fun setAccessibilityEnabled(enabled: Boolean) {
-    _state.update {
-      it.copy(
-        isAccessibilityEnabled = enabled,
-        isServiceConnected = if (!enabled) false else (serviceBridge != null),
-      )
-    }
-    syncKeepAliveService()
-  }
-
-  fun updateServiceCapabilities(
-    canRetrieveWindowContent: Boolean,
-    canPerformGestures: Boolean,
-    canTakeScreenshot: Boolean,
-  ) {
-    _state.update {
-      it.copy(
-        canRetrieveWindowContent = canRetrieveWindowContent,
-        canPerformGestures = canPerformGestures,
-        canTakeScreenshotCapability = canTakeScreenshot,
-      )
-    }
-  }
-
-  fun setOverlayPermissionGranted(granted: Boolean) {
-    val changed = _state.value.isOverlayPermissionGranted != granted
-    _state.update { it.copy(isOverlayPermissionGranted = granted) }
-    if (changed) serviceBridge?.onRefreshOverlayRequested()
-  }
-
-  fun setNotificationPermissionGranted(granted: Boolean) {
-    _state.update { it.copy(isNotificationPermissionGranted = granted) }
-  }
-
-  fun setBatteryOptimizationIgnored(ignored: Boolean) {
-    _state.update { it.copy(isBatteryOptimizationIgnored = ignored) }
+    log(
+      if (connected) LogLevel.SUCCESS else LogLevel.WARNING,
+      if (connected) "Pont Accessibilité IG Lite connecté" else "Pont Accessibilité déconnecté",
+      category = LogCategory.IG_LITE,
+    )
+    syncKeepAlive()
   }
 
   fun setKeepAliveServiceActive(active: Boolean) {
     _state.update { it.copy(isKeepAliveServiceActive = active) }
   }
 
-  fun refreshOverlay() {
-    serviceBridge?.onRefreshOverlayRequested()
-    syncKeepAliveService()
-  }
-
-  fun notifyWatchdogPulse() {
-    serviceBridge?.onWatchdogPulse()
-  }
-
-  fun closeOverlayFromHud() {
-    _state.update { it.copy(isHudClosedByUser = true, showOverlayWhenIdle = false) }
-    persistPreferences()
-    serviceBridge?.onRefreshOverlayRequested()
-    syncKeepAliveService()
-    log(LogLevel.INFO, "Fenêtre flottante fermée (réactivable depuis l'accueil).")
-  }
-
-  fun reopenOverlayFromDashboard() {
-    _state.update { it.copy(isHudClosedByUser = false, showOverlayWhenIdle = true) }
-    persistPreferences()
-    serviceBridge?.onRefreshOverlayRequested()
-    syncKeepAliveService()
-  }
-
   fun startAutomation() {
-    val current = _state.value
-    if (!current.isAccessibilityEnabled) {
-      log(LogLevel.WARNING, "Activez d'abord le service d'accessibilité A-Easy-Bot.")
+    val s = _state.value
+    if (!s.isAccessibilityEnabled) {
+      log(
+        LogLevel.WARNING,
+        "Active d'abord l'Accessibilité PR-Turbo pour exécuter les tâches IG Lite.",
+        category = LogCategory.SYSTEM,
+      )
+      _state.update { it.copy(hudTelemetry = "Active l'accessibilité PR-Turbo") }
       return
     }
-    val bridge = serviceBridge
-    if (bridge == null) {
-      _state.update {
-        it.copy(
-          isRunning = false,
-          isPaused = false,
-          isServiceConnected = false,
-          phase = AutomationPhase.ERROR,
-        )
-      }
-      log(LogLevel.ERROR, "Service non lié — désactivez puis réactivez A-Easy-Bot dans Accessibilité.")
+    if (!s.hasAnyInstagramApp) {
+      log(
+        LogLevel.ERROR,
+        "Instagram Lite ni Instagram n'est installé sur cet appareil.",
+        category = LogCategory.IG_LITE,
+      )
+      _state.update { it.copy(hudTelemetry = "Installe Instagram Lite pour continuer") }
       return
     }
-    likesSinceLastBreak = 0
-    nextBreakThresholdLikes = AntiDetectionEngine.nextBreakThreshold(_state.value.antiDetectionConfig)
+
+    noTaskIdleTicks = 0
+    verifyAttemptsForCurrentTask = 0
     _state.update {
       it.copy(
         isRunning = true,
         isPaused = false,
-        isServiceConnected = true,
         isHudClosedByUser = false,
-        cooldownRemainingSec = 0,
-        lastCooldownReason = null,
-        diagnosticTickCount = 0L,
-        phase = AutomationPhase.OPENING_AFREE,
+        activeAlert = PageAlertType.NONE,
+        alertDetail = null,
+        phase = AutomationPhase.SCANNING_BROWSER,
+        hudTelemetry = "Analyse DOM sur ${it.activeSite.label}…",
       )
     }
-    log(LogLevel.INFO, "Démarrage A-Easy-Bot → ouverture d'AFree Shorts.")
-    syncKeepAliveService()
-    bridge.onStartRequested()
+    log(
+      LogLevel.SUCCESS,
+      "Bot PR-Turbo démarré sur ${s.activeSite.label} (${s.speedPercent}% • ${s.timings.modeLabel})",
+      details = "IG cible : ${s.activeInstagramPackageLabel}",
+      category = LogCategory.SYSTEM,
+    )
+    syncKeepAlive()
+    startDomLoop()
   }
 
   fun togglePause() {
-    val current = _state.value
-    if (!current.isRunning) {
+    val s = _state.value
+    if (!s.isRunning) {
       startAutomation()
       return
     }
-    val nextPaused = !current.isPaused
+    val nextPaused = !s.isPaused
     _state.update {
       it.copy(
         isPaused = nextPaused,
-        phase = if (nextPaused) AutomationPhase.PAUSED else AutomationPhase.ANALYZING_VIDEO,
+        phase = if (nextPaused) AutomationPhase.PAUSED else AutomationPhase.SCANNING_BROWSER,
+        activeAlert = if (!nextPaused) PageAlertType.NONE else it.activeAlert,
+        alertDetail = if (!nextPaused) null else it.alertDetail,
+        hudTelemetry = if (nextPaused) "En pause — appuie sur Play pour reprendre" else "Reprise sur ${it.activeSite.label}…",
       )
     }
-    log(LogLevel.INFO, if (nextPaused) "Bot mis en pause." else "Reprise de l'auto-like AFree.")
-    serviceBridge?.onPauseToggled(nextPaused)
+    log(
+      LogLevel.INFO,
+      if (nextPaused) "Automatisation mise en pause" else "Automatisation reprise",
+      category = LogCategory.SYSTEM,
+    )
+    if (nextPaused) {
+      domLoopJob?.cancel()
+      _browserCommands.tryEmit(BrowserCommand.FlushCookies)
+    } else {
+      startDomLoop()
+    }
+    syncKeepAlive()
   }
 
-  fun pauseForTargetReached() {
+  fun resumeAfterUserAlert() {
+    val s = _state.value
     _state.update {
       it.copy(
-        isPaused = true,
-        phase = AutomationPhase.TARGET_REACHED,
+        activeAlert = PageAlertType.NONE,
+        alertDetail = null,
+        isPaused = false,
+        phase = if (it.isRunning) AutomationPhase.SCANNING_BROWSER else AutomationPhase.IDLE,
+        hudTelemetry = "Reprise après intervention utilisateur",
       )
     }
-    log(LogLevel.SUCCESS, "Objectif de ${_state.value.likeTargetLimit} likes atteint — bot en pause.")
-    serviceBridge?.onPauseToggled(true)
+    log(LogLevel.INFO, "Alerte validée — reprise du navigateur", category = LogCategory.ANTI_BOT)
+    if (_state.value.isRunning) startDomLoop()
   }
 
-  fun stopAutomation() {
-    val now = System.currentTimeMillis()
-    _state.update { cur ->
-      val canPop =
-        cur.likesCount >= 25 &&
-          (cur.lastDonationPopupAtMs == 0L || (now - cur.lastDonationPopupAtMs) >= 6L * 60L * 60L * 1000L)
-      cur.copy(
+  fun stopAutomation(reason: String = "Arrêt demandé") {
+    domLoopJob?.cancel()
+    cooldownJob?.cancel()
+    pendingTimeoutJob?.cancel()
+    domLoopJob = null
+    cooldownJob = null
+    pendingTimeoutJob = null
+    noTaskIdleTicks = 0
+    verifyAttemptsForCurrentTask = 0
+
+    _state.update {
+      it.copy(
         isRunning = false,
         isPaused = false,
-        cooldownRemainingSec = 0,
-        lastCooldownReason = null,
+        pendingTask = null,
         phase = AutomationPhase.IDLE,
-        shouldShowDonationPopup = cur.shouldShowDonationPopup || canPop,
+        cooldownRemainingSec = 0,
+        hudTelemetry = reason,
       )
     }
-    log(LogLevel.INFO, "Bot arrêté.")
-    syncKeepAliveService()
-    serviceBridge?.onStopRequested()
+    _browserCommands.tryEmit(BrowserCommand.FlushCookies)
+    log(LogLevel.INFO, "PR-Turbo arrêté : $reason", category = LogCategory.SYSTEM)
+    syncKeepAlive()
   }
 
-  fun openAFreeNow() {
-    val bridge = serviceBridge
-    if (bridge != null) {
-      bridge.onOpenAFreeRequested()
-    } else {
-      appContext?.let { AutomationConfig.launchAFree(it, _state.value.afreePackageName) }
-    }
+  fun setHudClosedByUser(closed: Boolean) {
+    _state.update { it.copy(isHudClosedByUser = closed) }
+    syncKeepAlive()
   }
 
-  fun showDonationPopupNow() {
-    _state.update { it.copy(shouldShowDonationPopup = true) }
-  }
-
-  fun dismissDonationPopup() {
-    val now = System.currentTimeMillis()
-    _state.update { it.copy(shouldShowDonationPopup = false, lastDonationPopupAtMs = now) }
-    scope.launch { repository?.saveLastDonationPopupAt(now) }
-  }
-
-  fun updatePhase(phase: AutomationPhase) {
-    _state.update { it.copy(phase = phase) }
-  }
-
-  fun updateHeartObservation(
-    status: HeartColorStatus,
-    orangeRatio: Float,
-    signature: String?,
-  ) {
+  fun switchActiveSite(site: TaskSite, forceLoad: Boolean = true) {
+    noTaskIdleTicks = 0
     _state.update {
       it.copy(
-        lastHeartStatus = status,
-        lastHeartOrangeRatio = orangeRatio,
-        lastDetectedSignature = signature ?: it.lastDetectedSignature,
+        activeSite = site,
+        currentUrl = site.tasksUrl,
+        activeAlert = PageAlertType.NONE,
+        alertDetail = null,
+        hudTelemetry = "Ouverture ${site.label}…",
       )
     }
-  }
-
-  fun updateAutoDetectedHeart(
-    xRatio: Float,
-    yRatio: Float,
-    stackCount: Int,
-    sourceLabel: String,
-  ) {
-    val clampedX = xRatio.coerceIn(0.75f, 0.96f)
-    val clampedY = yRatio.coerceIn(0.20f, 0.80f)
-    val cur = _state.value
-    val dx = cur.autoDetectedHeartXRatio?.let { kotlin.math.abs(it - clampedX) } ?: 1f
-    val dy = cur.autoDetectedHeartYRatio?.let { kotlin.math.abs(it - clampedY) } ?: 1f
-    if (dx < 0.008f && dy < 0.006f && cur.autoDetectStackCount == stackCount && cur.autoDetectSourceLabel == sourceLabel) {
-      return
-    }
-    _state.update {
-      it.copy(
-        autoDetectedHeartXRatio = clampedX,
-        autoDetectedHeartYRatio = clampedY,
-        autoDetectStackCount = stackCount,
-        autoDetectSourceLabel = sourceLabel,
-      )
+    log(LogLevel.INFO, "Bascule vers ${site.label}", details = site.tasksUrl, category = LogCategory.WEB)
+    if (forceLoad) {
+      _browserCommands.tryEmit(BrowserCommand.LoadUrl(site.tasksUrl))
     }
   }
 
-  fun clearAutoDetectedHeart(statusLabel: String = "En attente de scan") {
-    _state.update {
-      it.copy(
-        autoDetectedHeartXRatio = null,
-        autoDetectedHeartYRatio = null,
-        autoDetectStackCount = 0,
-        autoDetectSourceLabel = statusLabel,
-      )
+  fun setSiteMode(mode: SiteMode) {
+    val targetSite = when (mode) {
+      SiteMode.PR_SOCIAL_ONLY -> TaskSite.PR_SOCIAL
+      SiteMode.TURBO_ONLY -> TaskSite.TURBO_ABONNES
+      SiteMode.DUAL_ALTERNATE -> _state.value.activeSite
+    }
+    _state.update { it.copy(siteMode = mode, activeSite = targetSite) }
+    persistPreferences()
+    log(LogLevel.INFO, "Mode site : ${mode.label}", category = LogCategory.SYSTEM)
+    if (mode != SiteMode.DUAL_ALTERNATE) {
+      _browserCommands.tryEmit(BrowserCommand.LoadUrl(targetSite.tasksUrl))
     }
   }
 
-  fun updateDiagnostics(windowPkg: String, nodeCount: Int) {
-    _state.update {
-      it.copy(
-        diagnosticWindowPkg = windowPkg.ifBlank { "Aucune" },
-        diagnosticNodeCount = nodeCount,
-        diagnosticTickCount = it.diagnosticTickCount + 1L,
-      )
-    }
+  fun setSpeedPercent(percent: Int) {
+    val clamped = percent.coerceIn(PrTurboSpeedEngine.MIN_SPEED_PERCENT, PrTurboSpeedEngine.MAX_SPEED_PERCENT)
+    _state.update { it.copy(speedPercent = clamped) }
+    persistPreferences()
+    val t = _state.value.timings
+    log(LogLevel.INFO, "Vitesse réglée : ${t.speedPercent}% (${t.modeLabel})", category = LogCategory.SPEED)
   }
 
-  fun updateReactionLatency(latencyMs: Long) {
-    _state.update { it.copy(lastReactionLatencyMs = latencyMs.coerceAtLeast(1L)) }
+  fun setHumanJitterEnabled(enabled: Boolean) {
+    _state.update { it.copy(humanJitterEnabled = enabled) }
+    persistPreferences()
+    log(LogLevel.INFO, "Variation humaine (anti-bot) : ${if (enabled) "active" else "désactivée"}", category = LogCategory.ANTI_BOT)
   }
 
-  fun recordLikeSuccess(signature: String?) {
-    if (!signature.isNullOrBlank()) {
-      recentVideoMemory.record(signature)
-      val snap = recentVideoMemory.snapshot()
-      scope.launch { repository?.saveRememberedVideos(snap) }
-    }
-    val now = System.currentTimeMillis()
-    val hourlyCount: Int
-    synchronized(hourlyLikeTimestamps) {
-      hourlyLikeTimestamps.add(now)
-      val pruned = AntiDetectionEngine.pruneHourlyWindow(hourlyLikeTimestamps, now)
-      hourlyLikeTimestamps.clear()
-      hourlyLikeTimestamps.addAll(pruned)
-      hourlyCount = pruned.size
-      likesSinceLastBreak++
-    }
-    _state.update {
-      it.copy(
-        likesCount = it.likesCount + 1,
-        likesInLastHour = hourlyCount,
-        knownLikedMemorySize = recentVideoMemory.size(),
-      )
-    }
-    persistStats()
-  }
-
-  fun checkHourlyCapStatus(nowMs: Long = System.currentTimeMillis()): HourlyCapStatus {
-    val pruned: List<Long>
-    synchronized(hourlyLikeTimestamps) {
-      pruned = AntiDetectionEngine.pruneHourlyWindow(hourlyLikeTimestamps, nowMs)
-      hourlyLikeTimestamps.clear()
-      hourlyLikeTimestamps.addAll(pruned)
-    }
-    val status = AntiDetectionEngine.checkHourlyCap(pruned, nowMs, _state.value.antiDetectionConfig)
-    _state.update { it.copy(likesInLastHour = status.likesInWindow) }
-    return status
-  }
-
-  fun consumeRestBreakIfDue(): RestBreakPlan? {
-    val config = _state.value.antiDetectionConfig
-    val plan =
-      AntiDetectionEngine.computeRestBreakIfNeeded(
-        likesSinceLastBreak = likesSinceLastBreak,
-        nextThresholdLikes = nextBreakThresholdLikes,
-        config = config,
-      ) ?: return null
-    likesSinceLastBreak = 0
-    nextBreakThresholdLikes = plan.nextThresholdLikes
-    _state.update { it.copy(restBreaksCount = it.restBreaksCount + 1) }
-    return plan
-  }
-
-  fun recordNaturalSkip() {
-    _state.update { it.copy(naturalSkipsCount = it.naturalSkipsCount + 1) }
-  }
-
-  fun updateCooldown(remainingSec: Int, reason: String?) {
-    _state.update {
-      it.copy(
-        cooldownRemainingSec = remainingSec.coerceAtLeast(0),
-        lastCooldownReason = if (remainingSec > 0) reason else null,
-      )
-    }
-  }
-
-  fun recordAlreadyLikedSkip(signature: String?) {
-    if (!signature.isNullOrBlank()) {
-      recentVideoMemory.record(signature)
-    }
-    _state.update {
-      it.copy(
-        alreadyLikedSkippedCount = it.alreadyLikedSkippedCount + 1,
-        knownLikedMemorySize = recentVideoMemory.size(),
-      )
-    }
-    persistStats()
-  }
-
-  fun recordScroll() {
-    _state.update { it.copy(scrollsCount = it.scrollsCount + 1) }
-    persistStats()
-  }
-
-  fun recordVerifyFailure() {
-    _state.update { it.copy(failedVerifyCount = it.failedVerifyCount + 1) }
-    persistStats()
-  }
-
-  fun updatePreferences(
-    likeTargetLimit: Int = _state.value.likeTargetLimit,
-    likeButtonXRatio: Float = _state.value.likeButtonXRatio,
-    likeButtonYRatio: Float = _state.value.likeButtonYRatio,
-    autoDetectHeartPosition: Boolean = _state.value.autoDetectHeartPosition,
-    autoRefreshOnStuck: Boolean = _state.value.autoRefreshOnStuck,
-    antiDuplicateEnabled: Boolean = _state.value.antiDuplicateEnabled,
-    showOverlayWhenIdle: Boolean = _state.value.showOverlayWhenIdle,
-    ocrEnabled: Boolean = _state.value.ocrEnabled,
-    humanModeEnabled: Boolean = _state.value.humanModeEnabled,
-    antiDetectionConfig: AntiDetectionConfig = _state.value.antiDetectionConfig,
-    powerLevelPercent: Int = _state.value.powerLevelPercent,
-    fastDetectionBoost: Boolean = _state.value.fastDetectionBoost,
-  ) {
-    val clampedPower =
-      powerLevelPercent.coerceIn(PerformanceEngine.MIN_POWER_PERCENT, PerformanceEngine.MAX_POWER_PERCENT)
-    val clampedAd =
-      antiDetectionConfig.copy(
-        maxLikesPerHour =
-          antiDetectionConfig.maxLikesPerHour.coerceIn(
-            AntiDetectionEngine.MIN_HOURLY_CAP,
-            AntiDetectionEngine.MAX_HOURLY_CAP,
-          ),
-      )
-    val previousLevel = _state.value.antiDetectionConfig.effectiveLevel
-    _state.update {
-      it.copy(
-        likeTargetLimit = likeTargetLimit.coerceAtLeast(0),
-        likeButtonXRatio = likeButtonXRatio.coerceIn(0.75f, 0.96f),
-        likeButtonYRatio = likeButtonYRatio.coerceIn(0.20f, 0.80f),
-        autoDetectHeartPosition = autoDetectHeartPosition,
-        autoRefreshOnStuck = autoRefreshOnStuck,
-        antiDuplicateEnabled = antiDuplicateEnabled,
-        showOverlayWhenIdle = showOverlayWhenIdle,
-        isHudClosedByUser = if (showOverlayWhenIdle) false else it.isHudClosedByUser,
-        ocrEnabled = if (it.isOcrSupportedOnDevice) ocrEnabled else false,
-        humanModeEnabled = clampedAd.enabled && humanModeEnabled,
-        antiDetectionConfig = clampedAd,
-        powerLevelPercent = clampedPower,
-        fastDetectionBoost = fastDetectionBoost,
-      )
-    }
-    if (clampedAd.effectiveLevel != previousLevel) {
-      nextBreakThresholdLikes = AntiDetectionEngine.nextBreakThreshold(clampedAd)
-    }
+  fun setAutoSwitchOnNoTasks(enabled: Boolean) {
+    _state.update { it.copy(autoSwitchOnNoTasks = enabled) }
     persistPreferences()
   }
 
-  fun resetCalibration() {
-    updatePreferences(
-      likeButtonXRatio = AFreeLikeEngine.DEFAULT_LIKE_X_RATIO,
-      likeButtonYRatio = AFreeLikeEngine.DEFAULT_LIKE_Y_RATIO,
+  fun setPreferIgLite(enabled: Boolean) {
+    _state.update { it.copy(preferIgLite = enabled) }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      "Cible Instagram : ${if (enabled) "Instagram Lite prioritaire" else "Instagram complet prioritaire"}",
+      category = LogCategory.IG_LITE,
     )
-    log(LogLevel.INFO, "Position du bouton cœur réinitialisée (91 %, 50 %).")
   }
 
-  fun resetStats() {
-    synchronized(hourlyLikeTimestamps) {
-      hourlyLikeTimestamps.clear()
-      likesSinceLastBreak = 0
+  fun setMaxTasksPerHour(cap: Int) {
+    val clamped = cap.coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP)
+    _state.update { it.copy(maxTasksPerHour = clamped) }
+    persistPreferences()
+  }
+
+  fun setShowOverlayWhenIdle(enabled: Boolean) {
+    _state.update {
+      it.copy(
+        showOverlayWhenIdle = enabled,
+        isHudClosedByUser = if (enabled) false else it.isHudClosedByUser,
+      )
+    }
+    persistPreferences()
+    syncKeepAlive()
+  }
+
+  fun sendBrowserCommand(cmd: BrowserCommand) {
+    _browserCommands.tryEmit(cmd)
+  }
+
+  fun onBrowserPageStarted(url: String) {
+    val inferredSite = when {
+      url.contains("turboabonnes.com", ignoreCase = true) -> TaskSite.TURBO_ABONNES
+      url.contains("pr.social", ignoreCase = true) -> TaskSite.PR_SOCIAL
+      else -> _state.value.activeSite
     }
     _state.update {
       it.copy(
-        likesCount = 0,
-        alreadyLikedSkippedCount = 0,
-        naturalSkipsCount = 0,
-        restBreaksCount = 0,
-        likesInLastHour = 0,
-        scrollsCount = 0,
-        failedVerifyCount = 0,
+        currentUrl = url,
+        activeSite = inferredSite,
+        isPageLoading = true,
       )
     }
-    scope.launch { repository?.resetStats() }
-    log(LogLevel.INFO, "Compteurs réinitialisés.")
+    CrashLogStore.addBreadcrumb("WEB_START", url)
   }
 
-  fun clearVideoMemory() {
-    recentVideoMemory.clear()
-    _state.update { it.copy(knownLikedMemorySize = 0) }
-    scope.launch { repository?.clearRememberedVideos() }
-    log(LogLevel.INFO, "Mémoire des vidéos déjà likées vidée.")
+  fun onBrowserProgressChanged(progress: Int) {
+    _state.update { it.copy(pageProgress = progress.coerceIn(0, 100)) }
   }
 
-  fun log(level: LogLevel, message: String) {
-    val now = System.currentTimeMillis()
-    _state.update { state ->
-      val latest = state.logs.firstOrNull()
-      if (latest != null && latest.message == message && (now - latest.timestampMs) < 3_500L) {
-        state.copy(hudTelemetry = message)
-      } else {
-        val entry =
-          AutomationLogEntry(
-            id = nextLogId++,
-            timestampMs = now,
-            level = level,
-            message = message,
+  fun onBrowserPageFinished(url: String, title: String) {
+    _state.update {
+      it.copy(
+        currentUrl = url,
+        currentPageTitle = title,
+        isPageLoading = false,
+        pageProgress = 100,
+      )
+    }
+    CrashLogStore.addBreadcrumb("WEB_DONE", "$title ($url)")
+    val alert = BrowserTaskEngine.detectPageAlert(url, title, "")
+    if (alert == PageAlertType.LOGIN_REQUIRED || alert == PageAlertType.GOOGLE_OAUTH) {
+      triggerUserAlert(alert, "Connecte-toi manuellement puis appuie sur Reprendre.")
+    }
+  }
+
+  fun onBrowserError(description: String, url: String) {
+    incrementError("WebView: $description", details = url, category = LogCategory.WEB)
+  }
+
+  fun onBrowserSslError(url: String) {
+    incrementError("Certificat SSL invalide bloqué (sécurité)", details = url, category = LogCategory.WEB)
+  }
+
+  fun onWebViewRendererCrashed(didCrash: Boolean, priority: Int) {
+    val msg = "Renderer WebView arrêté (didCrash=$didCrash, priority=$priority) — récupération auto lancée"
+    CrashLogStore.recordCrash(
+      source = "WEBVIEW_RENDERER",
+      threadName = Thread.currentThread().name,
+      exceptionClass = if (didCrash) "WebViewRendererCrash" else "WebViewOomKill",
+      message = msg,
+      stackTrace = "URL: ${_state.value.currentUrl}\nPhase: ${_state.value.phase.label}\nSite: ${_state.value.activeSite.label}",
+    )
+    _state.update {
+      it.copy(
+        webViewRecoveriesCount = it.webViewRecoveriesCount + 1,
+        errorsCount = it.errorsCount + 1,
+        hudTelemetry = "Récupération auto du navigateur…",
+      )
+    }
+    refreshCrashReportsInternal()
+    log(LogLevel.CRASH, msg, category = LogCategory.CRASH)
+    persistStats()
+  }
+
+  fun onJsError(message: String, url: String) {
+    log(LogLevel.WARNING, "Erreur JS : $message", details = url, category = LogCategory.DOM)
+  }
+
+  fun onExternalUrlIntercepted(rawUrl: String): Boolean {
+    val s = _state.value
+    if (BrowserTaskEngine.isAllowedBrowserHost(rawUrl)) return false
+
+    if (BrowserTaskEngine.isInstagramUrl(rawUrl)) {
+      val resolved =
+        if (rawUrl.lowercase().startsWith("intent://")) {
+          BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: rawUrl
+        } else {
+          rawUrl
+        }
+      val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, s.currentPageTitle)
+      launchInstagramTask(resolved, action, label = "Lien externe IG")
+      return true
+    }
+
+    if (BrowserTaskEngine.isKnownNonInstagramExternalUrl(rawUrl)) {
+      _state.update { it.copy(nonIgBlockedCount = it.nonIgBlockedCount + 1) }
+      persistStats()
+      log(LogLevel.WARNING, "Lien externe non-Instagram bloqué", details = rawUrl, category = LogCategory.ANTI_BOT)
+      return true
+    }
+
+    log(LogLevel.WARNING, "Lien externe inconnu bloqué : ${rawUrl.take(90)}", category = LogCategory.WEB)
+    return true
+  }
+
+  fun onDomEventJson(json: String) {
+    runCatching {
+      val obj = JSONObject(json)
+      val event = obj.optString("event", "")
+      val label = obj.optString("label", "")
+      val url = obj.optString("url", _state.value.currentUrl)
+      val title = obj.optString("title", "")
+      val bodySample = obj.optString("bodySample", "")
+
+      val pageAlert = BrowserTaskEngine.detectPageAlert(url, title, bodySample)
+      if (pageAlert == PageAlertType.CLOUDFLARE || pageAlert == PageAlertType.CAPTCHA ||
+        pageAlert == PageAlertType.LOGIN_REQUIRED || pageAlert == PageAlertType.GOOGLE_OAUTH
+      ) {
+        triggerUserAlert(pageAlert, pageAlert.label)
+        return
+      }
+
+      when (event) {
+        "alert" -> {
+          val alertName = obj.optString("alert", "")
+          val type = runCatching { PageAlertType.valueOf(alertName) }.getOrDefault(PageAlertType.CAPTCHA)
+          triggerUserAlert(type, "Résous la vérification dans le navigateur puis appuie sur Reprendre.")
+        }
+
+        "ig_task_found" -> {
+          noTaskIdleTicks = 0
+          val taskUrl = obj.optString("taskUrl", "")
+          val actionStr = obj.optString("actionType", "FOLLOW")
+          val action = runCatching { IgActionType.valueOf(actionStr) }.getOrDefault(IgActionType.FOLLOW)
+          if (taskUrl.isNotBlank() && BrowserTaskEngine.isInstagramUrl(taskUrl)) {
+            launchInstagramTask(taskUrl, action, label = label)
+          }
+        }
+
+        "opening_task" -> {
+          noTaskIdleTicks = 0
+          log(
+            LogLevel.INFO,
+            "Ouverture tâche DOM (${label.ifBlank { obj.optString("actionType") }})",
+            details = obj.optString("cardSample").take(140),
+            category = LogCategory.DOM,
           )
-        val updated = (listOf(entry) + state.logs).take(250)
-        state.copy(logs = updated, hudTelemetry = message)
+        }
+
+        "clicked_verify" -> {
+          verifyAttemptsForCurrentTask = 0
+          log(LogLevel.SUCCESS, "Bouton Vérifier cliqué (${label.ifBlank { "OK" }})", category = LogCategory.DOM)
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.NEXT_TASK,
+              hudTelemetry = "Vérification envoyée → tâche suivante",
+            )
+          }
+        }
+
+        "clicked_next" -> {
+          noTaskIdleTicks = 0
+          verifyAttemptsForCurrentTask = 0
+          log(LogLevel.INFO, "Passage tâche suivante ($label)", category = LogCategory.DOM)
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.SCANNING_BROWSER,
+              hudTelemetry = "Recherche prochaine tâche Instagram…",
+            )
+          }
+        }
+
+        "scan_idle" -> {
+          val blocked = obj.optInt("blockedCount", 0)
+          if (blocked > 0) {
+            _state.update { it.copy(nonIgBlockedCount = it.nonIgBlockedCount + blocked) }
+            persistStats()
+            log(LogLevel.INFO, "$blocked tâche(s) non-Instagram ignorée(s)", category = LogCategory.ANTI_BOT)
+          }
+          handleNoTaskTick(pageAlert == PageAlertType.NO_TASKS)
+        }
+
+        "scan_heartbeat" -> {
+          if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
+            verifyAttemptsForCurrentTask++
+            if (verifyAttemptsForCurrentTask >= 4) {
+              verifyAttemptsForCurrentTask = 0
+              _state.update {
+                it.copy(
+                  phase = AutomationPhase.SCANNING_BROWSER,
+                  hudTelemetry = "Aucun bouton Vérifier détecté → reprise scan",
+                )
+              }
+            }
+          }
+        }
+      }
+    }.onFailure { err ->
+      CrashLogStore.recordThrowable("DOM_JSON_PARSE", err)
+      log(LogLevel.ERROR, "Erreur lecture événement DOM", details = err.message, category = LogCategory.DOM)
+    }
+  }
+
+  private fun launchInstagramTask(url: String, actionType: IgActionType, label: String) {
+    val s = _state.value
+    if (!s.isRunning || s.isPaused) return
+
+    val now = System.currentTimeMillis()
+    if (url == lastLaunchedUrl && (now - lastLaunchedAtMs) < 3_500L) {
+      log(LogLevel.WARNING, "Double ouverture IG évitée pour la même URL", category = LogCategory.ANTI_BOT)
+      return
+    }
+    if (isHourlyCapReached(now)) {
+      startCooldownWait()
+      return
+    }
+
+    val ctx = appContext ?: return
+    lastLaunchedUrl = url
+    lastLaunchedAtMs = now
+    pendingTimeoutJob?.cancel()
+
+    val task = PendingIgTask(
+      site = s.activeSite,
+      url = url,
+      actionType = actionType,
+      startedAtMs = now,
+      label = label,
+    )
+    _state.update {
+      it.copy(
+        pendingTask = task,
+        phase = AutomationPhase.OPENING_IG_LITE,
+        hudTelemetry = "Ouverture ${actionType.label} dans IG Lite…",
+      )
+    }
+    log(
+      LogLevel.INFO,
+      "Lancement ${actionType.label} dans ${s.activeInstagramPackageLabel}",
+      details = url,
+      category = LogCategory.IG_LITE,
+    )
+
+    val (ok, detail) = AutomationConfig.launchInstagramUrl(ctx, url, preferLite = s.preferIgLite)
+    if (!ok) {
+      pendingTimeoutJob?.cancel()
+      incrementError("Échec ouverture IG : $detail", details = url, category = LogCategory.IG_LITE)
+      _state.update {
+        it.copy(
+          pendingTask = null,
+          phase = AutomationPhase.NEXT_TASK,
+          hudTelemetry = detail,
+        )
+      }
+      return
+    }
+
+    // Watchdog timeout in case IG Lite hangs or crashes
+    val timeoutMs = s.timings.igTimeoutMs
+    pendingTimeoutJob = scope.launch {
+      delay(timeoutMs)
+      val currentTask = _state.value.pendingTask
+      if (currentTask != null && currentTask.startedAtMs == task.startedAtMs) {
+        log(
+          LogLevel.WARNING,
+          "Délai IG Lite dépassé (${timeoutMs / 1000}s) → retour automatique",
+          details = currentTask.url,
+          category = LogCategory.IG_LITE,
+        )
+        completePendingTask(
+          outcome = IgScreenOutcome.BLOCKED_OR_ERROR,
+          reason = "Timeout IG Lite",
+        )
       }
     }
+  }
+
+  fun onInstagramActingState(reason: String) {
+    _state.update {
+      if (it.phase != AutomationPhase.ACTING_IN_IG_LITE) {
+        it.copy(phase = AutomationPhase.ACTING_IN_IG_LITE, hudTelemetry = reason)
+      } else {
+        it.copy(hudTelemetry = reason)
+      }
+    }
+  }
+
+  fun completePendingTask(outcome: IgScreenOutcome, reason: String) {
+    pendingTimeoutJob?.cancel()
+    pendingTimeoutJob = null
+    val task = _state.value.pendingTask ?: return
+    val latency = (System.currentTimeMillis() - task.startedAtMs).coerceAtLeast(0L)
+
+    when (outcome) {
+      IgScreenOutcome.READY_TO_ACT -> {
+        recordTaskTimestamp(System.currentTimeMillis())
+        _state.update {
+          it.copy(
+            followsDone = if (task.actionType == IgActionType.FOLLOW) it.followsDone + 1 else it.followsDone,
+            likesDone = if (task.actionType == IgActionType.LIKE) it.likesDone + 1 else it.likesDone,
+            lastTaskLatencyMs = latency,
+            pendingTask = null,
+            phase = AutomationPhase.RETURNING_TO_BROWSER,
+            hudTelemetry = "${task.actionType.label} OK (${latency}ms) → retour",
+          )
+        }
+        log(
+          LogLevel.SUCCESS,
+          "${task.actionType.label} effectué (${latency}ms) — $reason",
+          details = task.url,
+          category = LogCategory.IG_LITE,
+        )
+      }
+
+      IgScreenOutcome.ALREADY_DONE -> {
+        _state.update {
+          it.copy(
+            alreadyDoneSkipped = it.alreadyDoneSkipped + 1,
+            lastTaskLatencyMs = latency,
+            pendingTask = null,
+            phase = AutomationPhase.RETURNING_TO_BROWSER,
+            hudTelemetry = "Déjà fait → protégé (retour)",
+          )
+        }
+        log(
+          LogLevel.INFO,
+          "Protection active : $reason (aucun dé-like / désabonnement)",
+          details = task.url,
+          category = LogCategory.ANTI_BOT,
+        )
+      }
+
+      IgScreenOutcome.LOGIN_REQUIRED -> {
+        _state.update {
+          it.copy(
+            pendingTask = null,
+            isPaused = true,
+            activeAlert = PageAlertType.LOGIN_REQUIRED,
+            alertDetail = "Connecte-toi à ton compte dans Instagram Lite puis relance.",
+            phase = AutomationPhase.WAITING_FOR_USER,
+            hudTelemetry = "Connexion IG Lite requise",
+          )
+        }
+        log(LogLevel.WARNING, "Instagram Lite demande une connexion", category = LogCategory.IG_LITE)
+      }
+
+      else -> {
+        incrementError("IG Lite : $reason", details = task.url, category = LogCategory.IG_LITE)
+        _state.update {
+          it.copy(
+            pendingTask = null,
+            lastTaskLatencyMs = latency,
+            phase = AutomationPhase.RETURNING_TO_BROWSER,
+            hudTelemetry = "Tâche ignorée ($reason)",
+          )
+        }
+      }
+    }
+    persistStats()
+    appContext?.let { AutomationConfig.bringPrTurboToFront(it) }
+  }
+
+  fun onReturnedToBrowser() {
+    val s = _state.value
+    if (!s.isRunning || s.isPaused) return
+    if (s.phase == AutomationPhase.RETURNING_TO_BROWSER || s.phase == AutomationPhase.OPENING_IG_LITE || s.phase == AutomationPhase.ACTING_IN_IG_LITE) {
+      verifyAttemptsForCurrentTask = 0
+      _state.update {
+        it.copy(
+          pendingTask = null,
+          phase = AutomationPhase.VERIFYING_TASK,
+          hudTelemetry = "Retour navigateur → clic Vérifier",
+        )
+      }
+      log(LogLevel.INFO, "De retour sur ${s.activeSite.label} → validation tâche", category = LogCategory.WEB)
+    }
+  }
+
+  fun notifyWatchdogPulse() {
+    val s = _state.value
+    if (s.isRunning && !s.isPaused && s.pendingTask == null && domLoopJob?.isActive != true) {
+      startDomLoop()
+    }
+  }
+
+  fun triggerUserAlert(alert: PageAlertType, detail: String) {
+    if (_state.value.activeAlert == alert && _state.value.isPaused) return
+    domLoopJob?.cancel()
+    _state.update {
+      it.copy(
+        isPaused = true,
+        activeAlert = alert,
+        alertDetail = detail,
+        phase = AutomationPhase.WAITING_FOR_USER,
+        hudTelemetry = alert.label,
+      )
+    }
+    log(LogLevel.WARNING, "${alert.label} — mise en pause auto", details = detail, category = LogCategory.ANTI_BOT)
+  }
+
+  private fun handleNoTaskTick(explicitEmpty: Boolean) {
+    noTaskIdleTicks++
+    val threshold = if (explicitEmpty) 2 else 6
+    if (noTaskIdleTicks < threshold) return
+    noTaskIdleTicks = 0
+    val s = _state.value
+    if (s.autoSwitchOnNoTasks && s.siteMode == SiteMode.DUAL_ALTERNATE) {
+      val nextSite = if (s.activeSite == TaskSite.PR_SOCIAL) TaskSite.TURBO_ABONNES else TaskSite.PR_SOCIAL
+      log(LogLevel.INFO, "Aucune tâche sur ${s.activeSite.label} → bascule auto vers ${nextSite.label}", category = LogCategory.WEB)
+      switchActiveSite(nextSite)
+    } else {
+      log(LogLevel.INFO, "Rafraîchissement de la page ${s.activeSite.label} (attente tâches)", category = LogCategory.WEB)
+      _browserCommands.tryEmit(BrowserCommand.Reload)
+    }
+  }
+
+  private fun startDomLoop() {
+    domLoopJob?.cancel()
+    domLoopJob = scope.launch {
+      while (_state.value.isRunning && !_state.value.isPaused) {
+        val s = _state.value
+        if (s.pendingTask == null && !s.isPageLoading && s.activeAlert == PageAlertType.NONE) {
+          when (s.phase) {
+            AutomationPhase.SCANNING_BROWSER,
+            AutomationPhase.VERIFYING_TASK,
+            AutomationPhase.NEXT_TASK,
+            -> {
+              _browserCommands.tryEmit(
+                BrowserCommand.InjectDomScan(
+                  site = s.activeSite,
+                  phaseName = s.phase.name,
+                  allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER,
+                  allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK,
+                  allowClickNext = s.phase == AutomationPhase.NEXT_TASK,
+                ),
+              )
+            }
+            AutomationPhase.RETURNING_TO_BROWSER -> {
+              _state.update { it.copy(phase = AutomationPhase.VERIFYING_TASK) }
+            }
+            else -> Unit
+          }
+        }
+        val waitMs = PrTurboSpeedEngine.applyJitter(s.timings.domScanIntervalMs, s.timings.jitterPercent)
+        delay(waitMs)
+      }
+    }
+  }
+
+  private fun recordTaskTimestamp(nowMs: Long) {
+    completedTimestampsMs.addLast(nowMs)
+    pruneHourlyWindow(nowMs)
+    _state.update { it.copy(tasksInLastHour = completedTimestampsMs.size) }
+  }
+
+  private fun pruneHourlyWindow(nowMs: Long) {
+    val cutoff = nowMs - 3_600_000L
+    while (completedTimestampsMs.isNotEmpty() && completedTimestampsMs.first() < cutoff) {
+      completedTimestampsMs.removeFirst()
+    }
+  }
+
+  private fun isHourlyCapReached(nowMs: Long): Boolean {
+    pruneHourlyWindow(nowMs)
+    return completedTimestampsMs.size >= _state.value.maxTasksPerHour
+  }
+
+  private fun startCooldownWait() {
+    if (cooldownJob?.isActive == true) return
+    _state.update {
+      it.copy(
+        phase = AutomationPhase.COOLING_DOWN,
+        cooldownRemainingSec = 60,
+        hudTelemetry = "Plafond horaire atteint — pause sécurité 60s",
+      )
+    }
+    log(LogLevel.WARNING, "Plafond horaire atteint (${_state.value.maxTasksPerHour}/h) — pause 60s", category = LogCategory.ANTI_BOT)
+    cooldownJob = scope.launch {
+      var remaining = 60
+      while (remaining > 0 && _state.value.isRunning && !_state.value.isPaused) {
+        _state.update { it.copy(cooldownRemainingSec = remaining) }
+        delay(1_000L)
+        remaining--
+      }
+      if (_state.value.isRunning && !_state.value.isPaused) {
+        _state.update { it.copy(cooldownRemainingSec = 0, phase = AutomationPhase.SCANNING_BROWSER) }
+      }
+    }
+  }
+
+  fun dismissDonationPopup() {
+    _state.update { it.copy(shouldShowDonationPopup = false) }
+  }
+
+  fun resetStats() {
+    completedTimestampsMs.clear()
+    _state.update {
+      it.copy(
+        followsDone = 0,
+        likesDone = 0,
+        alreadyDoneSkipped = 0,
+        nonIgBlockedCount = 0,
+        errorsCount = 0,
+        webViewRecoveriesCount = 0,
+        tasksInLastHour = 0,
+      )
+    }
+    scope.launch { runCatching { repository?.resetStats() } }
+    log(LogLevel.INFO, "Compteurs réinitialisés", category = LogCategory.SYSTEM)
+  }
+
+  fun refreshCrashReports() {
+    refreshCrashReportsInternal()
+  }
+
+  fun clearCrashReports() {
+    CrashLogStore.clearAllReports()
+    refreshCrashReportsInternal()
+    log(LogLevel.INFO, "Historique des crashs vidé", category = LogCategory.CRASH)
   }
 
   fun clearLogs() {
+    CrashLogStore.clearSessionLog()
     _state.update { it.copy(logs = emptyList()) }
-    log(LogLevel.INFO, "Journal vidé.")
   }
 
-  fun buildDiagnosticReport(): String {
-    val s = _state.value
-    val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
-    return buildString {
-      appendLine("=== DIAGNOSTIC ${AutomationConfig.appDisplayTitle()} ===")
-      appendLine("Android: ${s.androidRelease} (API ${s.androidSdkInt}) • ${s.formattedHardwareSummary}")
-      appendLine("AFree installé: ${s.isAFreeInstalled} (${s.afreePackageName})")
-      appendLine("Accessibilité: ${s.isAccessibilityEnabled} • Service lié: ${s.isServiceConnected}")
-      appendLine("Capture écran: ${s.canTakeScreenshotCapability} • Gestes: ${s.canPerformGestures} • OCR: ${s.effectiveOcrEnabled}")
-      appendLine("Overlay: ${s.isOverlayPermissionGranted} • Batterie libre: ${s.isBatteryOptimizationIgnored}")
-      val autoPos =
-        if (s.autoDetectedHeartXRatio != null && s.autoDetectedHeartYRatio != null) {
-          "X=${(s.autoDetectedHeartXRatio * 100).toInt()}%, Y=${(s.autoDetectedHeartYRatio * 100).toInt()}% (${s.autoDetectSourceLabel})"
-        } else {
-          "en attente de scan"
-        }
-      appendLine("Détection cœur: auto=${s.autoDetectHeartPosition} • $autoPos • manuel=X=${(s.likeButtonXRatio * 100).toInt()}%, Y=${(s.likeButtonYRatio * 100).toInt()}%")
-      appendLine("Puissance: ${s.powerLevelPercent}% (${s.performanceProfile.modeLabel}) • Boost: ${s.fastDetectionBoost}")
-      appendLine("Anti-détection: ${s.antiDetectionConfig.effectiveLevel.label} (${s.stealthScore.scorePercent}% ${s.stealthScore.label}) • 1h=${s.likesInLastHour}/${s.antiDetectionConfig.maxLikesPerHour} • sauts=${s.naturalSkipsCount} • pauses=${s.restBreaksCount}")
-      appendLine("Stats: likés=${s.likesCount}, déjàLikés=${s.alreadyLikedSkippedCount}, scrolls=${s.scrollsCount}, échecsVérif=${s.failedVerifyCount}, mémoire=${s.knownLikedMemorySize}")
-      appendLine("Dernier cœur: ${s.lastHeartStatus.label} (${(s.lastHeartOrangeRatio * 100).toInt()}% orange)")
-      appendLine("=== JOURNAUX (${s.logs.size}) ===")
-      s.logs.forEach { entry ->
-        appendLine("[${fmt.format(java.util.Date(entry.timestampMs))}][${entry.level.name}] ${entry.message}")
-      }
+  fun incrementError(message: String, details: String? = null, category: LogCategory = LogCategory.SYSTEM) {
+    _state.update { it.copy(errorsCount = it.errorsCount + 1) }
+    persistStats()
+    log(LogLevel.ERROR, message, details = details, category = category)
+  }
+
+  fun log(
+    level: LogLevel,
+    message: String,
+    details: String? = null,
+    category: LogCategory = LogCategory.SYSTEM,
+  ) {
+    val now = System.currentTimeMillis()
+    val entry = AutomationLogEntry(
+      id = logCounter.getAndIncrement(),
+      timestampMs = now,
+      level = level,
+      category = category,
+      message = message,
+      details = details,
+    )
+    CrashLogStore.addBreadcrumb("${category.name}:${level.name}", message)
+    CrashLogStore.appendSessionLine(level, category, message, details)
+    _state.update { current ->
+      val next = ArrayList<AutomationLogEntry>(minOf(current.logs.size + 1, MAX_LOGS))
+      next.add(entry)
+      next.addAll(current.logs.take(MAX_LOGS - 1))
+      current.copy(logs = next)
     }
   }
 
-  private fun syncKeepAliveService() {
-    val ctx = appContext ?: return
-    KeepAliveForegroundService.syncWithState(ctx, _state.value)
+  fun buildFullDiagnosticReport(): String = buildString {
+    val s = _state.value
+    appendLine("=== DIAGNOSTIC PR-TURBO ===")
+    appendLine("Version: ${AutomationConfig.appDisplayTitle()}")
+    appendLine("Android: ${s.androidRelease} (API ${s.androidSdkInt})")
+    appendLine("Accessibilité: ${s.isAccessibilityEnabled} (connecté=${s.isServiceConnected})")
+    appendLine("Overlay: ${s.isOverlayPermissionGranted} • Batterie libre: ${s.isBatteryOptimizationIgnored}")
+    appendLine("IG Lite installé: ${s.isIgLiteInstalled} • IG Android installé: ${s.isIgAndroidInstalled} • Cible: ${s.activeInstagramPackageLabel}")
+    appendLine("Site actif: ${s.activeSite.label} • Mode: ${s.siteMode.label}")
+    appendLine("URL: ${s.currentUrl}")
+    appendLine("Vitesse: ${s.speedPercent}% (${s.timings.modeLabel}) • Jitter: ${s.humanJitterEnabled} • Plafond/h: ${s.maxTasksPerHour}")
+    appendLine("Stats: Follow=${s.followsDone}, Like=${s.likesDone}, Déjà faits=${s.alreadyDoneSkipped}, Non-IG bloqués=${s.nonIgBlockedCount}, Erreurs=${s.errorsCount}, Recoveries WebView=${s.webViewRecoveriesCount}")
+    appendLine("Crashs enregistrés: ${s.crashReports.size}")
+    if (s.crashReports.isNotEmpty()) {
+      appendLine("\n--- DERNIER CRASH ---")
+      appendLine(CrashLogStore.formatSingleReport(s.crashReports.first()))
+    }
+    appendLine("\n--- JOURNAL RÉCENT (${s.logs.size}) ---")
+    s.logs.take(120).forEach { e ->
+      appendLine("[${CrashLogStore.formatTime(e.timestampMs)}][${e.level.name}][${e.category.shortLabel}] ${e.message}${if (!e.details.isNullOrBlank()) " | ${e.details}" else ""}")
+    }
+  }
+
+  private fun refreshCrashReportsInternal() {
+    val reports = CrashLogStore.loadAllReports()
+    _state.update { it.copy(crashReports = reports) }
   }
 
   private fun persistPreferences() {
     val s = _state.value
     scope.launch {
-      repository?.savePreferences(
-        likeTargetLimit = s.likeTargetLimit,
-        likeButtonXRatio = s.likeButtonXRatio,
-        likeButtonYRatio = s.likeButtonYRatio,
-        autoDetectHeartPosition = s.autoDetectHeartPosition,
-        autoRefreshOnStuck = s.autoRefreshOnStuck,
-        antiDuplicateEnabled = s.antiDuplicateEnabled,
-        showOverlayWhenIdle = s.showOverlayWhenIdle,
-        ocrEnabled = s.ocrEnabled,
-        humanModeEnabled = s.humanModeEnabled,
-        antiDetectionConfig = s.antiDetectionConfig,
-        powerLevelPercent = s.powerLevelPercent,
-        fastDetectionBoost = s.fastDetectionBoost,
-      )
+      runCatching {
+        repository?.savePreferences(
+          PersistedSettings(
+            siteMode = s.siteMode,
+            speedPercent = s.speedPercent,
+            humanJitterEnabled = s.humanJitterEnabled,
+            autoSwitchOnNoTasks = s.autoSwitchOnNoTasks,
+            preferIgLite = s.preferIgLite,
+            maxTasksPerHour = s.maxTasksPerHour,
+            showOverlayWhenIdle = s.showOverlayWhenIdle,
+          ),
+        )
+      }.onFailure { err ->
+        CrashLogStore.recordThrowable("SAVE_PREFS", err)
+      }
     }
   }
 
   private fun persistStats() {
     val s = _state.value
     scope.launch {
-      repository?.saveStats(
-        likesCount = s.likesCount,
-        alreadyLikedSkippedCount = s.alreadyLikedSkippedCount,
-        scrollsCount = s.scrollsCount,
-        failedVerifyCount = s.failedVerifyCount,
-      )
+      runCatching {
+        repository?.saveStats(
+          follows = s.followsDone,
+          likes = s.likesDone,
+          skipped = s.alreadyDoneSkipped,
+          nonIgBlocked = s.nonIgBlockedCount,
+          errors = s.errorsCount,
+        )
+      }.onFailure { err ->
+        CrashLogStore.recordThrowable("SAVE_STATS", err)
+      }
     }
+  }
+
+  private fun syncKeepAlive() {
+    val ctx = appContext ?: return
+    KeepAliveForegroundService.syncWithState(ctx, _state.value)
   }
 }

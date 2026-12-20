@@ -1,35 +1,28 @@
 package com.example
 
 import com.example.automation.AutomationConfig
-import com.example.automation.PerformanceEngine
+import com.example.automation.BrowserTaskEngine
+import com.example.automation.PrTurboSpeedEngine
+import com.example.automation.TaskSite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
+
   @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
+  fun `pr turbo identity and sites are configured`() {
+    assertTrue(AutomationConfig.appDisplayTitle().startsWith("PR-Turbo"))
+    assertEquals("https://pr.social/tasks", TaskSite.PR_SOCIAL.tasksUrl)
+    assertTrue(BrowserTaskEngine.isTurboInstagramFilterUrl(TaskSite.TURBO_ABONNES.tasksUrl))
   }
 
   @Test
-  fun betaDisclaimerAndIdentity_matchAEasyBotConfig() {
-    assertEquals(BuildConfig.BETA_DISCLAIMER_ENABLED, AutomationConfig.IS_BETA_RELEASE)
-    assertEquals(BuildConfig.BETA_BUILD_TAG.isNotEmpty(), AutomationConfig.IS_BETA_RELEASE)
-    assertTrue(AutomationConfig.appDisplayTitle().startsWith("A-Easy-Bot"))
-    assertEquals("com.arround.afree", AutomationConfig.AFREE_DEFAULT_PACKAGE)
-    assertEquals(115, PerformanceEngine.DEFAULT_POWER_PERCENT)
-  }
-
-  @Test
-  fun isAFreePackage_matchesOfficialAndVariantsOnly() {
-    assertTrue(AutomationConfig.isAFreePackage("com.arround.afree", null))
-    assertTrue(AutomationConfig.isAFreePackage("org.custom.afree.beta", "org.custom.afree.beta"))
-    assertTrue(AutomationConfig.isAFreePackage("com.example.afreeapp", null))
-    assertFalse(AutomationConfig.isAFreePackage("com.instagram.android", null))
-    assertFalse(AutomationConfig.isAFreePackage("com.android.chrome", null))
-    assertFalse(AutomationConfig.isAFreePackage("", null))
-    assertFalse(AutomationConfig.isAFreePackage(null, null))
+  fun `overlay compatibility and speed defaults are sane`() {
+    assertTrue(AutomationConfig.isOverlayPermissionSupported(26))
+    assertFalse(AutomationConfig.isOverlayPermissionSupported(24))
+    assertTrue(PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT in PrTurboSpeedEngine.MIN_SPEED_PERCENT..PrTurboSpeedEngine.MAX_SPEED_PERCENT)
+    assertTrue(AutomationConfig.androidCompatibilitySummary(34, "14").contains("Android 14"))
   }
 }

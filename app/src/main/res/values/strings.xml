@@ -1,30 +1,29 @@
 <resources>
-    <string name="app_name">A-Easy-Bot</string>
-    <string name="accessibility_service_label">A-Easy-Bot Auto-Like</string>
-    <string name="accessibility_service_description">Permet à A-Easy-Bot de détecter les boutons J\'aime sur les vidéos Shorts AFree, vérifier la couleur orange anti-doublon et faire défiler automatiquement vers la vidéo suivante.</string>
+    <string name="app_name">PR-Turbo</string>
+    <string name="accessibility_service_label">PR-Turbo (Pont Instagram Lite)</string>
+    <string name="accessibility_service_description">Permet à PR-Turbo d\'exécuter uniquement les abonnements et likes Instagram demandés dans Instagram Lite puis de revenir instantanément au navigateur intégré PR Social &amp; TurboAbonnés.</string>
 
-    <string name="hero_subtitle">Auto-like Shorts AFree • Détection orange</string>
-    <string name="status_accessibility_active">Accessibilité active</string>
+    <string name="hero_subtitle">Navigateur PR Social &amp; TurboAbonnés • Pont IG Lite</string>
+    <string name="status_accessibility_active">Pont IG Lite actif</string>
     <string name="status_accessibility_inactive">Accessibilité requise</string>
     <string name="action_start">Démarrer</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Reprendre</string>
     <string name="action_stop">Arrêter</string>
     <string name="action_reset_stats">Réinitialiser</string>
-    <string name="action_open_afree">Ouvrir AFree</string>
 
     <string name="beta_badge_label">PRÉ-RELEASE</string>
     <string name="beta_pill_short">BÊTA</string>
-    <string name="beta_disclaimer_title">A-Easy-Bot — Version Bêta</string>
-    <string name="beta_disclaimer_body">Vous utilisez la pré-release A-E-B_0.0.1-beta01 pour AFree Shorts. Ajustez la position du cœur dans Perf si votre écran est différent.</string>
-    <string name="beta_disclaimer_note">Confirmez pour accéder au tableau de bord A-Easy-Bot.</string>
+    <string name="beta_disclaimer_title">PR-Turbo — Version Bêta</string>
+    <string name="beta_disclaimer_body">Pré-release PR-Turbo : navigateur intégré dédié à PR Social &amp; TurboAbonnés avec ouverture automatique vers Instagram Lite, filtre strict Instagram et journal détaillé des crashs.</string>
+    <string name="beta_disclaimer_note">Confirmez pour ouvrir PR-Turbo. Vos mots de passe restent uniquement dans les cookies locaux du navigateur.</string>
     <string name="beta_accept_enter">Accepter et entrer</string>
     <string name="beta_decline_exit">Refuser et sortir</string>
 
-    <string name="keepalive_channel_name">A-Easy-Bot — Service actif</string>
-    <string name="keepalive_channel_desc">Maintient A-Easy-Bot et la fenêtre flottante actifs pendant le défilement sur AFree.</string>
+    <string name="keepalive_channel_name">PR-Turbo — Pont actif</string>
+    <string name="keepalive_channel_desc">Maintient le navigateur PR-Turbo, la fenêtre flottante et le retour automatique depuis Instagram Lite.</string>
 
     <string name="donation_dialog_title">Soutenir le créateur</string>
-    <string name="donation_dialog_subtitle">A-Easy-Bot vous fait gagner du temps sur AFree ? Un petit soutien aide à maintenir les mises à jour !</string>
+    <string name="donation_dialog_subtitle">PR-Turbo vous fait gagner du temps sur PR Social &amp; TurboAbonnés ? Un soutien aide à maintenir les mises à jour !</string>
     <string name="support_creator_button">Faire un don</string>
 </resources>

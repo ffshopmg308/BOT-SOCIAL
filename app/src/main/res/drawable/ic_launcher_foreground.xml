@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/aeasybot_icon_fg_1797624325171"
+        android:drawable="@drawable/prturbo_icon_fg_1797752968462"
         android:gravity="center" />
 </layer-list>

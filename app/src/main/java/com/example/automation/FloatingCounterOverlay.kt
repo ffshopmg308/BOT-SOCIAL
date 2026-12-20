@@ -6,14 +6,10 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.TextUtils
-import android.util.TypedValue
-import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -23,493 +19,275 @@ import android.widget.TextView
 import kotlin.math.abs
 
 /**
- * Clean white & vibrant orange floating HUD inspired by AFree.
- * Anchored top-left by default so the right-rail Like heart & top-right refresh button remain completely clear.
+ * Compact draggable floating HUD for PR-Turbo styled in Slate Navy / Electric Cyan / Emerald.
  */
-class FloatingCounterOverlay(
-  private val serviceContext: Context,
-  private val onTogglePauseClick: () -> Unit,
-  private val onStopClick: () -> Unit = {},
-  private val onCloseClick: () -> Unit = {},
-) {
-  private var activeWindowManager: WindowManager? = null
-  private var containerView: LinearLayout? = null
-  private var statusDot: View? = null
-  private var titleText: TextView? = null
-  private var expandButton: TextView? = null
-  private var stopButton: TextView? = null
-  private var actionButton: TextView? = null
-  private var closeButton: TextView? = null
+class FloatingCounterOverlay(private val context: Context) {
 
-  private var metricsRow: LinearLayout? = null
-  private var likesValueText: TextView? = null
-  private var skippedValueText: TextView? = null
-  private var scrollsValueText: TextView? = null
-
-  private var expandedContainer: LinearLayout? = null
-  private var phaseValueText: TextView? = null
-  private var heartBadgeText: TextView? = null
-  private var telemetryText: TextView? = null
-
-  private var layoutParams: WindowManager.LayoutParams? = null
-  private var isAttached = false
-  private var isUsingAppOverlayType = false
-  private var hasCompletedFirstAttach = false
-  private var attachIssuedTimeMs = 0L
-  private var lastAttachFailureTimeMs = 0L
-  private var isExpanded = true
-  private var lastState: AutomationState? = null
+  private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
   private val mainHandler = Handler(Looper.getMainLooper())
 
-  private inline fun runOnMainThread(crossinline block: () -> Unit) {
-    if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post { block() }
-  }
+  private var rootView: LinearLayout? = null
+  private var bodyContainer: LinearLayout? = null
+  private var statusDot: View? = null
+  private var titleText: TextView? = null
+  private var phaseText: TextView? = null
+  private var telemetryText: TextView? = null
+  private var followsText: TextView? = null
+  private var likesText: TextView? = null
+  private var skippedText: TextView? = null
+  private var errorsText: TextView? = null
+  private var playPauseBtn: TextView? = null
+  private var isMinimized = false
+  private var isShowing = false
+  private var layoutParams: WindowManager.LayoutParams? = null
 
-  private fun dp(value: Int): Int =
-    TypedValue.applyDimension(
-      TypedValue.COMPLEX_UNIT_DIP,
-      value.toFloat(),
-      serviceContext.resources.displayMetrics,
-    ).toInt()
+  fun syncWithState(state: AutomationState) {
+    mainHandler.post {
+      val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+      val shouldShow = canDraw &&
+        (state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser && state.isAccessibilityEnabled))
 
-  private fun isWindowStillAlive(): Boolean {
-    val view = containerView ?: return false
-    if (!isAttached) return false
-    if (view.isAttachedToWindow) return true
-    return !hasCompletedFirstAttach && (System.currentTimeMillis() - attachIssuedTimeMs) < ATTACH_GRACE_MS
-  }
-
-  private fun resolveDisplayContext(): Context =
-    runCatching {
-      val dm = serviceContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-      val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
-      if (display != null) serviceContext.createDisplayContext(display) else serviceContext
-    }.getOrDefault(serviceContext)
-
-  private fun buildWindowHostCandidates(canAppOverlay: Boolean): List<Triple<Context, WindowManager, Int>> {
-    val candidates = mutableListOf<Triple<Context, WindowManager, Int>>()
-    if (canAppOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val winCtx = runCatching { resolveDisplayContext().createWindowContext(overlayType, null) }.getOrNull()
-        val winWm = winCtx?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        if (winCtx != null && winWm != null) candidates.add(Triple(winCtx, winWm, overlayType))
+      if (!shouldShow) {
+        hideInternal()
+        return@post
       }
-      val directWm = serviceContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-      if (directWm != null) candidates.add(Triple(serviceContext, directWm, overlayType))
-    }
-    val accWm = serviceContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    if (accWm != null) {
-      candidates.add(Triple(serviceContext, accWm, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY))
-    }
-    return candidates
-  }
-
-  fun show() {
-    runOnMainThread {
-      if (isWindowStillAlive()) return@runOnMainThread
-      if (isAttached || containerView != null) detach()
-      val now = System.currentTimeMillis()
-      if (lastAttachFailureTimeMs > 0L && (now - lastAttachFailureTimeMs) < 3_000L) return@runOnMainThread
-
-      val canAppOverlay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(serviceContext)
-      for ((uiCtx, wm, overlayType) in buildWindowHostCandidates(canAppOverlay)) {
-        if (tryAttachOverlay(uiCtx, wm, overlayType).isSuccess) {
-          isUsingAppOverlayType = overlayType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-          lastAttachFailureTimeMs = 0L
-          return@runOnMainThread
-        }
-      }
-      lastAttachFailureTimeMs = now
+      if (!isShowing) showInternal()
+      updateViews(state)
     }
   }
+
+  fun hide() {
+    mainHandler.post { hideInternal() }
+  }
+
+  private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+  private fun roundedBg(fillHex: String, strokeHex: String? = null, radiusDp: Int = 14, strokeDp: Int = 1): GradientDrawable =
+    GradientDrawable().apply {
+      setColor(Color.parseColor(fillHex))
+      cornerRadius = dp(radiusDp).toFloat()
+      if (strokeHex != null) setStroke(dp(strokeDp), Color.parseColor(strokeHex))
+    }
 
   @SuppressLint("ClickableViewAccessibility")
-  private fun tryAttachOverlay(uiCtx: Context, wm: WindowManager, overlayType: Int): Result<Unit> {
-    val root =
-      LinearLayout(uiCtx).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(11), dp(9), dp(11), dp(9))
-        background =
-          GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(18).toFloat()
-            setColor(Color.parseColor("#FAFFFFFF"))
-            setStroke(dp(2), Color.parseColor("#FF7A00"))
-          }
-        elevation = dp(14).toFloat()
-      }
+  private fun showInternal() {
+    if (isShowing) return
+    val lpType =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+      else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+    val params = WindowManager.LayoutParams(
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      lpType,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
+      x = dp(12)
+      y = dp(92)
+    }
+
+    val root = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      background = roundedBg("#F50F172A", "#22D3EE", radiusDp = 16, strokeDp = 1)
+      setPadding(dp(10), dp(8), dp(10), dp(8))
+      elevation = dp(8).toFloat()
+    }
 
     // Header row
-    val headerRow =
-      LinearLayout(uiCtx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-      }
-
-    val dot =
-      View(uiCtx).apply {
-        val sz = dp(8)
-        layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = dp(6) }
-        background = GradientDrawable().apply {
-          shape = GradientDrawable.OVAL
-          setColor(Color.parseColor("#9CA3AF"))
-        }
-      }
-
-    val title =
-      TextView(uiCtx).apply {
-        text = "♥ A-Easy-Bot"
-        setTextColor(Color.parseColor("#18181B"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        maxLines = 1
-        setSingleLine(true)
-        ellipsize = TextUtils.TruncateAt.END
-        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-          marginEnd = dp(4)
-        }
-      }
-
-    val collapseBtn = makeHudButton(uiCtx, if (isExpanded) "−" else "+", "#FFF3E6", "#E06800") {
-      isExpanded = !isExpanded
-      expandedContainer?.visibility = if (isExpanded) View.VISIBLE else View.GONE
-      expandButton?.text = if (isExpanded) "−" else "+"
+    val header = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
     }
 
-    val stopBtn = makeHudButton(uiCtx, "■", "#FDECE9", "#D94B38") { onStopClick() }
-
-    val actionBtn = makeHudButton(uiCtx, "▶", "#FF7A00", "#FFFFFF", minWidthDp = 34) {
-      onTogglePauseClick()
+    val dot = View(context).apply {
+      background = roundedBg("#64748B", radiusDp = 99)
+      layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(6) }
     }
+    statusDot = dot
 
-    val closeBtn = makeHudButton(uiCtx, "✕", "#F4F4F5", "#6B7280") { onCloseClick() }
-
-    headerRow.addView(dot)
-    headerRow.addView(title)
-    headerRow.addView(actionBtn)
-    headerRow.addView(stopBtn)
-    headerRow.addView(collapseBtn)
-    headerRow.addView(closeBtn)
-
-    // Compact metric pills row
-    val metrics =
-      LinearLayout(uiCtx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        layoutParams = LinearLayout.LayoutParams(
-          LinearLayout.LayoutParams.MATCH_PARENT,
-          LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(7) }
+    val title = TextView(context).apply {
+      text = "PR-Turbo"
+      setTextColor(Color.WHITE)
+      textSize = 12f
+      setTypeface(null, Typeface.BOLD)
+      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        rightMargin = dp(8)
       }
+    }
+    titleText = title
 
-    val (likeChip, likeVal) = makeMetricChip(uiCtx, "LIKÉS", "0", "#FFF3E6", "#E06800")
-    val (skipChip, skipVal) = makeMetricChip(uiCtx, "DÉJÀ", "0", "#ECFDF5", "#1B8A5A")
-    val (scrollChip, scrollVal) = makeMetricChip(uiCtx, "SCROLL", "0", "#F4F4F5", "#18181B")
+    val playBtn = chipButton("▶", "#0891B2") { ServiceControlBridge.onPauseToggled?.invoke() }
+    playPauseBtn = playBtn
 
-    metrics.addView(likeChip)
-    metrics.addView(skipChip)
-    metrics.addView(scrollChip)
+    val stopBtn = chipButton("■", "#DC2626") { ServiceControlBridge.onStopRequested?.invoke() }
+    val browserBtn = chipButton("↩", "#059669") { ServiceControlBridge.onReturnToBrowserRequested?.invoke() }
+    val minBtn = chipButton("–", "#334155") { toggleMinimize() }
+    val closeBtn = chipButton("×", "#475569") { AutomationCoordinator.setHudClosedByUser(true) }
 
-    // Expanded details
-    val expanded =
-      LinearLayout(uiCtx).apply {
-        orientation = LinearLayout.VERTICAL
-        visibility = if (isExpanded) View.VISIBLE else View.GONE
-        layoutParams = LinearLayout.LayoutParams(
-          LinearLayout.LayoutParams.MATCH_PARENT,
-          LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(6) }
-      }
+    header.addView(dot)
+    header.addView(title)
+    header.addView(playBtn)
+    header.addView(stopBtn)
+    header.addView(browserBtn)
+    header.addView(minBtn)
+    header.addView(closeBtn)
 
-    val divider =
-      View(uiCtx).apply {
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-          bottomMargin = dp(5)
-        }
-        setBackgroundColor(Color.parseColor("#ECECEF"))
-      }
+    // Body container
+    val body = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(0, dp(6), 0, 0)
+    }
+    bodyContainer = body
 
-    val infoRow =
-      LinearLayout(uiCtx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-      }
+    val statsRow = LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+    }
+    followsText = statPill(statsRow, "AB", "0", "#0891B2")
+    likesText = statPill(statsRow, "LK", "0", "#059669")
+    skippedText = statPill(statsRow, "IGN", "0", "#D97706")
+    errorsText = statPill(statsRow, "ERR", "0", "#DC2626")
 
-    val phaseText =
-      TextView(uiCtx).apply {
-        text = "PRÊT"
-        setTextColor(Color.parseColor("#18181B"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-      }
+    val phase = TextView(context).apply {
+      text = "Prêt"
+      setTextColor(Color.parseColor("#22D3EE"))
+      textSize = 11f
+      setTypeface(null, Typeface.BOLD)
+      setPadding(0, dp(5), 0, 0)
+    }
+    phaseText = phase
 
-    val heartBadge =
-      TextView(uiCtx).apply {
-        text = "● Cœur"
-        setTextColor(Color.parseColor("#6B7280"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.0f)
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        setPadding(dp(7), dp(2), dp(7), dp(2))
-        background = GradientDrawable().apply {
-          shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(99).toFloat()
-          setColor(Color.parseColor("#F4F4F5"))
-        }
-      }
+    val telemetry = TextView(context).apply {
+      text = "Connecte-toi puis Play"
+      setTextColor(Color.parseColor("#CBD5E1"))
+      textSize = 10f
+      maxLines = 2
+      setPadding(0, dp(2), 0, 0)
+    }
+    telemetryText = telemetry
 
-    infoRow.addView(phaseText)
-    infoRow.addView(heartBadge)
+    body.addView(statsRow)
+    body.addView(phase)
+    body.addView(telemetry)
 
-    val telemetry =
-      TextView(uiCtx).apply {
-        text = "Prêt — ouvre AFree puis appuie sur Play"
-        setTextColor(Color.parseColor("#6B7280"))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.0f)
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        layoutParams = LinearLayout.LayoutParams(
-          LinearLayout.LayoutParams.MATCH_PARENT,
-          LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(4) }
-      }
+    root.addView(header)
+    root.addView(body)
 
-    expanded.addView(divider)
-    expanded.addView(infoRow)
-    expanded.addView(telemetry)
-
-    root.addView(headerRow)
-    root.addView(metrics)
-    root.addView(expanded)
-
-    val params =
-      WindowManager.LayoutParams(
-        dp(224),
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        overlayType,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-        PixelFormat.TRANSLUCENT,
-      ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = dp(12)
-        y = dp(76)
-      }
-
-    // Smooth dragging anywhere on the card header/body
-    var initialX = 0
-    var initialY = 0
-    var initialTouchX = 0f
-    var initialTouchY = 0f
+    var initX = 0
+    var initY = 0
+    var touchX = 0f
+    var touchY = 0f
     var dragging = false
-    root.setOnTouchListener { _, event ->
+    header.setOnTouchListener { _, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
-          initialX = params.x
-          initialY = params.y
-          initialTouchX = event.rawX
-          initialTouchY = event.rawY
+          initX = params.x
+          initY = params.y
+          touchX = event.rawX
+          touchY = event.rawY
           dragging = false
           true
         }
         MotionEvent.ACTION_MOVE -> {
-          val dx = (event.rawX - initialTouchX).toInt()
-          val dy = (event.rawY - initialTouchY).toInt()
+          val dx = (event.rawX - touchX).toInt()
+          val dy = (event.rawY - touchY).toInt()
           if (abs(dx) > 6 || abs(dy) > 6) dragging = true
-          if (dragging) {
-            params.x = (initialX + dx).coerceAtLeast(0)
-            params.y = (initialY + dy).coerceAtLeast(dp(24))
-            runCatching { wm.updateViewLayout(root, params) }
-          }
+          params.x = (initX + dx).coerceAtLeast(0)
+          params.y = (initY + dy).coerceAtLeast(0)
+          runCatching { windowManager.updateViewLayout(root, params) }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (!dragging) toggleMinimize()
           true
         }
         else -> false
       }
     }
 
-    root.addOnAttachStateChangeListener(
-      object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) {
-          hasCompletedFirstAttach = true
-        }
-        override fun onViewDetachedFromWindow(v: View) {
-          if (containerView === v) isAttached = false
-        }
-      },
-    )
-
-    val result = runCatching { wm.addView(root, params) }
-    if (result.isSuccess) {
-      activeWindowManager = wm
-      containerView = root
-      statusDot = dot
-      titleText = title
-      expandButton = collapseBtn
-      stopButton = stopBtn
-      actionButton = actionBtn
-      closeButton = closeBtn
-      metricsRow = metrics
-      likesValueText = likeVal
-      skippedValueText = skipVal
-      scrollsValueText = scrollVal
-      expandedContainer = expanded
-      phaseValueText = phaseText
-      heartBadgeText = heartBadge
-      telemetryText = telemetry
+    runCatching {
+      windowManager.addView(root, params)
+      rootView = root
       layoutParams = params
-      isAttached = true
-      hasCompletedFirstAttach = false
-      attachIssuedTimeMs = System.currentTimeMillis()
-      lastState?.let { applyState(it) }
+      isShowing = true
+    }.onFailure { err ->
+      CrashLogStore.recordThrowable("HUD_ADD_VIEW", err)
     }
-    return result
   }
 
-  private fun makeHudButton(
-    ctx: Context,
-    label: String,
-    bgHex: String,
-    fgHex: String,
-    minWidthDp: Int = 26,
-    onClick: () -> Unit,
-  ): TextView =
-    TextView(ctx).apply {
+  private fun chipButton(label: String, colorHex: String, onClick: () -> Unit): TextView =
+    TextView(context).apply {
       text = label
+      setTextColor(Color.WHITE)
+      textSize = 12f
+      setTypeface(null, Typeface.BOLD)
       gravity = Gravity.CENTER
-      setTextColor(Color.parseColor(fgHex))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-      setPadding(dp(7), dp(4), dp(7), dp(4))
-      minWidth = dp(minWidthDp)
-      background = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(9).toFloat()
-        setColor(Color.parseColor(bgHex))
-      }
-      layoutParams = LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-      ).apply { marginStart = dp(4) }
+      background = roundedBg(colorHex, radiusDp = 8)
+      val lp = LinearLayout.LayoutParams(dp(26), dp(26)).apply { leftMargin = dp(4) }
+      layoutParams = lp
       setOnClickListener { onClick() }
     }
 
-  private fun makeMetricChip(
-    ctx: Context,
-    label: String,
-    initialValue: String,
-    bgHex: String,
-    valueHex: String,
-  ): Pair<LinearLayout, TextView> {
-    val box =
-      LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(6), dp(4), dp(6), dp(4))
-        background = GradientDrawable().apply {
-          shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(10).toFloat()
-          setColor(Color.parseColor(bgHex))
-        }
-        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-          marginEnd = dp(4)
-        }
+  private fun statPill(parent: LinearLayout, label: String, initial: String, accentHex: String): TextView {
+    val box = LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+      background = roundedBg("#1E293B", "#334155", radiusDp = 8, strokeDp = 1)
+      setPadding(dp(7), dp(3), dp(7), dp(3))
+      layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        rightMargin = dp(4)
       }
-    val lbl = TextView(ctx).apply {
-      text = label
-      setTextColor(Color.parseColor("#6B7280"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.5f)
-      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
-    val value = TextView(ctx).apply {
-      text = initialValue
-      setTextColor(Color.parseColor(valueHex))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    val lbl = TextView(context).apply {
+      text = label
+      setTextColor(Color.parseColor(accentHex))
+      textSize = 9f
+      setTypeface(null, Typeface.BOLD)
+    }
+    val value = TextView(context).apply {
+      text = initial
+      setTextColor(Color.WHITE)
+      textSize = 12f
+      setTypeface(null, Typeface.BOLD)
     }
     box.addView(lbl)
     box.addView(value)
-    return box to value
+    parent.addView(box)
+    return value
   }
 
-  fun ensureVisibleIfAllowed(state: AutomationState) {
-    val shouldShow = state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser)
-    if (shouldShow) show() else detach()
+  private fun toggleMinimize() {
+    isMinimized = !isMinimized
+    bodyContainer?.visibility = if (isMinimized) View.GONE else View.VISIBLE
   }
 
-  fun update(state: AutomationState) {
-    lastState = state
-    runOnMainThread {
-      val shouldShow = state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser)
-      if (!shouldShow) {
-        detach()
-        return@runOnMainThread
-      }
-      if (!isWindowStillAlive()) show()
-      applyState(state)
+  private fun updateViews(state: AutomationState) {
+    val dotColor = when {
+      state.activeAlert != PageAlertType.NONE -> "#F59E0B"
+      state.isRunning && !state.isPaused -> "#10B981"
+      state.isRunning && state.isPaused -> "#F59E0B"
+      else -> "#64748B"
     }
+    statusDot?.background = roundedBg(dotColor, radiusDp = 99)
+    titleText?.text = "PR-Turbo • ${state.activeSite.shortLabel}"
+    playPauseBtn?.text = if (state.isRunning && !state.isPaused) "⏸" else "▶"
+    playPauseBtn?.background = roundedBg(if (state.isRunning && !state.isPaused) "#D97706" else "#0891B2", radiusDp = 8)
+    followsText?.text = state.followsDone.toString()
+    likesText?.text = state.likesDone.toString()
+    skippedText?.text = state.alreadyDoneSkipped.toString()
+    errorsText?.text = state.errorsCount.toString()
+    phaseText?.text = "${state.phase.label} • ${state.speedPercent}%"
+    telemetryText?.text = state.hudTelemetry.take(72)
   }
 
-  private fun applyState(state: AutomationState) {
-    val dotColor =
-      when {
-        state.phase == AutomationPhase.ERROR -> "#D94B38"
-        state.isRunning && !state.isPaused -> "#1B8A5A"
-        state.isRunning && state.isPaused -> "#FF7A00"
-        else -> "#9CA3AF"
-      }
-    (statusDot?.background as? GradientDrawable)?.setColor(Color.parseColor(dotColor))
-
-    actionButton?.text = if (state.isRunning && !state.isPaused) "⏸" else "▶"
-    stopButton?.visibility = if (state.isRunning) View.VISIBLE else View.GONE
-
-    likesValueText?.text = state.likesCount.toString()
-    skippedValueText?.text = state.alreadyLikedSkippedCount.toString()
-    scrollsValueText?.text = state.scrollsCount.toString()
-
-    phaseValueText?.text =
-      when {
-        !state.isRunning -> "PRÊT"
-        state.phase == AutomationPhase.TARGET_REACHED -> "OBJECTIF OK"
-        state.phase == AutomationPhase.COOLING_DOWN && state.cooldownRemainingSec > 0 ->
-          "PAUSE ${state.cooldownRemainingSec}s"
-        state.isPaused -> "PAUSE"
-        else -> state.phase.label
-      }
-
-    val (badgeText, badgeBg, badgeFg) =
-      when (state.lastHeartStatus) {
-        HeartColorStatus.LIKED_ORANGE ->
-          Triple("● Orange ${(state.lastHeartOrangeRatio * 100).toInt()}%", "#FFF3E6", "#E06800")
-        HeartColorStatus.UNLIKED_DARK ->
-          Triple("○ Non liké", "#F4F4F5", "#374151")
-        HeartColorStatus.UNKNOWN ->
-          Triple("• Analyse", "#F4F4F5", "#6B7280")
-      }
-    heartBadgeText?.text = badgeText
-    heartBadgeText?.setTextColor(Color.parseColor(badgeFg))
-    (heartBadgeText?.background as? GradientDrawable)?.setColor(Color.parseColor(badgeBg))
-
-    telemetryText?.text = state.hudTelemetry
-  }
-
-  fun detach() {
-    runOnMainThread {
-      val root = containerView
-      val wm = activeWindowManager
-      if (root != null && wm != null) {
-        runCatching { wm.removeViewImmediate(root) }
-      }
-      containerView = null
-      activeWindowManager = null
-      layoutParams = null
-      isAttached = false
-      hasCompletedFirstAttach = false
+  private fun hideInternal() {
+    val view = rootView
+    if (view != null && isShowing) {
+      runCatching { windowManager.removeView(view) }
     }
-  }
-
-  companion object {
-    private const val ATTACH_GRACE_MS = 1_500L
+    rootView = null
+    bodyContainer = null
+    isShowing = false
   }
 }
