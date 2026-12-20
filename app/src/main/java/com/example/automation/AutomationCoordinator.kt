@@ -45,6 +45,8 @@ sealed class BrowserCommand {
     val skippedHandlesJson: String,
     val stepCooldownMs: Long,
     val allowCancelTask: Boolean = false,
+    val allowClickReverify: Boolean = false,
+    val waitingForVerifyOutcome: Boolean = false,
   ) : BrowserCommand()
   data class InjectInstagramScan(
     val actionType: IgActionType,
@@ -104,6 +106,7 @@ object AutomationCoordinator {
   private var igWebLoopJob: Job? = null
   private var cooldownJob: Job? = null
   private var pendingTimeoutJob: Job? = null
+  private var reverifyCooldownJob: Job? = null
   private var noTaskIdleTicks = 0
   private var lastLaunchedUrl: String = ""
   private var lastLaunchedAtMs: Long = 0L
@@ -112,8 +115,13 @@ object AutomationCoordinator {
   private var lastDomLogAtMs: Long = 0L
   private var modalWaitingTicks = 0
   private var verifyWaitingTicks = 0
+  private var verifyConfirmWaitTicks = 0
   private var cancelWaitingTicks = 0
   private var shouldCancelCurrentModal = false
+  private var waitingForVerifyOutcome = false
+  private var allowClickReverifyNow = false
+  private var reverifyAttempts = 0
+  private var lastReverifyAllowedAtMs = 0L
   private var igWebClickedForCurrentTask = false
   private var igWebVerifyChecks = 0
 
@@ -267,8 +275,15 @@ object AutomationCoordinator {
     verifyAttemptsForCurrentTask = 0
     modalWaitingTicks = 0
     verifyWaitingTicks = 0
+    verifyConfirmWaitTicks = 0
     cancelWaitingTicks = 0
     shouldCancelCurrentModal = false
+    waitingForVerifyOutcome = false
+    allowClickReverifyNow = false
+    reverifyAttempts = 0
+    lastReverifyAllowedAtMs = 0L
+    reverifyCooldownJob?.cancel()
+    reverifyCooldownJob = null
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
 
@@ -323,6 +338,8 @@ object AutomationCoordinator {
       igWebLoopJob?.cancel()
       pendingTimeoutJob?.cancel()
       pendingTimeoutJob = null
+      reverifyCooldownJob?.cancel()
+      reverifyCooldownJob = null
       _browserCommands.tryEmit(BrowserCommand.FlushCookies)
     } else {
       startDomLoop()
@@ -365,16 +382,23 @@ object AutomationCoordinator {
     igWebLoopJob?.cancel()
     cooldownJob?.cancel()
     pendingTimeoutJob?.cancel()
+    reverifyCooldownJob?.cancel()
     domLoopJob = null
     igWebLoopJob = null
     cooldownJob = null
     pendingTimeoutJob = null
+    reverifyCooldownJob = null
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
     modalWaitingTicks = 0
     verifyWaitingTicks = 0
+    verifyConfirmWaitTicks = 0
     cancelWaitingTicks = 0
     shouldCancelCurrentModal = false
+    waitingForVerifyOutcome = false
+    allowClickReverifyNow = false
+    reverifyAttempts = 0
+    lastReverifyAllowedAtMs = 0L
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
 
@@ -805,10 +829,116 @@ object AutomationCoordinator {
           _state.update { it.copy(hudTelemetry = "Modale : $label…") }
         }
 
+        "modal_countdown" -> {
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          verifyConfirmWaitTicks = 0
+          val secs = obj.optInt("seconds", 5).coerceIn(1, 60)
+          logDomThrottled(LogLevel.INFO, "Compte à rebours ($label) — attente ${secs}s", category = LogCategory.DOM)
+          _state.update { it.copy(hudTelemetry = "Attente : ${label.ifBlank { "bouton gris" }} (${secs}s)…") }
+        }
+
+        "verify_too_fast" -> {
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          if (reverifyCooldownJob?.isActive == true) {
+            return@runCatching
+          }
+          reverifyAttempts++
+          if (reverifyAttempts > 3) {
+            reverifyAttempts = 0
+            lastReverifyAllowedAtMs = 0L
+            if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
+            log(LogLevel.WARNING, "Trop de tentatives Revérifier — passage suivant", category = LogCategory.DOM)
+            _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER, hudTelemetry = "Revérifier ignoré → tâche suivante") }
+            return@runCatching
+          }
+          val detectedSec = obj.optInt("seconds", 5).coerceIn(4, 10)
+          val waitMs = maxOf(detectedSec * 1_000L, 4_800L + (reverifyAttempts - 1) * 1_000L)
+          lastReverifyAllowedAtMs = System.currentTimeMillis() + waitMs
+          log(
+            LogLevel.INFO,
+            "Un peu trop vite — pause ${(waitMs / 1000)}s avant Revérifier (${reverifyAttempts}/3)",
+            details = handle.ifBlank { null },
+            category = LogCategory.ANTI_BOT,
+          )
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.VERIFYING_TASK,
+              hudTelemetry = "Trop vite — Revérifier dans ${waitMs / 1000}s…",
+            )
+          }
+          reverifyCooldownJob = scope.launch {
+            var remainingMs = waitMs
+            while (remainingMs > 0L && _state.value.isRunning && !_state.value.isPaused) {
+              val secLeft = ((remainingMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
+              _state.update { it.copy(hudTelemetry = "Trop vite — Revérifier dans ${secLeft}s…") }
+              val step = minOf(1_000L, remainingMs)
+              delay(step)
+              remainingMs -= step
+            }
+            if (_state.value.isRunning && !_state.value.isPaused) {
+              lastReverifyAllowedAtMs = 0L
+              allowClickReverifyNow = true
+              waitingForVerifyOutcome = false
+              _state.update { it.copy(hudTelemetry = "Relance Revérifier…") }
+              emitImmediateDomScan()
+            }
+          }
+        }
+
+        "verify_confirmed" -> {
+          reverifyCooldownJob?.cancel()
+          reverifyCooldownJob = null
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          reverifyAttempts = 0
+          lastReverifyAllowedAtMs = 0L
+          verifyConfirmWaitTicks = 0
+          verifyAttemptsForCurrentTask = 0
+          modalWaitingTicks = 0
+          if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
+          log(LogLevel.SUCCESS, "Tâche validée (${label.ifBlank { "OK" }})", details = handle.ifBlank { null }, category = LogCategory.DOM)
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.NEXT_TASK,
+              hudTelemetry = "Validée ✓ → tâche suivante",
+            )
+          }
+        }
+
+        "verify_failed" -> {
+          reverifyCooldownJob?.cancel()
+          reverifyCooldownJob = null
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          reverifyAttempts = 0
+          lastReverifyAllowedAtMs = 0L
+          verifyConfirmWaitTicks = 0
+          if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
+          log(LogLevel.WARNING, "Vérification non détectée (${handle.ifBlank { label }})", category = LogCategory.DOM)
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.SCANNING_BROWSER,
+              hudTelemetry = "Non vérifiée — tâche suivante",
+            )
+          }
+        }
+
         "modal_closed_error" -> {
           modalWaitingTicks = 0
           cancelWaitingTicks = 0
           shouldCancelCurrentModal = false
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          reverifyAttempts = 0
+          lastReverifyAllowedAtMs = 0L
+          reverifyCooldownJob?.cancel()
+          reverifyCooldownJob = null
           if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
           log(LogLevel.WARNING, "Tâche indisponible fermée (${handle.ifBlank { label }})", category = LogCategory.ANTI_BOT)
           _state.update {
@@ -820,7 +950,15 @@ object AutomationCoordinator {
         }
 
         "modal_waiting" -> {
-          if (shouldCancelCurrentModal) {
+          if (waitingForVerifyOutcome) {
+            verifyConfirmWaitTicks++
+            if (verifyConfirmWaitTicks >= 6) {
+              waitingForVerifyOutcome = false
+              verifyConfirmWaitTicks = 0
+              reverifyAttempts = 0
+              _state.update { it.copy(phase = AutomationPhase.NEXT_TASK, hudTelemetry = "Vérification envoyée → suivante") }
+            }
+          } else if (shouldCancelCurrentModal) {
             cancelWaitingTicks++
             if (cancelWaitingTicks >= 4) {
               cancelWaitingTicks = 0
@@ -855,16 +993,25 @@ object AutomationCoordinator {
         }
 
         "clicked_verify" -> {
+          val isReverify = obj.optBoolean("isReverify", false)
           verifyAttemptsForCurrentTask = 0
           modalWaitingTicks = 0
           verifyWaitingTicks = 0
+          verifyConfirmWaitTicks = 0
           shouldCancelCurrentModal = false
+          allowClickReverifyNow = false
+          waitingForVerifyOutcome = true
           if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
-          log(LogLevel.SUCCESS, "Vérification cliquée (${label.ifBlank { "OK" }})", details = handle.ifBlank { null }, category = LogCategory.DOM)
+          log(
+            LogLevel.SUCCESS,
+            if (isReverify) "Revérifier cliqué (${label.ifBlank { "OK" }})" else "Vérification cliquée (${label.ifBlank { "OK" }})",
+            details = handle.ifBlank { null },
+            category = LogCategory.DOM,
+          )
           _state.update {
             it.copy(
-              phase = AutomationPhase.NEXT_TASK,
-              hudTelemetry = "Vérification envoyée → tâche suivante",
+              phase = AutomationPhase.VERIFYING_TASK,
+              hudTelemetry = if (isReverify) "Revérification en cours…" else "Confirmation de la vérification…",
             )
           }
         }
@@ -1259,18 +1406,21 @@ object AutomationCoordinator {
   private fun emitImmediateDomScan() {
     val s = _state.value
     if (!s.isRunning || s.isPaused || s.pendingTask != null || s.isPageLoading || s.activeAlert != PageAlertType.NONE) return
+    if (lastReverifyAllowedAtMs > 0L && System.currentTimeMillis() < lastReverifyAllowedAtMs) return
     val stepCooldown = (s.timings.domClickDelayMs * 2L).coerceIn(260L, 850L)
     _browserCommands.tryEmit(
       BrowserCommand.InjectDomScan(
         site = s.activeSite,
         phaseName = s.phase.name,
-        allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER && !shouldCancelCurrentModal,
+        allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER && !shouldCancelCurrentModal && !waitingForVerifyOutcome,
         allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK && !shouldCancelCurrentModal,
         allowClickNext = s.phase == AutomationPhase.NEXT_TASK && !shouldCancelCurrentModal,
         skipComments = s.skipComments,
         skippedHandlesJson = currentSkippedHandlesJson(),
         stepCooldownMs = stepCooldown,
         allowCancelTask = shouldCancelCurrentModal,
+        allowClickReverify = allowClickReverifyNow,
+        waitingForVerifyOutcome = waitingForVerifyOutcome,
       ),
     )
   }

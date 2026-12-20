@@ -108,6 +108,8 @@ class BrowserTaskEngineTest {
       skippedHandlesJson = "[\"@blocked_user\"]",
       stepCooldownMs = 450L,
       allowCancelTask = true,
+      allowClickReverify = false,
+      waitingForVerifyOutcome = true,
     )
     assertTrue(script.contains("findActiveModal"))
     assertTrue(script.contains("commencer"))
@@ -117,6 +119,12 @@ class BrowserTaskEngineTest {
     assertTrue(script.contains("garder la tâche"))
     assertTrue(script.contains("countdown_wait"))
     assertTrue(script.contains("places_taken"))
+    assertTrue(script.contains("modal_countdown"))
+    assertTrue(script.contains("verify_too_fast"))
+    assertTrue(script.contains("verify_confirmed"))
+    assertTrue(script.contains("un peu trop vite"))
+    assertTrue(script.contains("isDisabledBtn"))
+    assertTrue(script.contains("isReverifyButton"))
     assertTrue(script.contains("isVerifyButton"))
     assertTrue(script.contains("if (true)"))
     assertTrue(script.contains("@blocked_user"))
