@@ -60,10 +60,10 @@ private data class SpeedPreset(val label: String, val percent: Int)
 
 private val SPEED_PRESETS = listOf(
   SpeedPreset("Éco", 50),
-  SpeedPreset("Humain", 90),
-  SpeedPreset("Rapide", 125),
-  SpeedPreset("Turbo", 165),
-  SpeedPreset("Ultra x2", 200),
+  SpeedPreset("Humain", 100),
+  SpeedPreset("Turbo", 160),
+  SpeedPreset("x2", 220),
+  SpeedPreset("x3", 300),
 )
 
 @Composable
@@ -72,9 +72,11 @@ fun SpeedSettingsScreen(
   onSpeedChange: (Int) -> Unit,
   onToggleJitter: (Boolean) -> Unit,
   onToggleAutoSwitch: (Boolean) -> Unit,
+  onToggleSkipComments: (Boolean) -> Unit,
   onTogglePreferIgLite: (Boolean) -> Unit,
   onHourlyCapChange: (Int) -> Unit,
   onToggleOverlayIdle: (Boolean) -> Unit,
+  onToggleHideOverlayInsideApp: (Boolean) -> Unit,
   onClearCookies: () -> Unit,
   onResetStats: () -> Unit,
   modifier: Modifier = Modifier,
@@ -106,7 +108,7 @@ fun SpeedSettingsScreen(
             Icon(Icons.Rounded.Speed, contentDescription = null, tint = PrCyan, modifier = Modifier.size(22.dp))
             Column {
               Text("Vitesse d'exécution", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PrTextPrimary)
-              Text("Réglage de 40 % à 200 % (mode Ultra x2)", fontSize = 11.sp, color = PrTextSecondary)
+              Text("Réglage de 40 % à 300 % (mode Hyper x3)", fontSize = 11.sp, color = PrTextSecondary)
             }
           }
           Surface(shape = RoundedCornerShape(99.dp), color = PrCyanSoft) {
@@ -243,6 +245,13 @@ fun SpeedSettingsScreen(
           tag = "toggle_auto_switch",
         )
         SettingToggleRow(
+          title = "Ignorer les tâches Commentaire",
+          subtitle = "Évite de bloquer sur les tâches qui demandent d'écrire un texte",
+          checked = state.skipComments,
+          onCheckedChange = onToggleSkipComments,
+          tag = "toggle_skip_comments",
+        )
+        SettingToggleRow(
           title = "Prioriser Instagram Lite",
           subtitle = "Plus léger et beaucoup plus rapide qu'Instagram complet",
           checked = state.preferIgLite,
@@ -255,6 +264,13 @@ fun SpeedSettingsScreen(
           checked = state.showOverlayWhenIdle,
           onCheckedChange = onToggleOverlayIdle,
           tag = "toggle_overlay_idle",
+        )
+        SettingToggleRow(
+          title = "Masquer le HUD dans PR-Turbo",
+          subtitle = "Ne gêne plus la barre du navigateur ni les logs ; visible sur IG Lite",
+          checked = state.hideOverlayInsideApp,
+          onCheckedChange = onToggleHideOverlayInsideApp,
+          tag = "toggle_hide_overlay_inside_app",
         )
       }
     }

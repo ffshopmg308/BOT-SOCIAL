@@ -36,11 +36,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun onAppResumed() {
+    AutomationCoordinator.setAppInForeground(true)
     refreshEnvironmentStatus()
     AutomationCoordinator.onReturnedToBrowser()
   }
 
   fun onAppPaused() {
+    AutomationCoordinator.setAppInForeground(false)
     AutomationCoordinator.sendBrowserCommand(BrowserCommand.FlushCookies)
   }
 
@@ -54,9 +56,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setSpeedPercent(percent: Int) = AutomationCoordinator.setSpeedPercent(percent)
   fun setHumanJitterEnabled(enabled: Boolean) = AutomationCoordinator.setHumanJitterEnabled(enabled)
   fun setAutoSwitchOnNoTasks(enabled: Boolean) = AutomationCoordinator.setAutoSwitchOnNoTasks(enabled)
+  fun setSkipComments(enabled: Boolean) = AutomationCoordinator.setSkipComments(enabled)
   fun setPreferIgLite(enabled: Boolean) = AutomationCoordinator.setPreferIgLite(enabled)
   fun setMaxTasksPerHour(cap: Int) = AutomationCoordinator.setMaxTasksPerHour(cap)
   fun setShowOverlayWhenIdle(enabled: Boolean) = AutomationCoordinator.setShowOverlayWhenIdle(enabled)
+  fun setHideOverlayInsideApp(enabled: Boolean) = AutomationCoordinator.setHideOverlayInsideApp(enabled)
 
   fun browserReload() = AutomationCoordinator.sendBrowserCommand(BrowserCommand.Reload)
   fun browserBack() = AutomationCoordinator.sendBrowserCommand(BrowserCommand.GoBack)

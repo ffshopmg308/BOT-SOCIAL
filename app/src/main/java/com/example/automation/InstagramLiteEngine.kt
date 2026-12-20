@@ -16,7 +16,8 @@ data class IgNodeActionResult(
 
 /**
  * Pure-Kotlin Accessibility node analyzer strictly for Instagram Lite (and Instagram Android fallback).
- * Protects against un-following or un-liking already completed tasks and detects blocks/errors.
+ * Supports FR/EN/ES/PT labels, protects against un-following or un-liking already completed tasks,
+ * and allows gesture-tap fallback for IG Lite views where isClickable is reported as false.
  */
 object InstagramLiteEngine {
   const val IG_LITE_PACKAGE = "com.instagram.lite"
@@ -24,19 +25,21 @@ object InstagramLiteEngine {
 
   private val ALREADY_FOLLOWING_WORDS = listOf(
     "abonné(e)", "abonné", "abonne", "following", "requested", "demandé", "demande",
-    "se désabonner", "unfollow",
+    "se désabonner", "unfollow", "siguiendo", "seguindo",
   )
 
   private val FOLLOW_BUTTON_WORDS = listOf(
     "s'abonner", "sabonner", "suivre en retour", "follow back", "follow", "suivre",
+    "seguir", "seguir de vuelta",
   )
 
   private val ALREADY_LIKED_WORDS = listOf(
     "unlike", "je n'aime plus", "retirer le j'aime", "ne plus aimer", "liked", "déjà aimé",
+    "ya no me gusta", "descurtir",
   )
 
   private val LIKE_BUTTON_WORDS = listOf(
-    "j'aime", "jaime", "like", "aimer",
+    "j'aime", "jaime", "like", "aimer", "me gusta", "curtir",
   )
 
   private val ERROR_WORDS = listOf(
@@ -44,6 +47,7 @@ object InstagramLiteEngine {
     "sorry, this page", "introuvable", "user not found", "utilisateur introuvable",
     "action blocked", "action bloquée", "try again later", "réessayez plus tard",
     "reessayez plus tard", "nous limitons", "we restrict", "compte suspendu",
+    "no se puede mostrar", "esta página no está disponible",
   )
 
   private val LOGIN_WORDS = listOf(
@@ -72,16 +76,20 @@ object InstagramLiteEngine {
       )
     }
 
-    // 2. Find primary Follow / S'abonner button
-    val followNode = nodes.firstOrNull { node ->
-      if (!node.isVisibleToUser || !node.isEnabled) return@firstOrNull false
+    // 2. Find primary Follow / S'abonner button (clickable preferred; IG Lite sometimes exposes text-only node)
+    val candidates = nodes.filter { node ->
+      if (!node.isVisibleToUser || !node.isEnabled || !node.bounds.isValid()) return@filter false
       val t = node.combinedText.trim().lowercase()
-      if (t.length !in 3..24) return@firstOrNull false
+      if (t.length !in 3..24) return@filter false
       val matches = FOLLOW_BUTTON_WORDS.any { w -> t == w || t == "$w +" }
       val excluded = t.contains("abonnés") || t.contains("followers") || t.contains("following") ||
         t.contains("abonné") || t.contains("unfollow")
-      matches && !excluded && (node.isClickable || node.className.contains("Button", ignoreCase = true))
+      matches && !excluded
     }
+
+    val followNode =
+      candidates.firstOrNull { it.isClickable || it.className.contains("Button", ignoreCase = true) }
+        ?: candidates.firstOrNull { it.bounds.top in 150..1800 && it.bounds.width >= 80 }
 
     return if (followNode != null) {
       IgNodeActionResult(
@@ -118,7 +126,7 @@ object InstagramLiteEngine {
 
     // 2. Find primary Like / J'aime button
     val likeNode = nodes.firstOrNull { node ->
-      if (!node.isVisibleToUser || !node.isEnabled) return@firstOrNull false
+      if (!node.isVisibleToUser || !node.isEnabled || !node.bounds.isValid()) return@firstOrNull false
       val t = node.combinedText.trim().lowercase()
       val id = node.viewIdResourceName.lowercase()
       if (t.length > 28) return@firstOrNull false
@@ -126,7 +134,7 @@ object InstagramLiteEngine {
       if (isCommentOrShare) return@firstOrNull false
       val matchesText = LIKE_BUTTON_WORDS.any { w -> t == w || t.startsWith("$w ") }
       val matchesId = (id.contains("row_feed_button_like") || id.contains("like_button")) && !node.isSelected
-      (matchesText || matchesId) && node.isClickable
+      (matchesText || matchesId) && (node.isClickable || matchesId)
     }
 
     return if (likeNode != null) {

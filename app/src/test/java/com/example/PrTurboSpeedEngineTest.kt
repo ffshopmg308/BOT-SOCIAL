@@ -9,18 +9,20 @@ import kotlin.random.Random
 class PrTurboSpeedEngineTest {
 
   @Test
-  fun `scales timings monotonically from 40 to 200 percent`() {
+  fun `scales timings monotonically from 40 to 300 percent`() {
     val slow = PrTurboSpeedEngine.computeTimings(40, humanJitterEnabled = true, customHourlyCap = 120)
-    val mid = PrTurboSpeedEngine.computeTimings(120, humanJitterEnabled = true, customHourlyCap = 180)
-    val ultra = PrTurboSpeedEngine.computeTimings(200, humanJitterEnabled = true, customHourlyCap = 400)
+    val mid = PrTurboSpeedEngine.computeTimings(160, humanJitterEnabled = true, customHourlyCap = 240)
+    val hyper = PrTurboSpeedEngine.computeTimings(300, humanJitterEnabled = true, customHourlyCap = 500)
 
     assertEquals("Prudent", slow.modeLabel)
-    assertEquals("Ultra x2", ultra.modeLabel)
+    assertEquals("Turbo", mid.modeLabel)
+    assertEquals("Hyper x3", hyper.modeLabel)
     assertTrue(slow.domScanIntervalMs > mid.domScanIntervalMs)
-    assertTrue(mid.domScanIntervalMs > ultra.domScanIntervalMs)
-    assertTrue(slow.igLoadWaitMs > ultra.igLoadWaitMs)
-    assertTrue(slow.igTimeoutMs > ultra.igTimeoutMs)
-    assertTrue(slow.jitterPercent >= ultra.jitterPercent)
+    assertTrue(mid.domScanIntervalMs > hyper.domScanIntervalMs)
+    assertTrue(slow.igLoadWaitMs > hyper.igLoadWaitMs)
+    assertTrue(slow.igTimeoutMs > hyper.igTimeoutMs)
+    assertTrue(slow.jitterPercent >= hyper.jitterPercent)
+    assertTrue(hyper.domScanIntervalMs <= 120L)
   }
 
   @Test
@@ -40,7 +42,7 @@ class PrTurboSpeedEngineTest {
     val rng = Random(42)
     repeat(50) {
       val result = PrTurboSpeedEngine.applyJitter(1000L, 20, rng)
-      assertTrue("Jitter result out of bounds: $result", result in 650L..1200L)
+      assertTrue("Jitter result out of bounds: $result", result in 700L..1200L)
     }
     assertEquals(500L, PrTurboSpeedEngine.applyJitter(500L, 0, rng))
   }

@@ -44,7 +44,9 @@ class FloatingCounterOverlay(private val context: Context) {
   fun syncWithState(state: AutomationState) {
     mainHandler.post {
       val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+      val hiddenInsideOwnApp = state.hideOverlayInsideApp && state.isAppInForeground
       val shouldShow = canDraw &&
+        !hiddenInsideOwnApp &&
         (state.isRunning || (state.showOverlayWhenIdle && !state.isHudClosedByUser && state.isAccessibilityEnabled))
 
       if (!shouldShow) {

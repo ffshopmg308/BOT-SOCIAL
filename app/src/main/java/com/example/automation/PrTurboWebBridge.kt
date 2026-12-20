@@ -8,6 +8,7 @@ import android.webkit.JavascriptInterface
  */
 class PrTurboWebBridge(
   private val onDomEventCallback: (String) -> Unit,
+  private val onInstagramUrlCallback: (String, String) -> Unit,
   private val onJsErrorCallback: (String, String) -> Unit,
 ) {
 
@@ -16,6 +17,18 @@ class PrTurboWebBridge(
     if (json.isNullOrBlank() || json.length > 32_000) return
     runCatching {
       onDomEventCallback(json)
+    }.onFailure { err ->
+      CrashLogStore.recordThrowable("WEBVIEW_BRIDGE", err)
+    }
+  }
+
+  @JavascriptInterface
+  fun onInstagramUrl(url: String?, label: String?) {
+    val safeUrl = url?.trim().orEmpty()
+    if (safeUrl.isBlank() || safeUrl.length > 1_200) return
+    if (!BrowserTaskEngine.isInstagramUrl(safeUrl)) return
+    runCatching {
+      onInstagramUrlCallback(safeUrl, (label ?: "").take(80))
     }.onFailure { err ->
       CrashLogStore.recordThrowable("WEBVIEW_BRIDGE", err)
     }

@@ -22,11 +22,13 @@ data class PendingIgTask(
   val actionType: IgActionType,
   val startedAtMs: Long = System.currentTimeMillis(),
   val label: String = "",
+  val handle: String = "",
 )
 
 data class AutomationState(
   val isRunning: Boolean = false,
   val isPaused: Boolean = false,
+  val isAppInForeground: Boolean = true,
   val isAccessibilityEnabled: Boolean = false,
   val isServiceConnected: Boolean = false,
   val isOverlayPermissionGranted: Boolean = false,
@@ -59,8 +61,10 @@ data class AutomationState(
   val speedPercent: Int = PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT,
   val humanJitterEnabled: Boolean = true,
   val autoSwitchOnNoTasks: Boolean = true,
+  val skipComments: Boolean = true,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
   val showOverlayWhenIdle: Boolean = true,
+  val hideOverlayInsideApp: Boolean = true,
   val isHudClosedByUser: Boolean = false,
   val shouldShowDonationPopup: Boolean = false,
   val lastDonationPopupAtMs: Long = 0L,

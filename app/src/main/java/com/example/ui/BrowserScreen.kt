@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.http.SslError
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -46,7 +48,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -54,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,18 +91,13 @@ import com.example.ui.theme.PrSurfaceMuted
 import com.example.ui.theme.PrTextMuted
 import com.example.ui.theme.PrTextPrimary
 import com.example.ui.theme.PrTextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 
 /**
  * Embedded dedicated browser for PR Social & TurboAbonnés.
- * Features:
- * - Persistent CookieManager (no password storage)
- * - Clean Chrome User-Agent (removes `; wv`)
- * - Popup interception (`target="_blank"`) for external Instagram task links
- * - Strict Instagram-only external launcher (blocks TikTok, YouTube, etc.)
- * - Auto-recovery on WebView renderer crash (`onRenderProcessGone`)
- * - Safe SSL error rejection (never blindly proceeds)
- * - Console/JS error capture into detailed logs
+ * Hardened against renderer OOM kills (setRendererPriorityPolicy + rate-limited recovery),
+ * zero-leak popup interception, instant window.open hook to Instagram Lite, persistent cookies.
  */
 @Composable
 fun BrowserScreen(
@@ -117,7 +114,17 @@ fun BrowserScreen(
 ) {
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
   var recoveryKey by remember { mutableIntStateOf(0) }
+  var pendingRebuild by remember { mutableStateOf(false) }
   var lastKnownUrl by remember { mutableStateOf(state.currentUrl.ifBlank { state.activeSite.tasksUrl }) }
+
+  // Delayed rebuild only when Activity is visible to eliminate background OOM loops!
+  LaunchedEffect(pendingRebuild, state.isAppInForeground) {
+    if (pendingRebuild && state.isAppInForeground) {
+      delay(900L)
+      pendingRebuild = false
+      recoveryKey++
+    }
+  }
 
   LaunchedEffect(commands, webViewRef) {
     commands.collect { cmd ->
@@ -147,6 +154,9 @@ fun BrowserScreen(
             allowOpenTask = cmd.allowOpenTask,
             allowClickVerify = cmd.allowClickVerify,
             allowClickNext = cmd.allowClickNext,
+            skipComments = cmd.skipComments,
+            skippedHandlesJson = cmd.skippedHandlesJson,
+            stepCooldownMs = cmd.stepCooldownMs,
           )
           wv?.evaluateJavascript(script, null)
         }
@@ -217,22 +227,15 @@ fun BrowserScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        // Compact URL bar + controls
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          IconButton(
-            onClick = onBack,
-            modifier = Modifier.size(48.dp).testTag("browser_back_button"),
-          ) {
+          IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("browser_back_button")) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Précédent", tint = Color.White, modifier = Modifier.size(20.dp))
           }
-          IconButton(
-            onClick = onForward,
-            modifier = Modifier.size(48.dp).testTag("browser_forward_button"),
-          ) {
+          IconButton(onClick = onForward, modifier = Modifier.size(48.dp).testTag("browser_forward_button")) {
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Suivant", tint = Color.White, modifier = Modifier.size(20.dp))
           }
           Surface(
@@ -255,22 +258,13 @@ fun BrowserScreen(
               )
             }
           }
-          IconButton(
-            onClick = onReload,
-            modifier = Modifier.size(48.dp).testTag("browser_reload_button"),
-          ) {
+          IconButton(onClick = onReload, modifier = Modifier.size(48.dp).testTag("browser_reload_button")) {
             Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser", tint = Color.White, modifier = Modifier.size(20.dp))
           }
-          IconButton(
-            onClick = onOpenTasksHome,
-            modifier = Modifier.size(48.dp).testTag("browser_tasks_home_button"),
-          ) {
+          IconButton(onClick = onOpenTasksHome, modifier = Modifier.size(48.dp).testTag("browser_tasks_home_button")) {
             Icon(Icons.Rounded.Home, contentDescription = "Page tâches", tint = PrCyan, modifier = Modifier.size(20.dp))
           }
-          IconButton(
-            onClick = onClearCookies,
-            modifier = Modifier.size(48.dp).testTag("browser_clear_cookies_button"),
-          ) {
+          IconButton(onClick = onClearCookies, modifier = Modifier.size(48.dp).testTag("browser_clear_cookies_button")) {
             Icon(Icons.Rounded.DeleteSweep, contentDescription = "Effacer cookies", tint = PrTextMuted, modifier = Modifier.size(20.dp))
           }
         }
@@ -286,7 +280,6 @@ fun BrowserScreen(
       )
     }
 
-    // Amber alert banner for Captcha / Cloudflare / Login / Google OAuth
     AnimatedVisibility(visible = state.activeAlert != PageAlertType.NONE) {
       Surface(
         color = PrAmberSoft,
@@ -301,12 +294,7 @@ fun BrowserScreen(
         ) {
           Icon(Icons.Rounded.Warning, contentDescription = null, tint = PrAmber, modifier = Modifier.size(22.dp))
           Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = state.activeAlert.label,
-              fontWeight = FontWeight.Bold,
-              fontSize = 13.sp,
-              color = PrTextPrimary,
-            )
+            Text(text = state.activeAlert.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
             Text(
               text = state.alertDetail ?: "Effectue l'action dans la page puis appuie sur Reprendre.",
               fontSize = 11.sp,
@@ -329,7 +317,6 @@ fun BrowserScreen(
       }
     }
 
-    // Subtle live phase strip
     if (state.isRunning || state.pendingTask != null) {
       Surface(
         color = PrSurfaceMuted,
@@ -360,20 +347,18 @@ fun BrowserScreen(
       }
     }
 
-    // Embedded WebView (recreated cleanly when recoveryKey increments after renderer crash)
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-      androidx.compose.runtime.key(recoveryKey) {
+      key(recoveryKey) {
         AndroidView(
           factory = { ctx ->
             createConfiguredWebView(
               context = ctx,
               initialUrl = lastKnownUrl,
-              onRendererCrash = {
-                recoveryKey++
+              onRendererCrash = { shouldRebuild ->
+                webViewRef = null
+                if (shouldRebuild) pendingRebuild = true
               },
-              onUrlUpdated = { url ->
-                lastKnownUrl = url
-              },
+              onUrlUpdated = { url -> lastKnownUrl = url },
             ).also { webViewRef = it }
           },
           modifier = Modifier.fillMaxSize().testTag("prturbo_webview"),
@@ -387,7 +372,7 @@ fun BrowserScreen(
 private fun createConfiguredWebView(
   context: android.content.Context,
   initialUrl: String,
-  onRendererCrash: () -> Unit,
+  onRendererCrash: (Boolean) -> Unit,
   onUrlUpdated: (String) -> Unit,
 ): WebView {
   val wv = WebView(context)
@@ -395,6 +380,12 @@ private fun createConfiguredWebView(
     ViewGroup.LayoutParams.MATCH_PARENT,
     ViewGroup.LayoutParams.MATCH_PARENT,
   )
+  // Keep renderer alive during quick Instagram Lite task hops (prevents WebViewOomKill!)
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    runCatching {
+      wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+    }
+  }
 
   val settings = wv.settings
   settings.javaScriptEnabled = true
@@ -406,7 +397,7 @@ private fun createConfiguredWebView(
   settings.builtInZoomControls = true
   settings.displayZoomControls = false
   settings.setSupportMultipleWindows(true)
-  settings.javaScriptCanOpenWindowsAutomatically = false
+  settings.javaScriptCanOpenWindowsAutomatically = true
   settings.cacheMode = WebSettings.LOAD_DEFAULT
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -421,9 +412,13 @@ private fun createConfiguredWebView(
 
   val bridge = PrTurboWebBridge(
     onDomEventCallback = { json -> AutomationCoordinator.onDomEventJson(json) },
+    onInstagramUrlCallback = { url, label -> AutomationCoordinator.onInstantInstagramUrlFromJs(url, label) },
     onJsErrorCallback = { msg, url -> AutomationCoordinator.onJsError(msg, url) },
   )
   wv.addJavascriptInterface(bridge, "PrTurboBridge")
+
+  val popupHookJs = BrowserTaskEngine.buildInstantPopupHookScript()
+  val mainHandler = Handler(Looper.getMainLooper())
 
   wv.webViewClient = object : WebViewClient() {
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -431,11 +426,13 @@ private fun createConfiguredWebView(
         onUrlUpdated(url)
         AutomationCoordinator.onBrowserPageStarted(url)
       }
+      view?.evaluateJavascript(popupHookJs, null)
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
       val safeUrl = url.orEmpty()
       if (safeUrl.isNotBlank()) onUrlUpdated(safeUrl)
+      view?.evaluateJavascript(popupHookJs, null)
       runCatching { CookieManager.getInstance().flush() }
       AutomationCoordinator.onBrowserPageFinished(safeUrl, view?.title.orEmpty())
     }
@@ -459,7 +456,6 @@ private fun createConfiguredWebView(
     }
 
     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-      // Security: never blindly proceed() on invalid SSL certificates.
       handler?.cancel()
       AutomationCoordinator.onBrowserSslError(error?.url.orEmpty())
     }
@@ -467,12 +463,12 @@ private fun createConfiguredWebView(
     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
       val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() == true else true
       val priority = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.rendererPriorityAtExit() ?: 0 else 0
-      AutomationCoordinator.onWebViewRendererCrashed(didCrash, priority)
+      val shouldRebuild = AutomationCoordinator.onWebViewRendererCrashed(didCrash, priority)
       runCatching {
         (view?.parent as? ViewGroup)?.removeView(view)
         view?.destroy()
       }
-      onRendererCrash()
+      onRendererCrash(shouldRebuild)
       return true
     }
   }
@@ -488,8 +484,17 @@ private fun createConfiguredWebView(
       isUserGesture: Boolean,
       resultMsg: Message?,
     ): Boolean {
-      // Intercept target="_blank" popups safely to route Instagram links directly to IG Lite.
       val tempWebView = WebView(context)
+      var destroyed = false
+      val destroyTemp = {
+        if (!destroyed) {
+          destroyed = true
+          runCatching { tempWebView.destroy() }
+        }
+      }
+      // Guarantee zero leaked tempWebView even if popup never navigates
+      mainHandler.postDelayed(destroyTemp, 3_000L)
+
       tempWebView.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
           val u = req?.url?.toString()
@@ -497,7 +502,7 @@ private fun createConfiguredWebView(
             val handled = AutomationCoordinator.onExternalUrlIntercepted(u)
             if (!handled) view?.loadUrl(u)
           }
-          runCatching { v?.destroy() }
+          destroyTemp()
           return true
         }
 
@@ -505,7 +510,7 @@ private fun createConfiguredWebView(
           if (!url.isNullOrBlank() && url != "about:blank") {
             val handled = AutomationCoordinator.onExternalUrlIntercepted(url)
             if (!handled) view?.loadUrl(url)
-            runCatching { v?.destroy() }
+            destroyTemp()
           }
         }
       }
@@ -519,7 +524,7 @@ private fun createConfiguredWebView(
       if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
         AutomationCoordinator.log(
           LogLevel.WARNING,
-          "Console Web: ${consoleMessage.message().take(180)}",
+          "Console Web: ${consoleMessage.message().take(160)}",
           details = "${consoleMessage.sourceId()}:${consoleMessage.lineNumber()}",
           category = LogCategory.WEB,
         )

@@ -1,7 +1,10 @@
 package com.example.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -15,9 +18,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Hardened Accessibility Service strictly scoped to completing Follow/Like actions inside
- * Instagram Lite (or Instagram Android fallback) when AutomationCoordinator has a pendingTask.
- * Never interacts with PR Social/TurboAbonnés (those run natively inside the WebView DOM).
+ * Hardened, high-speed Accessibility Service strictly scoped to completing Follow/Like actions
+ * inside Instagram Lite (or Instagram Android fallback) when AutomationCoordinator has a pendingTask.
+ * Uses ACTION_CLICK first and falls back to a crisp GestureDescription tap if IG Lite reports
+ * the button as non-clickable.
  */
 class TaskPilotAccessibilityService : AccessibilityService() {
 
@@ -63,7 +67,7 @@ class TaskPilotAccessibilityService : AccessibilityService() {
         if (state.isRunning && !state.isPaused && task != null) {
           if (task.startedAtMs != activeTaskTimestampMs) {
             activeTaskTimestampMs = task.startedAtMs
-            startInstagramTaskLoop(task, state.timings)
+            startInstagramTaskLoop(task, state.timings, initialDelayMs = state.timings.igLoadWaitMs / 2)
           }
         } else {
           igActionJob?.cancel()
@@ -75,14 +79,14 @@ class TaskPilotAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Active polling inside startInstagramTaskLoop handles OEM delays cleanly.
     if (event == null) return
     val pkg = event.packageName?.toString()
     if (InstagramLiteEngine.isInstagramPackage(pkg)) {
-      AutomationCoordinator.state.value.pendingTask?.let { task ->
+      val state = AutomationCoordinator.state.value
+      state.pendingTask?.let { task ->
         if (igActionJob?.isActive != true) {
           activeTaskTimestampMs = task.startedAtMs
-          startInstagramTaskLoop(task, AutomationCoordinator.state.value.timings)
+          startInstagramTaskLoop(task, state.timings, initialDelayMs = 80L)
         }
       }
     }
@@ -106,10 +110,16 @@ class TaskPilotAccessibilityService : AccessibilityService() {
     super.onDestroy()
   }
 
-  private fun startInstagramTaskLoop(task: PendingIgTask, timings: PrTurboTimings) {
+  private fun startInstagramTaskLoop(
+    task: PendingIgTask,
+    timings: PrTurboTimings,
+    initialDelayMs: Long,
+  ) {
     igActionJob?.cancel()
     igActionJob = scope.launch {
-      delay(PrTurboSpeedEngine.applyJitter(timings.igLoadWaitMs, timings.jitterPercent))
+      if (initialDelayMs > 0L) {
+        delay(PrTurboSpeedEngine.applyJitter(initialDelayMs, timings.jitterPercent))
+      }
       val deadlineMs = System.currentTimeMillis() + timings.igTimeoutMs
       var attemptedClick = false
       var clicksCount = 0
@@ -169,7 +179,10 @@ class TaskPilotAccessibilityService : AccessibilityService() {
             if (!attemptedClick || clicksCount < 2) {
               val targetIndex = snapshots.indexOf(result.targetNode)
               val targetInfo = snapshotPairs.getOrNull(targetIndex)?.second
-              val clicked = performClickOnNodeOrParent(targetInfo)
+              var clicked = performClickOnNodeOrParent(targetInfo)
+              if (!clicked && result.targetNode != null) {
+                clicked = dispatchTapFallback(result.targetNode.bounds)
+              }
               attemptedClick = clicked || attemptedClick
               clicksCount++
               AutomationCoordinator.onInstagramActingState(
@@ -210,13 +223,23 @@ class TaskPilotAccessibilityService : AccessibilityService() {
     }
   }
 
+  private fun dispatchTapFallback(bounds: NodeBounds): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !bounds.isValid()) return false
+    val path = Path().apply {
+      moveTo(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+    }
+    val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+    val gesture = GestureDescription.Builder().addStroke(stroke).build()
+    return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+  }
+
   private fun collectNodes(root: AccessibilityNodeInfo): List<Pair<UiNodeSnapshot, AccessibilityNodeInfo>> {
     val result = ArrayList<Pair<UiNodeSnapshot, AccessibilityNodeInfo>>(64)
     val queue = ArrayDeque<AccessibilityNodeInfo>()
     queue.add(root)
     val rect = Rect()
     var visited = 0
-    while (queue.isNotEmpty() && visited < 220) {
+    while (queue.isNotEmpty() && visited < 240) {
       val node = queue.removeFirst()
       visited++
       runCatching {

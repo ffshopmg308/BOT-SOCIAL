@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
@@ -36,6 +37,9 @@ sealed class BrowserCommand {
     val allowOpenTask: Boolean,
     val allowClickVerify: Boolean,
     val allowClickNext: Boolean,
+    val skipComments: Boolean,
+    val skippedHandlesJson: String,
+    val stepCooldownMs: Long,
   ) : BrowserCommand()
 }
 
@@ -49,11 +53,13 @@ object ServiceControlBridge {
 /**
  * Central state & orchestration hub for PR-Turbo:
  * coordinates the embedded WebView (PR Social / TurboAbonnés), the strict Instagram Lite bridge,
- * speed/anti-bot pacing, hourly caps, and full disk-backed crash/activity logging.
+ * speed/anti-bot pacing up to 300%, skip-handle cooldown memory, hourly caps, and crash logging.
  */
 object AutomationCoordinator {
   private const val MAX_LOGS = 260
   private const val DONATION_POPUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
+  private const val FAILED_HANDLE_TTL_MS = 90_000L
+  private const val COMPLETED_HANDLE_TTL_MS = 5 * 60_000L
 
   private val coroutineErrorHandler = CoroutineExceptionHandler { _, throwable ->
     CrashLogStore.recordThrowable("COROUTINE", throwable)
@@ -69,6 +75,8 @@ object AutomationCoordinator {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + coroutineErrorHandler)
   private val logCounter = AtomicLong(1L)
   private val completedTimestampsMs = ArrayDeque<Long>()
+  private val skippedHandlesUntilMs = LinkedHashMap<String, Long>()
+  private val rendererReclaimTimestamps = ArrayDeque<Long>()
 
   private val _state = MutableStateFlow(AutomationState())
   val state: StateFlow<AutomationState> = _state.asStateFlow()
@@ -87,6 +95,9 @@ object AutomationCoordinator {
   private var lastLaunchedUrl: String = ""
   private var lastLaunchedAtMs: Long = 0L
   private var verifyAttemptsForCurrentTask = 0
+  private var lastDomLogKey: String = ""
+  private var lastDomLogAtMs: Long = 0L
+  private var modalWaitingTicks = 0
 
   fun init(context: Context) {
     val ctx = context.applicationContext
@@ -118,9 +129,11 @@ object AutomationCoordinator {
             speedPercent = saved.speedPercent,
             humanJitterEnabled = saved.humanJitterEnabled,
             autoSwitchOnNoTasks = saved.autoSwitchOnNoTasks,
+            skipComments = saved.skipComments,
             preferIgLite = saved.preferIgLite,
             maxTasksPerHour = saved.maxTasksPerHour,
             showOverlayWhenIdle = saved.showOverlayWhenIdle,
+            hideOverlayInsideApp = saved.hideOverlayInsideApp,
             followsDone = saved.followsDone,
             likesDone = saved.likesDone,
             alreadyDoneSkipped = saved.alreadyDoneSkipped,
@@ -147,6 +160,10 @@ object AutomationCoordinator {
       )
       syncKeepAlive()
     }
+  }
+
+  fun setAppInForeground(inForeground: Boolean) {
+    _state.update { it.copy(isAppInForeground = inForeground) }
   }
 
   fun refreshEnvironmentFlags(context: Context? = appContext) {
@@ -223,6 +240,7 @@ object AutomationCoordinator {
 
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
+    modalWaitingTicks = 0
     _state.update {
       it.copy(
         isRunning = true,
@@ -231,15 +249,19 @@ object AutomationCoordinator {
         activeAlert = PageAlertType.NONE,
         alertDetail = null,
         phase = AutomationPhase.SCANNING_BROWSER,
-        hudTelemetry = "Analyse DOM sur ${it.activeSite.label}…",
+        hudTelemetry = "Analyse rapide sur ${it.activeSite.label}…",
       )
     }
     log(
       LogLevel.SUCCESS,
-      "Bot PR-Turbo démarré sur ${s.activeSite.label} (${s.speedPercent}% • ${s.timings.modeLabel})",
+      "Bot démarré sur ${s.activeSite.label} (${s.speedPercent}% • ${s.timings.modeLabel})",
       details = "IG cible : ${s.activeInstagramPackageLabel}",
       category = LogCategory.SYSTEM,
     )
+    // Enforce TurboAbonnés Instagram filter immediately if user is on unfiltered /tasks
+    if (BrowserTaskEngine.isTurboWrongFilterUrl(s.currentUrl)) {
+      _browserCommands.tryEmit(BrowserCommand.LoadUrl(TaskSite.TURBO_ABONNES.tasksUrl))
+    }
     syncKeepAlive()
     startDomLoop()
   }
@@ -275,7 +297,6 @@ object AutomationCoordinator {
   }
 
   fun resumeAfterUserAlert() {
-    val s = _state.value
     _state.update {
       it.copy(
         activeAlert = PageAlertType.NONE,
@@ -298,6 +319,7 @@ object AutomationCoordinator {
     pendingTimeoutJob = null
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
+    modalWaitingTicks = 0
 
     _state.update {
       it.copy(
@@ -369,6 +391,16 @@ object AutomationCoordinator {
     persistPreferences()
   }
 
+  fun setSkipComments(enabled: Boolean) {
+    _state.update { it.copy(skipComments = enabled) }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      if (enabled) "Tâches Commentaire ignorées automatiquement" else "Tâches Commentaire autorisées",
+      category = LogCategory.ANTI_BOT,
+    )
+  }
+
   fun setPreferIgLite(enabled: Boolean) {
     _state.update { it.copy(preferIgLite = enabled) }
     persistPreferences()
@@ -394,6 +426,11 @@ object AutomationCoordinator {
     }
     persistPreferences()
     syncKeepAlive()
+  }
+
+  fun setHideOverlayInsideApp(enabled: Boolean) {
+    _state.update { it.copy(hideOverlayInsideApp = enabled) }
+    persistPreferences()
   }
 
   fun sendBrowserCommand(cmd: BrowserCommand) {
@@ -430,9 +467,19 @@ object AutomationCoordinator {
       )
     }
     CrashLogStore.addBreadcrumb("WEB_DONE", "$title ($url)")
+
+    // Exact Turbautom guarantee: always enforce ?net=instagram on TurboAbonnés
+    if (BrowserTaskEngine.isTurboWrongFilterUrl(url)) {
+      log(LogLevel.INFO, "Filtre Instagram appliqué automatiquement sur TurboAbonnés", category = LogCategory.WEB)
+      _browserCommands.tryEmit(BrowserCommand.LoadUrl(TaskSite.TURBO_ABONNES.tasksUrl))
+      return
+    }
+
     val alert = BrowserTaskEngine.detectPageAlert(url, title, "")
     if (alert == PageAlertType.LOGIN_REQUIRED || alert == PageAlertType.GOOGLE_OAUTH) {
       triggerUserAlert(alert, "Connecte-toi manuellement puis appuie sur Reprendre.")
+    } else if (_state.value.isRunning && !_state.value.isPaused && _state.value.pendingTask == null) {
+      emitImmediateDomScan()
     }
   }
 
@@ -444,29 +491,74 @@ object AutomationCoordinator {
     incrementError("Certificat SSL invalide bloqué (sécurité)", details = url, category = LogCategory.WEB)
   }
 
-  fun onWebViewRendererCrashed(didCrash: Boolean, priority: Int) {
-    val msg = "Renderer WebView arrêté (didCrash=$didCrash, priority=$priority) — récupération auto lancée"
-    CrashLogStore.recordCrash(
-      source = "WEBVIEW_RENDERER",
-      threadName = Thread.currentThread().name,
-      exceptionClass = if (didCrash) "WebViewRendererCrash" else "WebViewOomKill",
-      message = msg,
-      stackTrace = "URL: ${_state.value.currentUrl}\nPhase: ${_state.value.phase.label}\nSite: ${_state.value.activeSite.label}",
-    )
-    _state.update {
-      it.copy(
-        webViewRecoveriesCount = it.webViewRecoveriesCount + 1,
-        errorsCount = it.errorsCount + 1,
-        hudTelemetry = "Récupération auto du navigateur…",
-      )
+  /**
+   * Distinguishes real renderer crashes (`didCrash == true`) from Android background memory reclaims
+   * (`didCrash == false`), preventing infinite crash-report spam when switching to Settings or IG Lite.
+   * Returns true if auto-recovery should proceed now (with rate limiting).
+   */
+  fun onWebViewRendererCrashed(didCrash: Boolean, priority: Int): Boolean {
+    val now = System.currentTimeMillis()
+    while (rendererReclaimTimestamps.isNotEmpty() && now - rendererReclaimTimestamps.first() > 60_000L) {
+      rendererReclaimTimestamps.removeFirst()
     }
-    refreshCrashReportsInternal()
-    log(LogLevel.CRASH, msg, category = LogCategory.CRASH)
-    persistStats()
+    val recentCount = rendererReclaimTimestamps.size
+    rendererReclaimTimestamps.addLast(now)
+
+    if (didCrash) {
+      val msg = "Crash renderer WebView (priority=$priority) — récupération auto"
+      CrashLogStore.recordCrash(
+        source = "WEBVIEW_RENDERER",
+        threadName = Thread.currentThread().name,
+        exceptionClass = "WebViewRendererCrash",
+        message = msg,
+        stackTrace = "URL: ${_state.value.currentUrl}\nPhase: ${_state.value.phase.label}\nSite: ${_state.value.activeSite.label}",
+      )
+      _state.update {
+        it.copy(
+          webViewRecoveriesCount = it.webViewRecoveriesCount + 1,
+          errorsCount = it.errorsCount + 1,
+          hudTelemetry = "Récupération auto du navigateur…",
+        )
+      }
+      refreshCrashReportsInternal()
+      log(LogLevel.CRASH, msg, category = LogCategory.CRASH)
+      persistStats()
+    } else {
+      _state.update {
+        it.copy(
+          webViewRecoveriesCount = it.webViewRecoveriesCount + 1,
+          hudTelemetry = "Navigateur rechargé après mise en veille Android",
+        )
+      }
+      // Log as WARNING (not spam CRASH) unless it happens repeatedly in foreground
+      if (recentCount == 0 || (recentCount % 3 == 0)) {
+        log(
+          LogLevel.WARNING,
+          "Android a libéré la mémoire du navigateur (priority=$priority) — reprise propre",
+          category = LogCategory.WEB,
+        )
+      }
+    }
+    // Cap auto-rebuilds to 3 per minute to avoid tight OOM crash loops on low-RAM phones
+    return recentCount < 3
   }
 
   fun onJsError(message: String, url: String) {
-    log(LogLevel.WARNING, "Erreur JS : $message", details = url, category = LogCategory.DOM)
+    log(LogLevel.WARNING, "Erreur JS : ${BrowserTaskEngine.normalizeCompactText(message, 140)}", details = url, category = LogCategory.DOM)
+  }
+
+  fun onInstantInstagramUrlFromJs(rawUrl: String, label: String) {
+    val s = _state.value
+    if (!s.isRunning || s.isPaused) return
+    val resolved =
+      if (rawUrl.lowercase().startsWith("intent://")) {
+        BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: return
+      } else {
+        rawUrl
+      }
+    if (!BrowserTaskEngine.isInstagramUrl(resolved)) return
+    val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, label)
+    launchInstagramTask(resolved, action, label = label.ifBlank { "Lien popup IG" }, handle = "")
   }
 
   fun onExternalUrlIntercepted(rawUrl: String): Boolean {
@@ -481,7 +573,7 @@ object AutomationCoordinator {
           rawUrl
         }
       val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, s.currentPageTitle)
-      launchInstagramTask(resolved, action, label = "Lien externe IG")
+      launchInstagramTask(resolved, action, label = "Lien externe IG", handle = "")
       return true
     }
 
@@ -500,7 +592,8 @@ object AutomationCoordinator {
     runCatching {
       val obj = JSONObject(json)
       val event = obj.optString("event", "")
-      val label = obj.optString("label", "")
+      val label = BrowserTaskEngine.normalizeCompactText(obj.optString("label", ""), 56)
+      val handle = obj.optString("handle", "").trim().lowercase()
       val url = obj.optString("url", _state.value.currentUrl)
       val title = obj.optString("title", "")
       val bodySample = obj.optString("bodySample", "")
@@ -522,27 +615,58 @@ object AutomationCoordinator {
 
         "ig_task_found" -> {
           noTaskIdleTicks = 0
+          modalWaitingTicks = 0
           val taskUrl = obj.optString("taskUrl", "")
           val actionStr = obj.optString("actionType", "FOLLOW")
           val action = runCatching { IgActionType.valueOf(actionStr) }.getOrDefault(IgActionType.FOLLOW)
           if (taskUrl.isNotBlank() && BrowserTaskEngine.isInstagramUrl(taskUrl)) {
-            launchInstagramTask(taskUrl, action, label = label)
+            launchInstagramTask(taskUrl, action, label = label, handle = handle)
+          }
+        }
+
+        "modal_cta_clicked" -> {
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          val info = if (handle.isNotBlank()) "$handle • $label" else label
+          logDomThrottled(LogLevel.INFO, "Action modale : $info", category = LogCategory.DOM)
+          _state.update { it.copy(hudTelemetry = "Modale : $label…") }
+        }
+
+        "modal_closed_error" -> {
+          modalWaitingTicks = 0
+          if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
+          log(LogLevel.WARNING, "Tâche indisponible fermée (${handle.ifBlank { label }})", category = LogCategory.ANTI_BOT)
+          _state.update { it.copy(hudTelemetry = "Tâche expirée ignorée") }
+        }
+
+        "modal_waiting" -> {
+          modalWaitingTicks++
+          if (modalWaitingTicks >= 6) {
+            modalWaitingTicks = 0
+            if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
+            log(LogLevel.WARNING, "Modale bloquée trop longtemps — passage suivant", details = obj.optString("modalSample"), category = LogCategory.DOM)
+            _state.update { it.copy(phase = AutomationPhase.NEXT_TASK) }
           }
         }
 
         "opening_task" -> {
           noTaskIdleTicks = 0
-          log(
+          modalWaitingTicks = 0
+          val compactCard = BrowserTaskEngine.normalizeCompactText(obj.optString("cardSample", ""), 80)
+          logDomThrottled(
             LogLevel.INFO,
-            "Ouverture tâche DOM (${label.ifBlank { obj.optString("actionType") }})",
-            details = obj.optString("cardSample").take(140),
+            "Ouverture tâche (${label.ifBlank { obj.optString("actionType") }})",
+            details = compactCard,
             category = LogCategory.DOM,
           )
+          _state.update { it.copy(hudTelemetry = "Ouverture ${handle.ifBlank { "tâche IG" }}…") }
         }
 
         "clicked_verify" -> {
           verifyAttemptsForCurrentTask = 0
-          log(LogLevel.SUCCESS, "Bouton Vérifier cliqué (${label.ifBlank { "OK" }})", category = LogCategory.DOM)
+          modalWaitingTicks = 0
+          if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
+          log(LogLevel.SUCCESS, "Vérification cliquée (${label.ifBlank { "OK" }})", details = handle.ifBlank { null }, category = LogCategory.DOM)
           _state.update {
             it.copy(
               phase = AutomationPhase.NEXT_TASK,
@@ -554,7 +678,8 @@ object AutomationCoordinator {
         "clicked_next" -> {
           noTaskIdleTicks = 0
           verifyAttemptsForCurrentTask = 0
-          log(LogLevel.INFO, "Passage tâche suivante ($label)", category = LogCategory.DOM)
+          modalWaitingTicks = 0
+          logDomThrottled(LogLevel.INFO, "Passage tâche suivante ($label)", category = LogCategory.DOM)
           _state.update {
             it.copy(
               phase = AutomationPhase.SCANNING_BROWSER,
@@ -576,12 +701,12 @@ object AutomationCoordinator {
         "scan_heartbeat" -> {
           if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
             verifyAttemptsForCurrentTask++
-            if (verifyAttemptsForCurrentTask >= 4) {
+            if (verifyAttemptsForCurrentTask >= 5) {
               verifyAttemptsForCurrentTask = 0
               _state.update {
                 it.copy(
                   phase = AutomationPhase.SCANNING_BROWSER,
-                  hudTelemetry = "Aucun bouton Vérifier détecté → reprise scan",
+                  hudTelemetry = "Reprise scan tâches…",
                 )
               }
             }
@@ -594,13 +719,52 @@ object AutomationCoordinator {
     }
   }
 
-  private fun launchInstagramTask(url: String, actionType: IgActionType, label: String) {
+  private fun logDomThrottled(
+    level: LogLevel,
+    message: String,
+    details: String? = null,
+    category: LogCategory = LogCategory.DOM,
+  ) {
+    val now = System.currentTimeMillis()
+    val key = "$category:$message"
+    if (key == lastDomLogKey && now - lastDomLogAtMs < 1_800L) return
+    lastDomLogKey = key
+    lastDomLogAtMs = now
+    log(level, message, details = details, category = category)
+  }
+
+  private fun markHandleSkipped(handle: String, ttlMs: Long) {
+    val clean = handle.trim().lowercase()
+    if (clean.isBlank()) return
+    synchronized(skippedHandlesUntilMs) {
+      skippedHandlesUntilMs[clean] = System.currentTimeMillis() + ttlMs
+      if (skippedHandlesUntilMs.size > 60) {
+        val oldestKey = skippedHandlesUntilMs.keys.firstOrNull()
+        if (oldestKey != null) skippedHandlesUntilMs.remove(oldestKey)
+      }
+    }
+  }
+
+  private fun currentSkippedHandlesJson(): String {
+    val now = System.currentTimeMillis()
+    val arr = JSONArray()
+    synchronized(skippedHandlesUntilMs) {
+      val iter = skippedHandlesUntilMs.entries.iterator()
+      while (iter.hasNext()) {
+        val entry = iter.next()
+        if (entry.value < now) iter.remove()
+        else arr.put(entry.key)
+      }
+    }
+    return arr.toString()
+  }
+
+  private fun launchInstagramTask(url: String, actionType: IgActionType, label: String, handle: String) {
     val s = _state.value
     if (!s.isRunning || s.isPaused) return
 
     val now = System.currentTimeMillis()
-    if (url == lastLaunchedUrl && (now - lastLaunchedAtMs) < 3_500L) {
-      log(LogLevel.WARNING, "Double ouverture IG évitée pour la même URL", category = LogCategory.ANTI_BOT)
+    if (url == lastLaunchedUrl && (now - lastLaunchedAtMs) < 3_000L) {
       return
     }
     if (isHourlyCapReached(now)) {
@@ -619,6 +783,7 @@ object AutomationCoordinator {
       actionType = actionType,
       startedAtMs = now,
       label = label,
+      handle = handle,
     )
     _state.update {
       it.copy(
@@ -638,6 +803,7 @@ object AutomationCoordinator {
     if (!ok) {
       pendingTimeoutJob?.cancel()
       incrementError("Échec ouverture IG : $detail", details = url, category = LogCategory.IG_LITE)
+      if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
       _state.update {
         it.copy(
           pendingTask = null,
@@ -648,7 +814,6 @@ object AutomationCoordinator {
       return
     }
 
-    // Watchdog timeout in case IG Lite hangs or crashes
     val timeoutMs = s.timings.igTimeoutMs
     pendingTimeoutJob = scope.launch {
       delay(timeoutMs)
@@ -738,6 +903,7 @@ object AutomationCoordinator {
       }
 
       else -> {
+        if (task.handle.isNotBlank()) markHandleSkipped(task.handle, FAILED_HANDLE_TTL_MS)
         incrementError("IG Lite : $reason", details = task.url, category = LogCategory.IG_LITE)
         _state.update {
           it.copy(
@@ -762,10 +928,11 @@ object AutomationCoordinator {
         it.copy(
           pendingTask = null,
           phase = AutomationPhase.VERIFYING_TASK,
-          hudTelemetry = "Retour navigateur → clic Vérifier",
+          hudTelemetry = "Retour navigateur → Vérification rapide",
         )
       }
-      log(LogLevel.INFO, "De retour sur ${s.activeSite.label} → validation tâche", category = LogCategory.WEB)
+      log(LogLevel.INFO, "De retour sur ${s.activeSite.label} → validation immédiate", category = LogCategory.WEB)
+      emitImmediateDomScan()
     }
   }
 
@@ -793,7 +960,7 @@ object AutomationCoordinator {
 
   private fun handleNoTaskTick(explicitEmpty: Boolean) {
     noTaskIdleTicks++
-    val threshold = if (explicitEmpty) 2 else 6
+    val threshold = if (explicitEmpty) 2 else 7
     if (noTaskIdleTicks < threshold) return
     noTaskIdleTicks = 0
     val s = _state.value
@@ -802,9 +969,27 @@ object AutomationCoordinator {
       log(LogLevel.INFO, "Aucune tâche sur ${s.activeSite.label} → bascule auto vers ${nextSite.label}", category = LogCategory.WEB)
       switchActiveSite(nextSite)
     } else {
-      log(LogLevel.INFO, "Rafraîchissement de la page ${s.activeSite.label} (attente tâches)", category = LogCategory.WEB)
+      log(LogLevel.INFO, "Actualisation ${s.activeSite.label} (attente tâches)", category = LogCategory.WEB)
       _browserCommands.tryEmit(BrowserCommand.Reload)
     }
+  }
+
+  private fun emitImmediateDomScan() {
+    val s = _state.value
+    if (!s.isRunning || s.isPaused || s.pendingTask != null || s.isPageLoading || s.activeAlert != PageAlertType.NONE) return
+    val stepCooldown = (s.timings.domClickDelayMs * 2L).coerceIn(280L, 900L)
+    _browserCommands.tryEmit(
+      BrowserCommand.InjectDomScan(
+        site = s.activeSite,
+        phaseName = s.phase.name,
+        allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER,
+        allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK || s.phase == AutomationPhase.SCANNING_BROWSER,
+        allowClickNext = s.phase == AutomationPhase.NEXT_TASK,
+        skipComments = s.skipComments,
+        skippedHandlesJson = currentSkippedHandlesJson(),
+        stepCooldownMs = stepCooldown,
+      ),
+    )
   }
 
   private fun startDomLoop() {
@@ -817,19 +1002,10 @@ object AutomationCoordinator {
             AutomationPhase.SCANNING_BROWSER,
             AutomationPhase.VERIFYING_TASK,
             AutomationPhase.NEXT_TASK,
-            -> {
-              _browserCommands.tryEmit(
-                BrowserCommand.InjectDomScan(
-                  site = s.activeSite,
-                  phaseName = s.phase.name,
-                  allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER,
-                  allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK,
-                  allowClickNext = s.phase == AutomationPhase.NEXT_TASK,
-                ),
-              )
-            }
+            -> emitImmediateDomScan()
             AutomationPhase.RETURNING_TO_BROWSER -> {
               _state.update { it.copy(phase = AutomationPhase.VERIFYING_TASK) }
+              emitImmediateDomScan()
             }
             else -> Unit
           }
@@ -887,6 +1063,7 @@ object AutomationCoordinator {
 
   fun resetStats() {
     completedTimestampsMs.clear()
+    synchronized(skippedHandlesUntilMs) { skippedHandlesUntilMs.clear() }
     _state.update {
       it.copy(
         followsDone = 0,
@@ -935,11 +1112,11 @@ object AutomationCoordinator {
       timestampMs = now,
       level = level,
       category = category,
-      message = message,
-      details = details,
+      message = BrowserTaskEngine.normalizeCompactText(message, 220),
+      details = details?.let { BrowserTaskEngine.normalizeCompactText(it, 260) },
     )
-    CrashLogStore.addBreadcrumb("${category.name}:${level.name}", message)
-    CrashLogStore.appendSessionLine(level, category, message, details)
+    CrashLogStore.addBreadcrumb("${category.name}:${level.name}", entry.message)
+    CrashLogStore.appendSessionLine(level, category, entry.message, entry.details)
     _state.update { current ->
       val next = ArrayList<AutomationLogEntry>(minOf(current.logs.size + 1, MAX_LOGS))
       next.add(entry)
@@ -954,7 +1131,7 @@ object AutomationCoordinator {
     appendLine("Version: ${AutomationConfig.appDisplayTitle()}")
     appendLine("Android: ${s.androidRelease} (API ${s.androidSdkInt})")
     appendLine("Accessibilité: ${s.isAccessibilityEnabled} (connecté=${s.isServiceConnected})")
-    appendLine("Overlay: ${s.isOverlayPermissionGranted} • Batterie libre: ${s.isBatteryOptimizationIgnored}")
+    appendLine("Overlay: ${s.isOverlayPermissionGranted} • Masquer dans l'app: ${s.hideOverlayInsideApp} • Batterie libre: ${s.isBatteryOptimizationIgnored}")
     appendLine("IG Lite installé: ${s.isIgLiteInstalled} • IG Android installé: ${s.isIgAndroidInstalled} • Cible: ${s.activeInstagramPackageLabel}")
     appendLine("Site actif: ${s.activeSite.label} • Mode: ${s.siteMode.label}")
     appendLine("URL: ${s.currentUrl}")
@@ -986,9 +1163,11 @@ object AutomationCoordinator {
             speedPercent = s.speedPercent,
             humanJitterEnabled = s.humanJitterEnabled,
             autoSwitchOnNoTasks = s.autoSwitchOnNoTasks,
+            skipComments = s.skipComments,
             preferIgLite = s.preferIgLite,
             maxTasksPerHour = s.maxTasksPerHour,
             showOverlayWhenIdle = s.showOverlayWhenIdle,
+            hideOverlayInsideApp = s.hideOverlayInsideApp,
           ),
         )
       }.onFailure { err ->

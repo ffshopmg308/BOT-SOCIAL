@@ -18,16 +18,17 @@ data class PrTurboTimings(
 )
 
 /**
- * Pure-Kotlin speed curve scaling PR-Turbo smoothly from 40% (Prudent) to 200% (Ultra x2).
+ * Pure-Kotlin speed curve scaling PR-Turbo smoothly from 40% (Prudent) to 300% (Hyper x3) —
+ * noticeably faster than legacy PR BOT and Turbautom while keeping anti-bot jitter optional.
  */
 object PrTurboSpeedEngine {
   const val MIN_SPEED_PERCENT = 40
-  const val MAX_SPEED_PERCENT = 200
-  const val DEFAULT_SPEED_PERCENT = 120
+  const val MAX_SPEED_PERCENT = 300
+  const val DEFAULT_SPEED_PERCENT = 160
 
   const val MIN_HOURLY_CAP = 20
-  const val MAX_HOURLY_CAP = 500
-  const val DEFAULT_HOURLY_CAP = 180
+  const val MAX_HOURLY_CAP = 600
+  const val DEFAULT_HOURLY_CAP = 240
 
   fun computeTimings(
     speedPercent: Int,
@@ -37,29 +38,29 @@ object PrTurboSpeedEngine {
     val p = speedPercent.coerceIn(MIN_SPEED_PERCENT, MAX_SPEED_PERCENT)
     val t = ((p - MIN_SPEED_PERCENT).toFloat() / (MAX_SPEED_PERCENT - MIN_SPEED_PERCENT).toFloat()).coerceIn(0f, 1f)
 
-    val modeLabel =
-      when {
-        p < 70 -> "Prudent"
-        p < 105 -> "Humain"
-        p < 140 -> "Rapide"
-        p < 180 -> "Turbo"
-        else -> "Ultra x2"
-      }
+    val modeLabel = when {
+      p < 75 -> "Prudent"
+      p < 115 -> "Humain"
+      p < 155 -> "Rapide"
+      p < 210 -> "Turbo"
+      p < 260 -> "Ultra x2"
+      else -> "Hyper x3"
+    }
 
     val jitterPct =
       if (!humanJitterEnabled) 0
-      else lerp(28L, 8L, t).toInt()
+      else lerp(22L, 5L, t).toInt()
 
     return PrTurboTimings(
       speedPercent = p,
       modeLabel = modeLabel,
-      domScanIntervalMs = lerp(950L, 190L, t).coerceAtLeast(160L),
-      domClickDelayMs = lerp(650L, 95L, t).coerceAtLeast(70L),
-      igLoadWaitMs = lerp(1_850L, 580L, t).coerceAtLeast(480L),
-      igPollIntervalMs = lerp(380L, 110L, t).coerceAtLeast(90L),
-      igVerifyDelayMs = lerp(900L, 280L, t).coerceAtLeast(220L),
-      igTimeoutMs = lerp(18_000L, 7_500L, t).coerceAtLeast(6_500L),
-      returnToBrowserDelayMs = lerp(520L, 120L, t).coerceAtLeast(90L),
+      domScanIntervalMs = lerp(750L, 95L, t).coerceAtLeast(85L),
+      domClickDelayMs = lerp(420L, 55L, t).coerceAtLeast(45L),
+      igLoadWaitMs = lerp(1_200L, 220L, t).coerceAtLeast(180L),
+      igPollIntervalMs = lerp(260L, 70L, t).coerceAtLeast(60L),
+      igVerifyDelayMs = lerp(650L, 140L, t).coerceAtLeast(120L),
+      igTimeoutMs = lerp(14_000L, 5_500L, t).coerceAtLeast(5_000L),
+      returnToBrowserDelayMs = lerp(360L, 75L, t).coerceAtLeast(60L),
       jitterPercent = jitterPct,
       maxTasksPerHour = customHourlyCap.coerceIn(MIN_HOURLY_CAP, MAX_HOURLY_CAP),
     )
@@ -69,7 +70,7 @@ object PrTurboSpeedEngine {
     if (baseMs <= 0L || jitterPercent <= 0) return baseMs.coerceAtLeast(0L)
     val delta = ((baseMs * jitterPercent) / 100L).coerceAtLeast(1L)
     val offset = random.nextLong(-delta, delta + 1L)
-    return (baseMs + offset).coerceAtLeast((baseMs * 0.65f).roundToLong())
+    return (baseMs + offset).coerceAtLeast((baseMs * 0.7f).roundToLong())
   }
 
   private fun lerp(start: Long, end: Long, f: Float): Long =

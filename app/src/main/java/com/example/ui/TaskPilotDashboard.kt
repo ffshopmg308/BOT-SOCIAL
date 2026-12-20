@@ -137,9 +137,11 @@ fun TaskPilotDashboard(viewModel: MainViewModel) {
           onSpeedChange = viewModel::setSpeedPercent,
           onToggleJitter = viewModel::setHumanJitterEnabled,
           onToggleAutoSwitch = viewModel::setAutoSwitchOnNoTasks,
+          onToggleSkipComments = viewModel::setSkipComments,
           onTogglePreferIgLite = viewModel::setPreferIgLite,
           onHourlyCapChange = viewModel::setMaxTasksPerHour,
           onToggleOverlayIdle = viewModel::setShowOverlayWhenIdle,
+          onToggleHideOverlayInsideApp = viewModel::setHideOverlayInsideApp,
           onClearCookies = {
             viewModel.browserClearCookies()
             Toast.makeText(context, "Cookies effacés", Toast.LENGTH_SHORT).show()

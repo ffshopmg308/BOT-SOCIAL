@@ -89,4 +89,32 @@ class BrowserTaskEngineTest {
     assertFalse(cleaned.contains("Version/4.0"))
     assertTrue(cleaned.contains("Chrome/126.0.0.0"))
   }
+
+  @Test
+  fun `detects turbo wrong filter comment tasks and pr social script essentials`() {
+    assertTrue(BrowserTaskEngine.isTurboWrongFilterUrl("https://app.turboabonnes.com/tasks"))
+    assertFalse(BrowserTaskEngine.isTurboWrongFilterUrl("https://app.turboabonnes.com/tasks?net=instagram"))
+    assertTrue(BrowserTaskEngine.isCommentTaskText("Laisser un commentaire Instagram"))
+    assertFalse(BrowserTaskEngine.isCommentTaskText("Abonnement sur Instagram @vauto.club"))
+    assertEquals("abonnements @vauto", BrowserTaskEngine.normalizeCompactText("abonnements\n   @vauto"))
+
+    val script = BrowserTaskEngine.buildDomActionScript(
+      site = com.example.automation.TaskSite.PR_SOCIAL,
+      phaseName = "SCANNING_BROWSER",
+      allowOpenTask = true,
+      allowClickVerify = true,
+      allowClickNext = false,
+      skipComments = true,
+      skippedHandlesJson = "[\"@blocked_user\"]",
+      stepCooldownMs = 450L,
+    )
+    assertTrue(script.contains("findActiveModal"))
+    assertTrue(script.contains("commencer"))
+    assertTrue(script.contains("continuer"))
+    assertTrue(script.contains("ouvrir le profil"))
+    assertTrue(script.contains("@blocked_user"))
+
+    val popupHook = BrowserTaskEngine.buildInstantPopupHookScript()
+    assertTrue(popupHook.contains("onInstagramUrl"))
+  }
 }
