@@ -59,7 +59,7 @@ object PrTurboSpeedEngine {
       igLoadWaitMs = lerp(1_200L, 220L, t).coerceAtLeast(180L),
       igPollIntervalMs = lerp(260L, 70L, t).coerceAtLeast(60L),
       igVerifyDelayMs = lerp(650L, 140L, t).coerceAtLeast(120L),
-      igTimeoutMs = lerp(14_000L, 5_500L, t).coerceAtLeast(5_000L),
+      igTimeoutMs = lerp(18_000L, 8_500L, t).coerceAtLeast(8_000L),
       returnToBrowserDelayMs = lerp(360L, 75L, t).coerceAtLeast(60L),
       jitterPercent = jitterPct,
       maxTasksPerHour = customHourlyCap.coerceIn(MIN_HOURLY_CAP, MAX_HOURLY_CAP),

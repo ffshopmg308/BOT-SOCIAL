@@ -191,6 +191,7 @@ fun BrowserScreen(
             skipComments = cmd.skipComments,
             skippedHandlesJson = cmd.skippedHandlesJson,
             stepCooldownMs = cmd.stepCooldownMs,
+            allowCancelTask = cmd.allowCancelTask,
           )
           taskWv?.evaluateJavascript(script, null)
         }

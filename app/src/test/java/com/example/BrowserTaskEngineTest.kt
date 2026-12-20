@@ -100,19 +100,27 @@ class BrowserTaskEngineTest {
 
     val script = BrowserTaskEngine.buildDomActionScript(
       site = com.example.automation.TaskSite.PR_SOCIAL,
-      phaseName = "SCANNING_BROWSER",
-      allowOpenTask = true,
+      phaseName = "VERIFYING_TASK",
+      allowOpenTask = false,
       allowClickVerify = true,
       allowClickNext = false,
       skipComments = true,
       skippedHandlesJson = "[\"@blocked_user\"]",
       stepCooldownMs = 450L,
+      allowCancelTask = true,
     )
     assertTrue(script.contains("findActiveModal"))
     assertTrue(script.contains("commencer"))
     assertTrue(script.contains("continuer"))
     assertTrue(script.contains("ouvrir le profil"))
+    assertTrue(script.contains("ouvrir l\\'autre tâche"))
+    assertTrue(script.contains("garder la tâche"))
+    assertTrue(script.contains("countdown_wait"))
+    assertTrue(script.contains("places_taken"))
+    assertTrue(script.contains("isVerifyButton"))
+    assertTrue(script.contains("if (true)"))
     assertTrue(script.contains("@blocked_user"))
+    assertFalse(script.contains("lien apparaît"))
 
     val popupHook = BrowserTaskEngine.buildInstantPopupHookScript()
     assertTrue(popupHook.contains("onInstagramUrl"))

@@ -24,8 +24,8 @@ object InstagramLiteEngine {
   const val IG_ANDROID_PACKAGE = "com.instagram.android"
 
   private val ALREADY_FOLLOWING_WORDS = listOf(
-    "abonné(e)", "abonné", "abonne", "following", "requested", "demandé", "demande",
-    "se désabonner", "unfollow", "siguiendo", "seguindo",
+    "suivi(e)", "suivie", "suivi", "abonné(e)", "abonné", "abonne", "following", "requested",
+    "demandé", "demande", "en attente", "se désabonner", "unfollow", "siguiendo", "seguindo",
   )
 
   private val FOLLOW_BUTTON_WORDS = listOf(

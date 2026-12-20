@@ -44,6 +44,7 @@ sealed class BrowserCommand {
     val skipComments: Boolean,
     val skippedHandlesJson: String,
     val stepCooldownMs: Long,
+    val allowCancelTask: Boolean = false,
   ) : BrowserCommand()
   data class InjectInstagramScan(
     val actionType: IgActionType,
@@ -110,6 +111,9 @@ object AutomationCoordinator {
   private var lastDomLogKey: String = ""
   private var lastDomLogAtMs: Long = 0L
   private var modalWaitingTicks = 0
+  private var verifyWaitingTicks = 0
+  private var cancelWaitingTicks = 0
+  private var shouldCancelCurrentModal = false
   private var igWebClickedForCurrentTask = false
   private var igWebVerifyChecks = 0
 
@@ -262,6 +266,9 @@ object AutomationCoordinator {
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
     modalWaitingTicks = 0
+    verifyWaitingTicks = 0
+    cancelWaitingTicks = 0
+    shouldCancelCurrentModal = false
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
 
@@ -314,9 +321,16 @@ object AutomationCoordinator {
     if (nextPaused) {
       domLoopJob?.cancel()
       igWebLoopJob?.cancel()
+      pendingTimeoutJob?.cancel()
+      pendingTimeoutJob = null
       _browserCommands.tryEmit(BrowserCommand.FlushCookies)
     } else {
       startDomLoop()
+      val activePending = _state.value.pendingTask
+      if (activePending != null && activePending.useInBrowser) {
+        startInBrowserInstagramLoop(activePending)
+        schedulePendingTimeout(activePending)
+      }
     }
     syncKeepAlive()
   }
@@ -339,7 +353,10 @@ object AutomationCoordinator {
     log(LogLevel.INFO, "Alerte validée — reprise du navigateur", category = LogCategory.ANTI_BOT)
     if (s.isRunning) {
       startDomLoop()
-      s.pendingTask?.takeIf { it.useInBrowser }?.let { startInBrowserInstagramLoop(it) }
+      s.pendingTask?.takeIf { it.useInBrowser }?.let {
+        startInBrowserInstagramLoop(it)
+        schedulePendingTimeout(it)
+      }
     }
   }
 
@@ -355,6 +372,9 @@ object AutomationCoordinator {
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
     modalWaitingTicks = 0
+    verifyWaitingTicks = 0
+    cancelWaitingTicks = 0
+    shouldCancelCurrentModal = false
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
 
@@ -582,6 +602,7 @@ object AutomationCoordinator {
   fun onInstantInstagramUrlFromJs(rawUrl: String, label: String) {
     val s = _state.value
     if (!s.isRunning || s.isPaused) return
+    if (s.phase == AutomationPhase.VERIFYING_TASK || s.phase == AutomationPhase.NEXT_TASK || shouldCancelCurrentModal) return
     val resolved =
       if (rawUrl.lowercase().startsWith("intent://")) {
         BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: return
@@ -589,8 +610,9 @@ object AutomationCoordinator {
         rawUrl
       }
     if (!BrowserTaskEngine.isInstagramUrl(resolved)) return
+    if (isTargetRecentlySkipped(resolved, "")) return
     val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, label)
-    launchInstagramTask(resolved, action, label = label.ifBlank { "Lien IG" }, handle = "")
+    launchInstagramTask(resolved, action, label = label.ifBlank { "Lien IG" }, handle = extractHandleFromIgUrl(resolved))
   }
 
   fun onExternalUrlIntercepted(rawUrl: String): Boolean {
@@ -651,8 +673,26 @@ object AutomationCoordinator {
           log(LogLevel.WARNING, "Connexion Instagram requise dans le navigateur", category = LogCategory.WEB)
         }
 
+        "ig_action_blocked" -> {
+          igWebLoopJob?.cancel()
+          pendingTimeoutJob?.cancel()
+          pendingTimeoutJob = null
+          _state.update {
+            it.copy(
+              isPaused = true,
+              browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.INSTAGRAM,
+              activeAlert = PageAlertType.CAPTCHA,
+              alertDetail = reason.ifBlank { "Instagram limite temporairement les actions — pause automatique de sécurité." },
+              phase = AutomationPhase.WAITING_FOR_USER,
+              hudTelemetry = "Action bloquée IG — pause sécurité",
+            )
+          }
+          log(LogLevel.WARNING, "Pause auto sécurité : $reason", category = LogCategory.ANTI_BOT)
+        }
+
         "ig_error" -> {
           if (task.handle.isNotBlank()) markHandleSkipped(task.handle, FAILED_HANDLE_TTL_MS)
+          markHandleSkipped(normalizeUrlKey(task.url), FAILED_HANDLE_TTL_MS)
           completePendingTask(IgScreenOutcome.BLOCKED_OR_ERROR, reason.ifBlank { "Page IG indisponible" })
         }
 
@@ -717,20 +757,49 @@ object AutomationCoordinator {
           triggerUserAlert(type, "Résous la vérification dans le navigateur puis appuie sur Reprendre.")
         }
 
+        "countdown_wait" -> {
+          noTaskIdleTicks = 0
+          logDomThrottled(LogLevel.INFO, "Compte à rebours TurboAbonnés…", category = LogCategory.DOM)
+          _state.update { it.copy(hudTelemetry = "Prochaine tâche imminente…") }
+        }
+
+        "places_taken" -> {
+          noTaskIdleTicks = 0
+          _state.update {
+            it.copy(
+              alreadyDoneSkipped = it.alreadyDoneSkipped + 1,
+              hudTelemetry = "Places prises — passage suivant",
+            )
+          }
+          logDomThrottled(LogLevel.INFO, "Toutes les places sont prises — tâche ignorée", category = LogCategory.ANTI_BOT)
+        }
+
         "ig_task_found" -> {
+          val curPhase = _state.value.phase
+          if (curPhase == AutomationPhase.VERIFYING_TASK || curPhase == AutomationPhase.NEXT_TASK || shouldCancelCurrentModal) {
+            logDomThrottled(LogLevel.INFO, "Lien IG ignoré pendant ${curPhase.label}", category = LogCategory.ANTI_BOT)
+            return@runCatching
+          }
           noTaskIdleTicks = 0
           modalWaitingTicks = 0
+          verifyWaitingTicks = 0
           val taskUrl = obj.optString("taskUrl", "")
+          val resolvedHandle = handle.ifBlank { extractHandleFromIgUrl(taskUrl) }
+          if (isTargetRecentlySkipped(taskUrl, resolvedHandle)) {
+            logDomThrottled(LogLevel.INFO, "Tâche déjà traitée ignorée ($resolvedHandle)", category = LogCategory.ANTI_BOT)
+            return@runCatching
+          }
           val actionStr = obj.optString("actionType", "FOLLOW")
           val action = runCatching { IgActionType.valueOf(actionStr) }.getOrDefault(IgActionType.FOLLOW)
           if (taskUrl.isNotBlank() && BrowserTaskEngine.isInstagramUrl(taskUrl)) {
-            launchInstagramTask(taskUrl, action, label = label, handle = handle)
+            launchInstagramTask(taskUrl, action, label = label, handle = resolvedHandle)
           }
         }
 
         "modal_cta_clicked" -> {
           noTaskIdleTicks = 0
           modalWaitingTicks = 0
+          verifyWaitingTicks = 0
           val info = if (handle.isNotBlank()) "$handle • $label" else label
           logDomThrottled(LogLevel.INFO, "Action modale : $info", category = LogCategory.DOM)
           _state.update { it.copy(hudTelemetry = "Modale : $label…") }
@@ -738,24 +807,48 @@ object AutomationCoordinator {
 
         "modal_closed_error" -> {
           modalWaitingTicks = 0
+          cancelWaitingTicks = 0
+          shouldCancelCurrentModal = false
           if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
           log(LogLevel.WARNING, "Tâche indisponible fermée (${handle.ifBlank { label }})", category = LogCategory.ANTI_BOT)
-          _state.update { it.copy(hudTelemetry = "Tâche expirée ignorée") }
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.SCANNING_BROWSER,
+              hudTelemetry = "Tâche annulée — recherche suivante",
+            )
+          }
         }
 
         "modal_waiting" -> {
-          modalWaitingTicks++
-          if (modalWaitingTicks >= 6) {
-            modalWaitingTicks = 0
-            if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
-            log(LogLevel.WARNING, "Modale bloquée — passage suivant", details = obj.optString("modalSample"), category = LogCategory.DOM)
-            _state.update { it.copy(phase = AutomationPhase.NEXT_TASK) }
+          if (shouldCancelCurrentModal) {
+            cancelWaitingTicks++
+            if (cancelWaitingTicks >= 4) {
+              cancelWaitingTicks = 0
+              shouldCancelCurrentModal = false
+              _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER) }
+            }
+          } else if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
+            verifyWaitingTicks++
+            if (verifyWaitingTicks >= 8) {
+              verifyWaitingTicks = 0
+              log(LogLevel.INFO, "Bouton Vérifier introuvable — reprise scan tâches", details = obj.optString("modalSample"), category = LogCategory.DOM)
+              _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER, hudTelemetry = "Reprise scan tâches…") }
+            }
+          } else {
+            modalWaitingTicks++
+            if (modalWaitingTicks >= 6) {
+              modalWaitingTicks = 0
+              if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
+              log(LogLevel.WARNING, "Modale bloquée — passage suivant", details = obj.optString("modalSample"), category = LogCategory.DOM)
+              _state.update { it.copy(phase = AutomationPhase.NEXT_TASK) }
+            }
           }
         }
 
         "opening_task" -> {
           noTaskIdleTicks = 0
           modalWaitingTicks = 0
+          verifyWaitingTicks = 0
           val compactCard = BrowserTaskEngine.normalizeCompactText(obj.optString("cardSample", ""), 80)
           logDomThrottled(LogLevel.INFO, "Ouverture tâche (${label.ifBlank { obj.optString("actionType") }})", details = compactCard, category = LogCategory.DOM)
           _state.update { it.copy(hudTelemetry = "Ouverture ${handle.ifBlank { "tâche IG" }}…") }
@@ -764,6 +857,8 @@ object AutomationCoordinator {
         "clicked_verify" -> {
           verifyAttemptsForCurrentTask = 0
           modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          shouldCancelCurrentModal = false
           if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
           log(LogLevel.SUCCESS, "Vérification cliquée (${label.ifBlank { "OK" }})", details = handle.ifBlank { null }, category = LogCategory.DOM)
           _state.update {
@@ -778,6 +873,8 @@ object AutomationCoordinator {
           noTaskIdleTicks = 0
           verifyAttemptsForCurrentTask = 0
           modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          shouldCancelCurrentModal = false
           logDomThrottled(LogLevel.INFO, "Passage tâche suivante ($label)", category = LogCategory.DOM)
           _state.update {
             it.copy(
@@ -788,6 +885,13 @@ object AutomationCoordinator {
         }
 
         "scan_idle" -> {
+          if (shouldCancelCurrentModal) {
+            cancelWaitingTicks++
+            if (cancelWaitingTicks >= 3) {
+              cancelWaitingTicks = 0
+              shouldCancelCurrentModal = false
+            }
+          }
           val blocked = obj.optInt("blockedCount", 0)
           if (blocked > 0) {
             _state.update { it.copy(nonIgBlockedCount = it.nonIgBlockedCount + blocked) }
@@ -800,9 +904,15 @@ object AutomationCoordinator {
         "scan_heartbeat" -> {
           if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
             verifyAttemptsForCurrentTask++
-            if (verifyAttemptsForCurrentTask >= 5) {
+            if (verifyAttemptsForCurrentTask >= 8) {
               verifyAttemptsForCurrentTask = 0
               _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER, hudTelemetry = "Reprise scan tâches…") }
+            }
+          } else if (_state.value.phase == AutomationPhase.NEXT_TASK) {
+            verifyAttemptsForCurrentTask++
+            if (verifyAttemptsForCurrentTask >= 3) {
+              verifyAttemptsForCurrentTask = 0
+              _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER, hudTelemetry = "Recherche prochaine tâche…") }
             }
           }
         }
@@ -827,12 +937,37 @@ object AutomationCoordinator {
     log(level, message, details = details, category = category)
   }
 
+  private fun normalizeUrlKey(url: String): String =
+    url.trim().lowercase().substringBefore('?').trimEnd('/')
+
+  private fun extractHandleFromIgUrl(url: String): String {
+    val clean = normalizeUrlKey(url)
+    val path = clean.substringAfter("instagram.com/", "").substringAfter("instagr.am/", "")
+    if (path.isBlank()) return ""
+    val firstSeg = path.substringBefore('/')
+    if (firstSeg in setOf("p", "reel", "reels", "tv", "stories", "explore", "accounts", "direct")) return ""
+    return if (firstSeg.length in 2..32) "@$firstSeg" else ""
+  }
+
+  private fun isTargetRecentlySkipped(url: String, handle: String): Boolean {
+    val now = System.currentTimeMillis()
+    val urlKey = normalizeUrlKey(url)
+    val cleanHandle = handle.trim().lowercase()
+    synchronized(skippedHandlesUntilMs) {
+      val hExp = if (cleanHandle.isNotBlank()) skippedHandlesUntilMs[cleanHandle] else null
+      if (hExp != null && hExp >= now) return true
+      val uExp = if (urlKey.isNotBlank()) skippedHandlesUntilMs[urlKey] else null
+      if (uExp != null && uExp >= now) return true
+    }
+    return false
+  }
+
   private fun markHandleSkipped(handle: String, ttlMs: Long) {
     val clean = handle.trim().lowercase()
     if (clean.isBlank()) return
     synchronized(skippedHandlesUntilMs) {
       skippedHandlesUntilMs[clean] = System.currentTimeMillis() + ttlMs
-      if (skippedHandlesUntilMs.size > 60) {
+      if (skippedHandlesUntilMs.size > 80) {
         skippedHandlesUntilMs.keys.firstOrNull()?.let { skippedHandlesUntilMs.remove(it) }
       }
     }
@@ -913,9 +1048,15 @@ object AutomationCoordinator {
       }
     }
 
-    val timeoutMs = s.timings.igTimeoutMs
+    schedulePendingTimeout(task)
+  }
+
+  private fun schedulePendingTimeout(task: PendingIgTask) {
+    pendingTimeoutJob?.cancel()
+    val timeoutMs = _state.value.timings.igTimeoutMs
     pendingTimeoutJob = scope.launch {
       delay(timeoutMs)
+      if (!_state.value.isRunning || _state.value.isPaused) return@launch
       val currentTask = _state.value.pendingTask
       if (currentTask != null && currentTask.startedAtMs == task.startedAtMs) {
         log(LogLevel.WARNING, "Délai Instagram dépassé (${timeoutMs / 1000}s) → retour", details = currentTask.url, category = LogCategory.WEB)
@@ -982,6 +1123,11 @@ object AutomationCoordinator {
     when (outcome) {
       IgScreenOutcome.READY_TO_ACT -> {
         recordTaskTimestamp(System.currentTimeMillis())
+        shouldCancelCurrentModal = false
+        verifyWaitingTicks = 0
+        verifyAttemptsForCurrentTask = 0
+        if (task.handle.isNotBlank()) markHandleSkipped(task.handle, COMPLETED_HANDLE_TTL_MS)
+        markHandleSkipped(normalizeUrlKey(task.url), COMPLETED_HANDLE_TTL_MS)
         _state.update {
           it.copy(
             followsDone = if (task.actionType == IgActionType.FOLLOW) it.followsDone + 1 else it.followsDone,
@@ -997,6 +1143,11 @@ object AutomationCoordinator {
       }
 
       IgScreenOutcome.ALREADY_DONE -> {
+        shouldCancelCurrentModal = false
+        verifyWaitingTicks = 0
+        verifyAttemptsForCurrentTask = 0
+        if (task.handle.isNotBlank()) markHandleSkipped(task.handle, COMPLETED_HANDLE_TTL_MS)
+        markHandleSkipped(normalizeUrlKey(task.url), COMPLETED_HANDLE_TTL_MS)
         _state.update {
           it.copy(
             alreadyDoneSkipped = it.alreadyDoneSkipped + 1,
@@ -1025,13 +1176,16 @@ object AutomationCoordinator {
 
       else -> {
         if (task.handle.isNotBlank()) markHandleSkipped(task.handle, FAILED_HANDLE_TTL_MS)
+        markHandleSkipped(normalizeUrlKey(task.url), FAILED_HANDLE_TTL_MS)
+        shouldCancelCurrentModal = task.site == TaskSite.PR_SOCIAL
+        cancelWaitingTicks = 0
         incrementError("Instagram : $reason", details = task.url, category = LogCategory.WEB)
         _state.update {
           it.copy(
             pendingTask = null,
             lastTaskLatencyMs = latency,
             browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.TASKS,
-            phase = AutomationPhase.NEXT_TASK,
+            phase = if (task.site == TaskSite.PR_SOCIAL) AutomationPhase.SCANNING_BROWSER else AutomationPhase.NEXT_TASK,
             hudTelemetry = "Tâche ignorée ($reason)",
           )
         }
@@ -1110,12 +1264,13 @@ object AutomationCoordinator {
       BrowserCommand.InjectDomScan(
         site = s.activeSite,
         phaseName = s.phase.name,
-        allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER,
-        allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK || s.phase == AutomationPhase.SCANNING_BROWSER,
-        allowClickNext = s.phase == AutomationPhase.NEXT_TASK,
+        allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER && !shouldCancelCurrentModal,
+        allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK && !shouldCancelCurrentModal,
+        allowClickNext = s.phase == AutomationPhase.NEXT_TASK && !shouldCancelCurrentModal,
         skipComments = s.skipComments,
         skippedHandlesJson = currentSkippedHandlesJson(),
         stepCooldownMs = stepCooldown,
+        allowCancelTask = shouldCancelCurrentModal,
       ),
     )
   }
