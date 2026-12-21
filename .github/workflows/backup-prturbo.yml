@@ -1,0 +1,321 @@
+name: Backup Latest PR-Turbo (PR Social WebView Bot)
+
+on:
+  workflow_call:
+    inputs:
+      prturbo_ref:
+        description: "Commit SHA, tag ou branche exact de PR-Turbo (vide = auto)"
+        required: false
+        default: ''
+        type: string
+      force_refresh_release:
+        description: "Mettre à jour l'archive ZIP/APK de sauvegarde si elle existe déjà"
+        required: false
+        default: false
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      prturbo_ref:
+        description: "Commit SHA, tag ou branche exact de PR-Turbo (laisser vide pour prendre le dernier commit PR-Turbo)"
+        required: false
+        default: ''
+        type: string
+      force_refresh_release:
+        description: "Mettre à jour l'archive ZIP/APK de sauvegarde si elle existe déjà"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backup-prturbo-latest
+  cancel-in-progress: false
+
+jobs:
+  backup_prturbo:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout full repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check if immutable backup release already exists
+        id: check_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_REFRESH: ${{ inputs.force_refresh_release }}
+        run: |
+          if [ "${FORCE_REFRESH}" != "true" ] && gh release view "backup-prturbo-latest" >/dev/null 2>&1; then
+            echo "La release de sauvegarde backup-prturbo-latest existe déjà — exécution ignorée pour préserver l'archive."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve exact latest PR-Turbo commit (BrowserTaskEngine.kt)
+        id: resolve
+        if: steps.check_release.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_REF: ${{ inputs.prturbo_ref }}
+        run: |
+          git fetch --tags --force || true
+          git fetch origin --prune || true
+
+          PRTURBO_SHA=$(python3 - << 'PY'
+          import json, os, subprocess
+
+          def run(cmd):
+              return subprocess.check_output(cmd, text=True).strip()
+
+          def commit_exists(ref):
+              return subprocess.run(
+                  ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+
+          def is_prturbo_commit(sha):
+              return subprocess.run(
+                  ["git", "cat-file", "-e", f"{sha}:app/src/main/java/com/example/automation/BrowserTaskEngine.kt"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+
+          candidates = []
+          manual_ref = os.environ.get("INPUT_REF", "").strip()
+          if manual_ref:
+              candidates.append(manual_ref)
+
+          candidates.append("HEAD")
+          candidates.extend([
+              "backup/prturbo-latest",
+              "origin/backup/prturbo-latest",
+              "backup-prturbo-latest",
+          ])
+
+          try:
+              rel_list = json.loads(run(["gh", "release", "list", "--limit", "100", "--json", "tagName,targetCommitish"]))
+              for r in rel_list:
+                  tname = (r.get("tagName") or "").strip().lower()
+                  if tname.startswith("pr-turbo-"):
+                      target = (r.get("targetCommitish") or "").strip()
+                      if target:
+                          candidates.append(target)
+                      candidates.append(r.get("tagName"))
+          except Exception:
+              pass
+
+          for rev_cmd in (["git", "rev-list", "HEAD"], ["git", "rev-list", "--all"]):
+              try:
+                  shas = run(rev_cmd).splitlines()
+                  candidates.extend(shas[:300])
+              except Exception:
+                  pass
+
+          for cand in candidates:
+              if not cand or not commit_exists(cand):
+                  continue
+              sha = run(["git", "rev-parse", f"{cand}^{{commit}}"])
+              if is_prturbo_commit(sha):
+                  print(sha)
+                  raise SystemExit(0)
+
+          raise SystemExit(1)
+          PY
+          ) || true
+
+          if [ -z "${PRTURBO_SHA}" ]; then
+            echo "::warning::Aucun commit PR-Turbo (BrowserTaskEngine.kt) détecté dans l'historique."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          MATCHING_TAG=$(git tag --points-at "${PRTURBO_SHA}" | grep -E '^pr-turbo-' | sort -V | tail -n 1 || true)
+          PRTURBO_LABEL="${MATCHING_TAG:-pr-turbo-latest}"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "prturbo_sha=${PRTURBO_SHA}" >> "$GITHUB_OUTPUT"
+          echo "PRTURBO_SHA=${PRTURBO_SHA}" >> "$GITHUB_ENV"
+          echo "PRTURBO_TAG=${MATCHING_TAG}" >> "$GITHUB_ENV"
+          echo "PRTURBO_LABEL=${PRTURBO_LABEL}" >> "$GITHUB_ENV"
+          echo "Commit PR-Turbo trouvé : ${PRTURBO_SHA} (${PRTURBO_LABEL})"
+          git show -s --oneline "${PRTURBO_SHA}"
+
+      - name: Preserve immutable Git branch & tag for latest PR-Turbo state
+        if: steps.resolve.outputs.found == 'true'
+        run: |
+          BACKUP_BRANCH="backup/prturbo-latest"
+          BACKUP_TAG="backup-prturbo-latest"
+
+          if git ls-remote --exit-code --heads origin "${BACKUP_BRANCH}" >/dev/null 2>&1; then
+            echo "La branche ${BACKUP_BRANCH} existe déjà — conservée sans écrasement."
+          else
+            if git push origin "${PRTURBO_SHA}:refs/heads/${BACKUP_BRANCH}"; then
+              echo "Branche permanente créée : ${BACKUP_BRANCH} -> ${PRTURBO_SHA}"
+            else
+              echo "::notice::Push direct de la branche ${BACKUP_BRANCH} refusé par GITHUB_TOKEN. La sauvegarde complète reste assurée par la release backup-prturbo-latest."
+            fi
+          fi
+
+          if git ls-remote --exit-code --tags origin "${BACKUP_TAG}" >/dev/null 2>&1; then
+            echo "Le tag ${BACKUP_TAG} existe déjà — conservé sans écrasement."
+          else
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -f -a "${BACKUP_TAG}" "${PRTURBO_SHA}" -m "Sauvegarde état complet PR-Turbo (${PRTURBO_LABEL})"
+            if git push origin "refs/tags/${BACKUP_TAG}"; then
+              echo "Tag permanent créé : ${BACKUP_TAG} -> ${PRTURBO_SHA}"
+            else
+              git tag -d "${BACKUP_TAG}" >/dev/null 2>&1 || true
+              echo "::notice::Push git du tag ${BACKUP_TAG} refusé par GITHUB_TOKEN — tag local nettoyé; création via gh release create."
+            fi
+          fi
+
+      - name: Create source archive ZIP from latest PR-Turbo commit
+        if: steps.resolve.outputs.found == 'true'
+        run: |
+          SOURCE_ZIP="PR-Turbo-latest-source.zip"
+          git archive --format=zip --prefix="PR-Turbo-latest/" -o "${SOURCE_ZIP}" "${PRTURBO_SHA}"
+          sha256sum "${SOURCE_ZIP}" > "${SOURCE_ZIP}.sha256"
+          echo "SOURCE_ZIP=${SOURCE_ZIP}" >> "$GITHUB_ENV"
+          ls -lh "${SOURCE_ZIP}"
+
+      - name: Fetch existing matching PR-Turbo release APK if available
+        if: steps.resolve.outputs.found == 'true'
+        id: fetch_apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "${PRTURBO_TAG}" ]; then
+            if gh release download "${PRTURBO_TAG}" --pattern "PR-Turbo_*.apk" --output "PR-Turbo-latest.apk" >/dev/null 2>&1 && [ -f "PR-Turbo-latest.apk" ]; then
+              echo "apk_ready=true" >> "$GITHUB_OUTPUT"
+              echo "APK exact PR-Turbo récupéré depuis ${PRTURBO_TAG}."
+              exit 0
+            fi
+          fi
+          echo "apk_ready=false" >> "$GITHUB_OUTPUT"
+          echo "Compilation de l'APK exact PR-Turbo depuis le commit ${PRTURBO_SHA}…"
+
+      - name: Set up JDK 21 (fallback build from archived PR-Turbo commit)
+        if: steps.resolve.outputs.found == 'true' && steps.fetch_apk.outputs.apk_ready != 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Build fallback PR-Turbo-latest.apk from archived commit
+        if: steps.resolve.outputs.found == 'true' && steps.fetch_apk.outputs.apk_ready != 'true'
+        env:
+          KEY_PASS: prturbo_release_key_2026
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          rm -rf /tmp/prturbo_worktree
+          git worktree prune || true
+          git worktree add --detach /tmp/prturbo_worktree "${PRTURBO_SHA}"
+          cd /tmp/prturbo_worktree
+          rm -f my-upload-key.jks
+          keytool -genkey -v -keystore my-upload-key.jks \
+            -storepass "$KEY_PASS" -alias upload -keypass "$KEY_PASS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=PR-Turbo,O=PR-Turbo,C=FR"
+          export KEYSTORE_PATH="/tmp/prturbo_worktree/my-upload-key.jks"
+          export STORE_PASSWORD="$KEY_PASS"
+          export KEY_PASSWORD="$KEY_PASS"
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PAPP_VERSION_NAME="0.0.1" \
+            -PBETA_SUFFIX="backup" \
+            -PBETA_DISCLAIMER_ENABLED=true \
+            -PSUPABASE_URL="${SUPABASE_URL}" \
+            -PSUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          cp app/build/outputs/apk/release/app-release.apk "${GITHUB_WORKSPACE}/PR-Turbo-latest.apk"
+          cd "${GITHUB_WORKSPACE}"
+          git worktree remove --force /tmp/prturbo_worktree || rm -rf /tmp/prturbo_worktree
+
+      - name: Upload PR-Turbo backup archive artifact
+        if: steps.resolve.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PR-Turbo-latest-backup
+          retention-days: 90
+          if-no-files-found: warn
+          path: |
+            PR-Turbo-latest-source.zip
+            PR-Turbo-latest-source.zip.sha256
+            PR-Turbo-latest.apk
+
+      - name: Publish immutable backup release (backup-prturbo-latest)
+        if: steps.resolve.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_REFRESH: ${{ inputs.force_refresh_release }}
+        run: |
+          BACKUP_RELEASE="backup-prturbo-latest"
+          if gh release view "${BACKUP_RELEASE}" >/dev/null 2>&1; then
+            if [ "${FORCE_REFRESH}" != "true" ]; then
+              echo "La release de sauvegarde ${BACKUP_RELEASE} existe déjà — aucune modification."
+              exit 0
+            fi
+          fi
+
+          COMMIT_MSG=$(git show -s --format="%h — %s" "${PRTURBO_SHA}")
+          EXISTING_TAGS=$(git tag --points-at "${PRTURBO_SHA}" | paste -sd ', ' - || true)
+          TAG_LINE="${EXISTING_TAGS:-aucun tag existant}"
+          SOURCE_SHA256=$(cut -d' ' -f1 "${SOURCE_ZIP}.sha256")
+          APK_LINE=""
+          FILES=("${SOURCE_ZIP}" "${SOURCE_ZIP}.sha256")
+          if [ -f "PR-Turbo-latest.apk" ]; then
+            sha256sum PR-Turbo-latest.apk > PR-Turbo-latest.apk.sha256
+            APK_SHA256=$(cut -d' ' -f1 PR-Turbo-latest.apk.sha256)
+            APK_LINE="- **APK PR-Turbo** : \`PR-Turbo-latest.apk\` (SHA-256 : \`${APK_SHA256}\`)"
+            FILES+=("PR-Turbo-latest.apk" "PR-Turbo-latest.apk.sha256")
+          fi
+
+          cat > /tmp/backup_prturbo_notes.md << EOF
+          ## Sauvegarde complète PR-Turbo (PR Social + Instagram Web)
+
+          Archive permanente et immuable du dernier état complet **PR-Turbo** (\`com.aistudio.prturbo.w7k3nx\`).
+
+          - **Release de sauvegarde** : \`${BACKUP_RELEASE}\`
+          - **Tags Git existants sur ce commit** : \`${TAG_LINE}\`
+          - **Commit exact de l'archive** : \`${COMMIT_MSG}\` (\`${PRTURBO_SHA}\`)
+          - **Archive source** : \`${SOURCE_ZIP}\` (SHA-256 : \`${SOURCE_SHA256}\`)
+          ${APK_LINE}
+          EOF
+
+          git tag -d "${BACKUP_RELEASE}" >/dev/null 2>&1 || true
+
+          if gh release view "${BACKUP_RELEASE}" >/dev/null 2>&1; then
+            gh release upload "${BACKUP_RELEASE}" "${FILES[@]}" --clobber
+            gh release edit "${BACKUP_RELEASE}" \
+              --title "Sauvegarde complète PR-Turbo (PR Social)" \
+              --notes-file /tmp/backup_prturbo_notes.md \
+              --prerelease \
+              --latest=false
+          else
+            if ! gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
+              --target "${PRTURBO_SHA}" \
+              --title "Sauvegarde complète PR-Turbo (PR Social)" \
+              --notes-file /tmp/backup_prturbo_notes.md \
+              --prerelease \
+              --latest=false; then
+              echo "::notice::gh release create avec --target ${PRTURBO_SHA} refusé par GITHUB_TOKEN. Repli automatique sur --target ${GITHUB_SHA}."
+              git tag -d "${BACKUP_RELEASE}" >/dev/null 2>&1 || true
+              gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
+                --target "${GITHUB_SHA}" \
+                --title "Sauvegarde complète PR-Turbo (PR Social)" \
+                --notes-file /tmp/backup_prturbo_notes.md \
+                --prerelease \
+                --latest=false
+            fi
+          fi

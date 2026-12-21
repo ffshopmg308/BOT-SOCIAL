@@ -59,9 +59,18 @@ jobs:
     with:
       force_refresh_release: ${{ inputs.force_refresh_backups == true }}
 
+  backup_prturbo:
+    name: "5. Sauvegarde PR-Turbo (PR Social WebView)"
+    uses: ./.github/workflows/backup-prturbo.yml
+    permissions:
+      contents: write
+    with:
+      force_refresh_release: ${{ inputs.force_refresh_backups == true }}
+    secrets: inherit
+
   build_prturbo_prerelease:
-    name: "5. Build & Pré-release PR-Turbo (Hybrid Browser + IG Lite)"
-    needs: [backup_prbot, backup_b4, backup_turbautom, backup_aeasybot]
+    name: "6. Build & Pré-release PR-Turbo (Hybrid Browser + IG Lite)"
+    needs: [backup_prbot, backup_b4, backup_turbautom, backup_aeasybot, backup_prturbo]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -198,7 +207,7 @@ jobs:
           ## ${RELEASE_TITLE}
 
           Version **Pré-release (${VERSION_FULL})** de **PR-Turbo**, le navigateur intégré dédié à **PR Social** et **TurboAbonnés** avec pont externe rapide vers **Instagram Lite**.
-          Les sauvegardes immuables de **PR BOT** (\`backup-pr-bot-latest\`), **PR BOT b4** (\`backup-b4-sans-multifenetre\`), **Turbautom** (\`backup-turbautom-latest\`) et **A-Easy-Bot** (\`backup-aeasybot-latest\`) sont vérifiées et préservées avant la publication.
+          Les sauvegardes immuables de **PR BOT** (\`backup-pr-bot-latest\`), **PR BOT b4** (\`backup-b4-sans-multifenetre\`), **Turbautom** (\`backup-turbautom-latest\`), **A-Easy-Bot** (\`backup-aeasybot-latest\`) et **PR-Turbo** (\`backup-prturbo-latest\`) sont vérifiées et préservées avant la publication.
 
           ### Informations du build
           - **Fichier APK** : \`${APK_NAME}\`
