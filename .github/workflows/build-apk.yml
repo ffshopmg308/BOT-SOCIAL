@@ -70,8 +70,6 @@ jobs:
 
   build_afreebot_prerelease:
     name: "6. Build & Pré-release A-Free-Bot (Shorts & Vidéos)"
-    needs: [backup_prbot, backup_b4, backup_turbautom, backup_aeasybot, backup_prturbo]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -118,6 +116,7 @@ jobs:
           print(max(1, max_b + 1))
           PY
           )
+          NEXT_NUM="${NEXT_NUM:-1}"
           BETA_PAD=$(printf "%02d" "${NEXT_NUM}")
           BETA_TAG="beta${BETA_PAD}"
           VERSION_FULL="0.0.1-${BETA_TAG}"
