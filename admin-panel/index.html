@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PR-Turbo Admin — Licences &amp; Bots</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Écran de connexion -->
+  <main id="login-view" class="auth-shell">
+    <section class="auth-card">
+      <div class="brand-badge">PR-Turbo</div>
+      <h1>Panel Administrateur</h1>
+      <p class="muted">Gestion des codes d'activation, suivi en direct des bots et contrôle à distance.</p>
+
+      <div id="config-warning" class="alert alert-amber hidden">
+        Configure d'abord <strong>config.js</strong> avec ton URL Supabase et ta clé publique <code>anon</code>.
+      </div>
+
+      <form id="login-form" autocomplete="off">
+        <label for="username-input">Nom d'utilisateur</label>
+        <input id="username-input" type="text" required placeholder="Nom d'utilisateur" autocomplete="username" />
+
+        <label for="password-input">Mot de passe</label>
+        <input id="password-input" type="password" required placeholder="••••••••" autocomplete="current-password" />
+
+        <div id="login-error" class="alert alert-red hidden"></div>
+
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">Se connecter</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Dashboard principal -->
+  <div id="dashboard-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-pill">PR-Turbo Admin</span>
+        <span id="admin-name" class="muted"></span>
+      </div>
+      <div class="topbar-actions">
+        <button id="refresh-btn" type="button" class="btn btn-secondary">Actualiser</button>
+        <button id="logout-btn" type="button" class="btn btn-ghost">Déconnexion</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- KPIs -->
+      <section class="stats-grid" aria-label="Statistiques globales">
+        <article class="stat-card">
+          <span class="stat-label">Bots enregistrés</span>
+          <strong id="stat-total-bots" class="stat-value">0</strong>
+          <span id="stat-online-bots" class="stat-sub">0 en ligne</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Bots actifs / désactivés</span>
+          <strong id="stat-active-bots" class="stat-value text-emerald">0</strong>
+          <span id="stat-disabled-bots" class="stat-sub">0 désactivés</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Tâches réalisées</span>
+          <strong id="stat-total-tasks" class="stat-value text-cyan">0</strong>
+          <span class="stat-sub">Cumul depuis le début</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Gains totaux</span>
+          <strong id="stat-total-earnings" class="stat-value text-emerald">$0.0000</strong>
+          <span class="stat-sub">Estimé / relevé PR Social</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Codes disponibles</span>
+          <strong id="stat-available-codes" class="stat-value text-cyan">0</strong>
+          <span id="stat-used-codes" class="stat-sub">0 utilisés / 0 total</span>
+        </article>
+      </section>
+
+      <!-- Générateur de codes -->
+      <section class="grid-two">
+        <article class="panel">
+          <h2>Génération illimitée de codes (12 car.)</h2>
+          <p class="muted">Chaque code est unique (lettres + chiffres) et généré en lots sécurisés sans plafond.</p>
+          <div class="preset-row">
+            <button type="button" class="btn btn-chip preset-btn" data-count="10">10</button>
+            <button type="button" class="btn btn-chip preset-btn" data-count="100">100</button>
+            <button type="button" class="btn btn-chip preset-btn" data-count="500">500</button>
+            <button type="button" class="btn btn-chip preset-btn" data-count="1000">1 000</button>
+            <button type="button" class="btn btn-chip preset-btn" data-count="5000">5 000</button>
+          </div>
+          <form id="generate-form" class="inline-form">
+            <input id="generate-count" type="number" min="1" step="1" value="100" aria-label="Nombre de codes à générer" required />
+            <button id="generate-btn" type="submit" class="btn btn-primary">Générer</button>
+          </form>
+          <div id="generate-progress" class="progress-text hidden"></div>
+
+          <div id="generated-box" class="generated-box hidden">
+            <div class="generated-head">
+              <strong id="generated-summary">0 codes créés</strong>
+              <div class="btn-group">
+                <button id="copy-generated-btn" type="button" class="btn btn-secondary btn-sm">Copier tout</button>
+                <button id="download-txt-btn" type="button" class="btn btn-secondary btn-sm">TXT</button>
+                <button id="download-csv-btn" type="button" class="btn btn-secondary btn-sm">CSV</button>
+              </div>
+            </div>
+            <textarea id="generated-output" readonly rows="5" aria-label="Codes nouvellement générés"></textarea>
+          </div>
+        </article>
+
+        <article class="panel">
+          <h2>Créer un code personnalisé</h2>
+          <p class="muted">Crée un code unique de exactement 12 lettres/chiffres (vérifié dans la base).</p>
+          <form id="custom-code-form" class="inline-form">
+            <input
+              id="custom-code-input"
+              type="text"
+              maxlength="12"
+              placeholder="Ex: LUCIFER30801"
+              aria-label="Code personnalisé 12 caractères"
+              required
+            />
+            <button id="custom-code-btn" type="submit" class="btn btn-primary">Créer</button>
+          </form>
+          <div id="custom-code-status" class="muted small">0 / 12 caractères</div>
+        </article>
+      </section>
+
+      <!-- Liste des bots -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Bots enregistrés</h2>
+          <input id="bot-search" type="search" class="search-input" placeholder="Rechercher un pseudo…" aria-label="Rechercher un bot" />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Statut</th>
+                <th>Pseudo</th>
+                <th>Code</th>
+                <th>Abonn.</th>
+                <th>Likes</th>
+                <th>Total tâches</th>
+                <th>Gains</th>
+                <th>Version</th>
+                <th>Dernière activité</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="bots-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Liste des codes -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Codes d'activation</h2>
+          <div class="filter-row">
+            <select id="code-filter" aria-label="Filtrer les codes">
+              <option value="all">Tous</option>
+              <option value="available">Disponibles</option>
+              <option value="used">Utilisés</option>
+            </select>
+            <input id="code-search" type="search" class="search-input" placeholder="Rechercher un code…" aria-label="Rechercher un code" />
+            <button id="code-search-btn" type="button" class="btn btn-secondary btn-sm">Filtrer</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>État</th>
+                <th>Type</th>
+                <th>Utilisé par</th>
+                <th>Créé le</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="codes-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

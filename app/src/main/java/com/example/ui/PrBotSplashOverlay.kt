@@ -128,7 +128,7 @@ fun PrBotSplashOverlay(
 
         Surface(shape = RoundedCornerShape(99.dp), color = PrCyanSoft) {
           Text(
-            text = "${AutomationConfig.appDisplayTitle()} • PR Social & Turbo",
+            text = "${AutomationConfig.appDisplayTitle()} • PR Social",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = PrCyanDark,

@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import com.example.licensing.LicenseManager
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -110,10 +111,16 @@ object AutomationCoordinator {
   private var pendingTimeoutJob: Job? = null
   private var reverifyCooldownJob: Job? = null
   private var preVerifyDelayJob: Job? = null
+  private var licenseHeartbeatJob: Job? = null
   private var preVerifyBlockedUntilMs = 0L
   private var noTaskIdleTicks = 0
   private var lastLaunchedUrl: String = ""
   private var lastLaunchedAtMs: Long = 0L
+  private var lastTaskIgUrl: String = ""
+  private var igLinkClickPendingHandle: String = ""
+  private var igLinkClickFallbackTicks = 0
+  private var reverifyCheckPendingOnIg = false
+  private var reverifyCheckTimeoutJob: Job? = null
   private var verifyAttemptsForCurrentTask = 0
   private var lastDomLogKey: String = ""
   private var lastDomLogAtMs: Long = 0L
@@ -157,13 +164,11 @@ object AutomationCoordinator {
     scope.launch {
       runCatching {
         val saved = repo.settingsFlow.first()
-        val initialSite = when (saved.siteMode) {
-          SiteMode.TURBO_ONLY -> TaskSite.TURBO_ABONNES
-          else -> TaskSite.PR_SOCIAL
-        }
+        // TurboAbonnés is temporarily disabled (unstable) — always use PR Social
+        val initialSite = TaskSite.PR_SOCIAL
         _state.update {
           it.copy(
-            siteMode = saved.siteMode,
+            siteMode = SiteMode.PR_SOCIAL_ONLY,
             activeSite = initialSite,
             currentUrl = initialSite.tasksUrl,
             speedPercent = saved.speedPercent,
@@ -278,6 +283,16 @@ object AutomationCoordinator {
   }
 
   fun startAutomation() {
+    if (!LicenseManager.state.value.canRunBot) {
+      val msg = if (!LicenseManager.state.value.isEnabled) {
+        "Bot désactivé à distance par l'administrateur"
+      } else {
+        "Active ton bot avec un code valide"
+      }
+      log(LogLevel.WARNING, msg, category = LogCategory.SYSTEM)
+      _state.update { it.copy(hudTelemetry = msg) }
+      return
+    }
     val s = _state.value
     if (!s.useEmbeddedInstagram) {
       if (!s.isAccessibilityEnabled) {
@@ -339,8 +354,14 @@ object AutomationCoordinator {
     if (BrowserTaskEngine.isTurboWrongFilterUrl(s.currentUrl)) {
       _browserCommands.tryEmit(BrowserCommand.LoadUrl(TaskSite.TURBO_ABONNES.tasksUrl))
     }
+    igLinkClickPendingHandle = ""
+    igLinkClickFallbackTicks = 0
+    reverifyCheckPendingOnIg = false
+    reverifyCheckTimeoutJob?.cancel()
+    reverifyCheckTimeoutJob = null
     syncKeepAlive()
     startDomLoop()
+    startLicenseHeartbeatLoop()
   }
 
   fun togglePause() {
@@ -418,13 +439,20 @@ object AutomationCoordinator {
     pendingTimeoutJob?.cancel()
     reverifyCooldownJob?.cancel()
     preVerifyDelayJob?.cancel()
+    reverifyCheckTimeoutJob?.cancel()
+    licenseHeartbeatJob?.cancel()
     domLoopJob = null
     igWebLoopJob = null
     cooldownJob = null
     pendingTimeoutJob = null
     reverifyCooldownJob = null
     preVerifyDelayJob = null
+    reverifyCheckTimeoutJob = null
+    licenseHeartbeatJob = null
     preVerifyBlockedUntilMs = 0L
+    igLinkClickPendingHandle = ""
+    igLinkClickFallbackTicks = 0
+    reverifyCheckPendingOnIg = false
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
     modalWaitingTicks = 0
@@ -463,33 +491,36 @@ object AutomationCoordinator {
   }
 
   fun switchActiveSite(site: TaskSite, forceLoad: Boolean = true) {
+    val safeSite = TaskSite.PR_SOCIAL
     noTaskIdleTicks = 0
+    if (site == TaskSite.TURBO_ABONNES) {
+      log(LogLevel.INFO, "TurboAbonnés est temporairement désactivé (instable) — maintien sur PR Social", category = LogCategory.SYSTEM)
+    }
     _state.update {
       it.copy(
-        activeSite = site,
-        currentUrl = site.tasksUrl,
+        activeSite = safeSite,
+        siteMode = SiteMode.PR_SOCIAL_ONLY,
+        currentUrl = safeSite.tasksUrl,
         browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.TASKS,
         activeAlert = PageAlertType.NONE,
         alertDetail = null,
-        hudTelemetry = "Ouverture ${site.label}…",
+        hudTelemetry = "Ouverture ${safeSite.label}…",
       )
     }
-    log(LogLevel.INFO, "Bascule vers ${site.label}", details = site.tasksUrl, category = LogCategory.WEB)
-    if (forceLoad) _browserCommands.tryEmit(BrowserCommand.LoadUrl(site.tasksUrl))
+    log(LogLevel.INFO, "Bascule vers ${safeSite.label}", details = safeSite.tasksUrl, category = LogCategory.WEB)
+    if (forceLoad) _browserCommands.tryEmit(BrowserCommand.LoadUrl(safeSite.tasksUrl))
   }
 
   fun setSiteMode(mode: SiteMode) {
-    val targetSite = when (mode) {
-      SiteMode.PR_SOCIAL_ONLY -> TaskSite.PR_SOCIAL
-      SiteMode.TURBO_ONLY -> TaskSite.TURBO_ABONNES
-      SiteMode.DUAL_ALTERNATE -> _state.value.activeSite
-    }
-    _state.update { it.copy(siteMode = mode, activeSite = targetSite) }
+    val targetSite = TaskSite.PR_SOCIAL
+    _state.update { it.copy(siteMode = SiteMode.PR_SOCIAL_ONLY, activeSite = targetSite) }
     persistPreferences()
-    log(LogLevel.INFO, "Mode site : ${mode.label}", category = LogCategory.SYSTEM)
-    if (mode != SiteMode.DUAL_ALTERNATE) {
-      _browserCommands.tryEmit(BrowserCommand.LoadUrl(targetSite.tasksUrl))
-    }
+    log(
+      LogLevel.INFO,
+      if (mode != SiteMode.PR_SOCIAL_ONLY) "TurboAbonnés désactivé — PR Social actif" else "Mode site : PR Social",
+      category = LogCategory.SYSTEM,
+    )
+    _browserCommands.tryEmit(BrowserCommand.LoadUrl(targetSite.tasksUrl))
   }
 
   fun setSpeedPercent(percent: Int) {
@@ -804,6 +835,32 @@ object AutomationCoordinator {
       val label = BrowserTaskEngine.normalizeCompactText(obj.optString("label", ""), 48)
       val reason = BrowserTaskEngine.normalizeCompactText(obj.optString("reason", ""), 120)
 
+      // Handle one-shot pre-Revérifier Instagram verification check BEFORE requiring pendingTask
+      if (reverifyCheckPendingOnIg) {
+        when (event) {
+          "ig_already_done" -> {
+            reverifyCheckPendingOnIg = false
+            reverifyCheckTimeoutJob?.cancel()
+            reverifyCheckTimeoutJob = null
+            log(LogLevel.SUCCESS, "Vérification IG avant Revérifier : déjà suivi ✓", category = LogCategory.ANTI_BOT)
+            scheduleReverifyCountdown(detectedSec = _state.value.reverifyDelaySec, handle = _state.value.pendingTask?.handle.orEmpty())
+            return@runCatching
+          }
+          "ig_still_not_followed", "ig_clicked" -> {
+            reverifyCheckPendingOnIg = false
+            reverifyCheckTimeoutJob?.cancel()
+            reverifyCheckTimeoutJob = null
+            val targetUrl = lastTaskIgUrl
+            if (targetUrl.isNotBlank() && BrowserTaskEngine.isInstagramUrl(targetUrl)) {
+              log(LogLevel.WARNING, "Vérification IG avant Revérifier : pas encore suivi — retour sur IG", details = targetUrl, category = LogCategory.ANTI_BOT)
+              launchInstagramTask(targetUrl, IgActionType.FOLLOW, label = "Re-vérif IG", handle = extractHandleFromIgUrl(targetUrl))
+            }
+            return@runCatching
+          }
+          "ig_loading" -> return@runCatching
+        }
+      }
+
       val task = _state.value.pendingTask ?: return
       if (!task.useInBrowser) return
 
@@ -992,6 +1049,10 @@ object AutomationCoordinator {
       val url = obj.optString("url", _state.value.currentUrl)
       val title = obj.optString("title", "")
       val bodySample = obj.optString("bodySample", "")
+      val scrapedBalance = obj.optDouble("balanceUsd", -1.0)
+      if (!scrapedBalance.isNaN() && scrapedBalance >= 0.0) {
+        _state.update { it.copy(liveBalanceUsd = scrapedBalance) }
+      }
 
       val pageAlert = BrowserTaskEngine.detectPageAlert(url, title, bodySample)
       if (pageAlert == PageAlertType.CLOUDFLARE || pageAlert == PageAlertType.CAPTCHA ||
@@ -1055,6 +1116,11 @@ object AutomationCoordinator {
           noTaskIdleTicks = 0
           modalWaitingTicks = 0
           verifyWaitingTicks = 0
+          val isIgLinkClick = obj.optBoolean("isIgLinkClick", false)
+          if (isIgLinkClick && handle.isNotBlank() && !handle.contains("..")) {
+            igLinkClickPendingHandle = handle.removePrefix("@").trim()
+            igLinkClickFallbackTicks = 0
+          }
           val info = if (handle.isNotBlank()) "$handle • $label" else label
           logDomThrottled(LogLevel.INFO, "Action modale : $info", category = LogCategory.DOM)
           _state.update { it.copy(hudTelemetry = "Modale : $label…") }
@@ -1076,7 +1142,7 @@ object AutomationCoordinator {
           verifyWaitingTicks = 0
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
-          if (reverifyCooldownJob?.isActive == true) {
+          if (reverifyCooldownJob?.isActive == true || reverifyCheckPendingOnIg) {
             return@runCatching
           }
           reverifyAttempts++
@@ -1089,37 +1155,28 @@ object AutomationCoordinator {
             return@runCatching
           }
           val detectedSec = obj.optInt("seconds", _state.value.reverifyDelaySec).coerceIn(2, 15)
-          val baseSec = maxOf(detectedSec, _state.value.reverifyDelaySec)
-          val waitMs = maxOf((baseSec * 1_000L) + (reverifyAttempts - 1) * 1_000L, 2_000L)
-          lastReverifyAllowedAtMs = System.currentTimeMillis() + waitMs
-          log(
-            LogLevel.INFO,
-            "Un peu trop vite — pause ${(waitMs / 1000)}s avant Revérifier (${reverifyAttempts}/3)",
-            details = handle.ifBlank { null },
-            category = LogCategory.ANTI_BOT,
-          )
-          _state.update {
-            it.copy(
-              phase = AutomationPhase.VERIFYING_TASK,
-              hudTelemetry = "Trop vite — Revérifier dans ${waitMs / 1000}s…",
+          val canCheckIgFirst = _state.value.useEmbeddedInstagram && lastTaskIgUrl.isNotBlank() && BrowserTaskEngine.isInstagramUrl(lastTaskIgUrl)
+          if (canCheckIgFirst) {
+            reverifyCheckPendingOnIg = true
+            _state.update { it.copy(hudTelemetry = "Vérification du lien sur Instagram avant Revérifier…") }
+            log(LogLevel.INFO, "Trop vite — vérification rapide sur Instagram avant Revérifier", details = lastTaskIgUrl, category = LogCategory.ANTI_BOT)
+            _browserCommands.tryEmit(
+              BrowserCommand.InjectInstagramScan(
+                actionType = IgActionType.FOLLOW,
+                stepCooldownMs = 400L,
+                verifyOnly = true,
+              ),
             )
-          }
-          reverifyCooldownJob = scope.launch {
-            var remainingMs = waitMs
-            while (remainingMs > 0L && _state.value.isRunning && !_state.value.isPaused) {
-              val secLeft = ((remainingMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
-              _state.update { it.copy(hudTelemetry = "Trop vite — Revérifier dans ${secLeft}s…") }
-              val step = minOf(1_000L, remainingMs)
-              delay(step)
-              remainingMs -= step
+            reverifyCheckTimeoutJob?.cancel()
+            reverifyCheckTimeoutJob = scope.launch {
+              delay(2_800L)
+              if (reverifyCheckPendingOnIg) {
+                reverifyCheckPendingOnIg = false
+                scheduleReverifyCountdown(detectedSec, handle)
+              }
             }
-            if (_state.value.isRunning && !_state.value.isPaused) {
-              lastReverifyAllowedAtMs = 0L
-              allowClickReverifyNow = true
-              waitingForVerifyOutcome = false
-              _state.update { it.copy(hudTelemetry = "Relance Revérifier…") }
-              emitImmediateDomScan()
-            }
+          } else {
+            scheduleReverifyCountdown(detectedSec, handle)
           }
         }
 
@@ -1202,6 +1259,20 @@ object AutomationCoordinator {
         }
 
         "modal_waiting" -> {
+          if (igLinkClickPendingHandle.isNotBlank() && _state.value.pendingTask == null && _state.value.phase == AutomationPhase.SCANNING_BROWSER) {
+            igLinkClickFallbackTicks++
+            if (igLinkClickFallbackTicks >= 2) {
+              val fallbackHandle = igLinkClickPendingHandle
+              igLinkClickPendingHandle = ""
+              igLinkClickFallbackTicks = 0
+              val fallbackUrl = "https://www.instagram.com/$fallbackHandle/"
+              if (!isTargetRecentlySkipped(fallbackUrl, "@$fallbackHandle")) {
+                log(LogLevel.INFO, "Lien IG bloqué → ouverture directe de @$fallbackHandle", details = fallbackUrl, category = LogCategory.WEB)
+                launchInstagramTask(fallbackUrl, IgActionType.FOLLOW, label = "Ouverture directe", handle = "@$fallbackHandle")
+                return@runCatching
+              }
+            }
+          }
           if (waitingForVerifyOutcome) {
             verifyConfirmWaitTicks++
             if (verifyConfirmWaitTicks >= 6) {
@@ -1430,6 +1501,12 @@ object AutomationCoordinator {
 
     lastLaunchedUrl = url
     lastLaunchedAtMs = now
+    lastTaskIgUrl = url
+    igLinkClickPendingHandle = ""
+    igLinkClickFallbackTicks = 0
+    reverifyCheckPendingOnIg = false
+    reverifyCheckTimeoutJob?.cancel()
+    reverifyCheckTimeoutJob = null
     pendingTimeoutJob?.cancel()
     igWebLoopJob?.cancel()
     preVerifyDelayJob?.cancel()
@@ -1721,13 +1798,65 @@ object AutomationCoordinator {
     if (noTaskIdleTicks < threshold) return
     noTaskIdleTicks = 0
     val s = _state.value
-    if (s.autoSwitchOnNoTasks && s.siteMode == SiteMode.DUAL_ALTERNATE) {
-      val nextSite = if (s.activeSite == TaskSite.PR_SOCIAL) TaskSite.TURBO_ABONNES else TaskSite.PR_SOCIAL
-      log(LogLevel.INFO, "Aucune tâche sur ${s.activeSite.label} → bascule auto vers ${nextSite.label}", category = LogCategory.WEB)
-      switchActiveSite(nextSite)
-    } else {
-      log(LogLevel.INFO, "Actualisation ${s.activeSite.label} (attente tâches)", category = LogCategory.WEB)
-      _browserCommands.tryEmit(BrowserCommand.Reload)
+    log(LogLevel.INFO, "Actualisation ${s.activeSite.label} (attente tâches)", category = LogCategory.WEB)
+    _browserCommands.tryEmit(BrowserCommand.Reload)
+  }
+
+  private fun scheduleReverifyCountdown(detectedSec: Int, handle: String) {
+    val baseSec = maxOf(detectedSec, _state.value.reverifyDelaySec)
+    val waitMs = maxOf((baseSec * 1_000L) + (reverifyAttempts - 1) * 1_000L, 2_000L)
+    lastReverifyAllowedAtMs = System.currentTimeMillis() + waitMs
+    log(
+      LogLevel.INFO,
+      "Un peu trop vite — pause ${(waitMs / 1000)}s avant Revérifier (${reverifyAttempts}/3)",
+      details = handle.ifBlank { null },
+      category = LogCategory.ANTI_BOT,
+    )
+    _state.update {
+      it.copy(
+        phase = AutomationPhase.VERIFYING_TASK,
+        hudTelemetry = "Trop vite — Revérifier dans ${waitMs / 1000}s…",
+      )
+    }
+    reverifyCooldownJob?.cancel()
+    reverifyCooldownJob = scope.launch {
+      var remainingMs = waitMs
+      while (remainingMs > 0L && _state.value.isRunning && !_state.value.isPaused) {
+        val secLeft = ((remainingMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
+        _state.update { it.copy(hudTelemetry = "Trop vite — Revérifier dans ${secLeft}s…") }
+        val step = minOf(1_000L, remainingMs)
+        delay(step)
+        remainingMs -= step
+      }
+      if (_state.value.isRunning && !_state.value.isPaused) {
+        lastReverifyAllowedAtMs = 0L
+        allowClickReverifyNow = true
+        waitingForVerifyOutcome = false
+        _state.update { it.copy(hudTelemetry = "Relance Revérifier…") }
+        emitImmediateDomScan()
+      }
+    }
+  }
+
+  private fun startLicenseHeartbeatLoop() {
+    licenseHeartbeatJob?.cancel()
+    if (!LicenseManager.isSupabaseConfigured()) return
+    licenseHeartbeatJob = scope.launch {
+      while (_state.value.isRunning) {
+        val s = _state.value
+        val allowed = LicenseManager.verifyOnline(
+          follows = s.followsDone,
+          likes = s.likesDone,
+          totalTasks = s.totalCompletedTasks,
+          earningsUsd = s.reportedEarningsUsd,
+          initialCheck = false,
+        )
+        if (!allowed) {
+          stopAutomation("Bot désactivé à distance par l'administrateur")
+          return@launch
+        }
+        delay(120_000L)
+      }
     }
   }
 

@@ -278,7 +278,7 @@ fun HomeDashboardCard(
       }
     }
 
-    // Site Mode selector
+    // Site Mode selector (TurboAbonnés disabled as unstable)
     Surface(
       shape = RoundedCornerShape(18.dp),
       color = PrSurface,
@@ -286,33 +286,51 @@ fun HomeDashboardCard(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Mode de plateforme", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-          SiteMode.entries.forEach { mode ->
-            val selected = state.siteMode == mode
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = if (selected) PrCyanSoft else PrSurfaceMuted,
-              border = BorderStroke(1.dp, if (selected) PrCyan else PrBorder),
-              modifier = Modifier
-                .weight(1f)
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onSelectSiteMode(mode) }
-                .testTag("site_mode_${mode.name.lowercase()}"),
-            ) {
-              Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)) {
-                Text(
-                  text = mode.label,
-                  fontSize = 11.sp,
-                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                  color = if (selected) PrCyanDark else PrTextSecondary,
-                  maxLines = 1,
-                )
-              }
+        Text("Plateforme active", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = PrCyanSoft,
+            border = BorderStroke(1.dp, PrCyan),
+            modifier = Modifier
+              .weight(1f)
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(12.dp))
+              .clickable { onSelectSiteMode(SiteMode.PR_SOCIAL_ONLY) }
+              .testTag("site_mode_pr_social_only"),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)) {
+              Text(
+                text = "PR Social (actif)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = PrCyanDark,
+                maxLines = 1,
+              )
+            }
+          }
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = PrSurfaceMuted,
+            border = BorderStroke(1.dp, PrBorder),
+            modifier = Modifier.weight(1f).testTag("site_mode_turbo_disabled"),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)) {
+              Text(
+                text = "Turbo désactivé",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = PrTextSecondary,
+                maxLines = 1,
+              )
             }
           }
         }
+        Text(
+          text = "TurboAbonnés est temporairement désactivé (instable).",
+          fontSize = 10.sp,
+          color = PrTextSecondary,
+        )
       }
     }
 

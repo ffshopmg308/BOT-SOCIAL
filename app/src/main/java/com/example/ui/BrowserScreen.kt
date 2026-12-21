@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.PixelCopy
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -138,24 +140,65 @@ fun BrowserScreen(
   var igWebViewRef by remember { mutableStateOf<WebView?>(null) }
   var taskRecoveryKey by remember { mutableIntStateOf(0) }
   var igRecoveryKey by remember { mutableIntStateOf(0) }
+  var taskCrashAttempts by remember { mutableIntStateOf(0) }
+  var igCrashAttempts by remember { mutableIntStateOf(0) }
   var pendingTaskRebuild by remember { mutableStateOf(false) }
   var pendingIgRebuild by remember { mutableStateOf(false) }
+  var taskRendererFailed by remember { mutableStateOf(false) }
+  var igRendererFailed by remember { mutableStateOf(false) }
+  var igWebViewMounted by remember {
+    mutableStateOf(state.browserPane == BrowserPane.INSTAGRAM || state.browserPane == BrowserPane.SPLIT)
+  }
   var lastTaskUrl by remember { mutableStateOf(state.currentUrl.ifBlank { state.activeSite.tasksUrl }) }
   var lastIgUrl by remember { mutableStateOf(state.igCurrentUrl.ifBlank { InstagramWebEngine.INSTAGRAM_HOME_URL }) }
 
+  LaunchedEffect(state.browserPane) {
+    if (state.browserPane == BrowserPane.INSTAGRAM || state.browserPane == BrowserPane.SPLIT) {
+      igWebViewMounted = true
+    }
+  }
+
   LaunchedEffect(pendingTaskRebuild, state.isAppInForeground) {
     if (pendingTaskRebuild && state.isAppInForeground) {
-      delay(900L)
+      val backoffMs = (1_500L * (taskCrashAttempts.coerceAtLeast(1))).coerceAtMost(5_000L)
+      delay(backoffMs)
       pendingTaskRebuild = false
+      taskRendererFailed = false
       taskRecoveryKey++
     }
   }
 
   LaunchedEffect(pendingIgRebuild, state.isAppInForeground) {
     if (pendingIgRebuild && state.isAppInForeground) {
-      delay(900L)
+      val backoffMs = (1_500L * (igCrashAttempts.coerceAtLeast(1))).coerceAtMost(5_000L)
+      delay(backoffMs)
       pendingIgRebuild = false
+      igRendererFailed = false
       igRecoveryKey++
+    }
+  }
+
+  LaunchedEffect(state.isAppInForeground, state.browserPane, taskWebViewRef, igWebViewRef) {
+    if (state.isAppInForeground) {
+      val showIgNow = state.browserPane == BrowserPane.INSTAGRAM
+      val isSplitNow = state.browserPane == BrowserPane.SPLIT
+      runCatching { taskWebViewRef?.onResume() }
+      runCatching { igWebViewRef?.onResume() }
+      runCatching { taskWebViewRef?.resumeTimers() }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        runCatching {
+          taskWebViewRef?.setRendererPriorityPolicy(
+            if (!showIgNow || isSplitNow) WebView.RENDERER_PRIORITY_IMPORTANT else WebView.RENDERER_PRIORITY_BOUND,
+            true,
+          )
+        }
+        runCatching {
+          igWebViewRef?.setRendererPriorityPolicy(
+            if (showIgNow || isSplitNow) WebView.RENDERER_PRIORITY_IMPORTANT else WebView.RENDERER_PRIORITY_BOUND,
+            true,
+          )
+        }
+      }
     }
   }
 
@@ -170,7 +213,11 @@ fun BrowserScreen(
         }
         is BrowserCommand.LoadInstagramUrl -> {
           lastIgUrl = cmd.url
-          igWv?.loadUrl(cmd.url)
+          if (!igWebViewMounted) {
+            igWebViewMounted = true
+          } else {
+            igWv?.loadUrl(cmd.url)
+          }
         }
         BrowserCommand.Reload -> taskWv?.reload()
         BrowserCommand.ReloadInstagram -> igWv?.reload()
@@ -266,41 +313,30 @@ fun BrowserScreen(
     if (!state.isInPipMode) {
       Surface(color = PrNavy, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
-          // Row 1: PR Social | Turbo | Instagram | Double (Split) | PiP
+          // Row 1: PR Social | Instagram | Double (Split) | PiP (TurboAbonnés disabled)
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             PaneChip(
               label = "PR Social",
-              selected = state.browserPane == BrowserPane.TASKS && state.activeSite == TaskSite.PR_SOCIAL,
+              selected = state.browserPane == BrowserPane.TASKS,
               activeColor = PrCyan,
               onClick = {
                 onSelectPane(BrowserPane.TASKS)
                 onSwitchSite(TaskSite.PR_SOCIAL)
               },
               tag = "switch_site_pr_social",
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1.25f),
             )
             PaneChip(
-              label = "Turbo",
-              selected = state.browserPane == BrowserPane.TASKS && state.activeSite == TaskSite.TURBO_ABONNES,
-              activeColor = PrCyan,
-              onClick = {
-                onSelectPane(BrowserPane.TASKS)
-                onSwitchSite(TaskSite.TURBO_ABONNES)
-              },
-              tag = "switch_site_turbo_abonnes",
-              modifier = Modifier.weight(0.85f),
-            )
-            PaneChip(
-              label = "IG",
+              label = "Instagram",
               selected = state.browserPane == BrowserPane.INSTAGRAM,
               activeColor = Color(0xFFE1306C),
               onClick = { onSelectPane(BrowserPane.INSTAGRAM) },
               tag = "switch_pane_instagram",
-              modifier = Modifier.weight(0.68f),
+              modifier = Modifier.weight(1f),
             )
             Surface(
               shape = RoundedCornerShape(10.dp),
@@ -439,8 +475,16 @@ fun BrowserScreen(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
+        val stripText = if (
+          state.hudTelemetry.startsWith(state.phase.label, ignoreCase = true) ||
+          state.hudTelemetry.isBlank()
+        ) {
+          state.hudTelemetry.ifBlank { state.phase.label }
+        } else {
+          "${state.phase.label} • ${state.hudTelemetry}"
+        }
         Text(
-          text = "${state.phase.label} • ${state.hudTelemetry}",
+          text = stripText,
           fontSize = 10.sp,
           fontWeight = FontWeight.SemiBold,
           color = if (state.isInPipMode) Color.White else PrTextPrimary,
@@ -462,33 +506,75 @@ fun BrowserScreen(
       }
     }
 
-    // Persistent Dual WebView Area (TASKS + INSTAGRAM always stay mounted!)
+    // Persistent Dual WebView Area (Instagram lazy-mounts to prevent simultaneous renderer OOM/code -1!)
     if (state.browserPane == BrowserPane.SPLIT && !state.isInPipMode) {
       Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          TaskWebViewHost(
-            recoveryKey = taskRecoveryKey,
-            lastUrl = lastTaskUrl,
-            onUrlUpdated = { lastTaskUrl = it },
-            onWebViewReady = { taskWebViewRef = it },
-            onRendererCrash = { shouldRebuild ->
-              taskWebViewRef = null
-              if (shouldRebuild) pendingTaskRebuild = true
-            },
-          )
+          if (taskRendererFailed) {
+            RendererRecoveryCard(
+              title = "PR Social interrompu",
+              onRetry = {
+                taskCrashAttempts = 0
+                taskRendererFailed = false
+                taskRecoveryKey++
+              },
+            )
+          } else {
+            TaskWebViewHost(
+              recoveryKey = taskRecoveryKey,
+              isVisible = true,
+              lastUrl = lastTaskUrl,
+              onUrlUpdated = { lastTaskUrl = it },
+              onWebViewReady = {
+                taskWebViewRef = it
+                taskCrashAttempts = 0
+                taskRendererFailed = false
+              },
+              onRendererCrash = { shouldRebuild ->
+                taskWebViewRef = null
+                taskCrashAttempts++
+                if (shouldRebuild && taskCrashAttempts <= 3) {
+                  pendingTaskRebuild = true
+                } else {
+                  taskRendererFailed = true
+                }
+              },
+            )
+          }
         }
         HorizontalDivider(thickness = 3.dp, color = PrNavy)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          InstagramWebViewHost(
-            recoveryKey = igRecoveryKey,
-            lastUrl = lastIgUrl,
-            onUrlUpdated = { lastIgUrl = it },
-            onWebViewReady = { igWebViewRef = it },
-            onRendererCrash = { shouldRebuild ->
-              igWebViewRef = null
-              if (shouldRebuild) pendingIgRebuild = true
-            },
-          )
+          if (igRendererFailed) {
+            RendererRecoveryCard(
+              title = "Instagram interrompu",
+              onRetry = {
+                igCrashAttempts = 0
+                igRendererFailed = false
+                igRecoveryKey++
+              },
+            )
+          } else {
+            InstagramWebViewHost(
+              recoveryKey = igRecoveryKey,
+              isVisible = true,
+              lastUrl = lastIgUrl,
+              onUrlUpdated = { lastIgUrl = it },
+              onWebViewReady = {
+                igWebViewRef = it
+                igCrashAttempts = 0
+                igRendererFailed = false
+              },
+              onRendererCrash = { shouldRebuild ->
+                igWebViewRef = null
+                igCrashAttempts++
+                if (shouldRebuild && igCrashAttempts <= 3) {
+                  pendingIgRebuild = true
+                } else {
+                  igRendererFailed = true
+                }
+              },
+            )
+          }
         }
       }
     } else {
@@ -500,33 +586,150 @@ fun BrowserScreen(
             .zIndex(if (!showIg) 1f else 0f)
             .alpha(if (!showIg) 1f else 0f),
         ) {
-          TaskWebViewHost(
-            recoveryKey = taskRecoveryKey,
-            lastUrl = lastTaskUrl,
-            onUrlUpdated = { lastTaskUrl = it },
-            onWebViewReady = { taskWebViewRef = it },
-            onRendererCrash = { shouldRebuild ->
-              taskWebViewRef = null
-              if (shouldRebuild) pendingTaskRebuild = true
-            },
-          )
+          if (taskRendererFailed) {
+            RendererRecoveryCard(
+              title = "PR Social interrompu",
+              onRetry = {
+                taskCrashAttempts = 0
+                taskRendererFailed = false
+                taskRecoveryKey++
+              },
+            )
+          } else {
+            TaskWebViewHost(
+              recoveryKey = taskRecoveryKey,
+              isVisible = !showIg,
+              lastUrl = lastTaskUrl,
+              onUrlUpdated = { lastTaskUrl = it },
+              onWebViewReady = {
+                taskWebViewRef = it
+                taskCrashAttempts = 0
+                taskRendererFailed = false
+              },
+              onRendererCrash = { shouldRebuild ->
+                taskWebViewRef = null
+                taskCrashAttempts++
+                if (shouldRebuild && taskCrashAttempts <= 3) {
+                  pendingTaskRebuild = true
+                } else {
+                  taskRendererFailed = true
+                }
+              },
+            )
+          }
         }
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .zIndex(if (showIg) 1f else 0f)
-            .alpha(if (showIg) 1f else 0f),
+        if (igWebViewMounted) {
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .zIndex(if (showIg) 1f else 0f)
+              .alpha(if (showIg) 1f else 0f),
+          ) {
+            if (igRendererFailed) {
+              RendererRecoveryCard(
+                title = "Instagram interrompu",
+                onRetry = {
+                  igCrashAttempts = 0
+                  igRendererFailed = false
+                  igRecoveryKey++
+                },
+              )
+            } else {
+              InstagramWebViewHost(
+                recoveryKey = igRecoveryKey,
+                isVisible = showIg,
+                lastUrl = lastIgUrl,
+                onUrlUpdated = { lastIgUrl = it },
+                onWebViewReady = {
+                  igWebViewRef = it
+                  igCrashAttempts = 0
+                  igRendererFailed = false
+                },
+                onRendererCrash = { shouldRebuild ->
+                  igWebViewRef = null
+                  igCrashAttempts++
+                  if (shouldRebuild && igCrashAttempts <= 3) {
+                    pendingIgRebuild = true
+                  } else {
+                    igRendererFailed = true
+                  }
+                },
+              )
+            }
+          }
+        }
+        val showLoadingOverlay =
+          (if (showIg) state.isIgPageLoading && state.igPageProgress < 40 else state.isPageLoading && state.pageProgress < 40) &&
+            !(if (showIg) igRendererFailed else taskRendererFailed)
+        if (showLoadingOverlay) {
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .zIndex(2f)
+              .background(Color(0xFF0B1120).copy(alpha = 0.88f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              CircularProgressIndicator(
+                color = if (showIg) Color(0xFFE1306C) else PrCyan,
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(34.dp),
+              )
+              Text(
+                text = if (showIg) "Chargement Instagram…" else "Chargement PR Social…",
+                color = Color(0xFFE2E8F0),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RendererRecoveryCard(
+  title: String,
+  onRetry: () -> Unit,
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(Color(0xFF0B1120))
+      .padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = Color(0xFF111B2E),
+      border = BorderStroke(1.dp, Color(0xFF223250)),
+    ) {
+      Column(
+        modifier = Modifier.padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Icon(Icons.Rounded.Warning, contentDescription = null, tint = PrAmber, modifier = Modifier.size(28.dp))
+        Text(text = title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(
+          text = "Le moteur WebView a été libéré par Android (mémoire faible). Appuie ci-dessous pour relancer proprement.",
+          color = Color(0xFFCBD5E1),
+          fontSize = 12.sp,
+        )
+        Button(
+          onClick = onRetry,
+          colors = ButtonDefaults.buttonColors(containerColor = PrCyan, contentColor = Color.White),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.height(48.dp).minimumInteractiveComponentSize().testTag("webview_retry_button"),
         ) {
-          InstagramWebViewHost(
-            recoveryKey = igRecoveryKey,
-            lastUrl = lastIgUrl,
-            onUrlUpdated = { lastIgUrl = it },
-            onWebViewReady = { igWebViewRef = it },
-            onRendererCrash = { shouldRebuild ->
-              igWebViewRef = null
-              if (shouldRebuild) pendingIgRebuild = true
-            },
-          )
+          Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Recharger le navigateur", fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -568,6 +771,7 @@ private fun PaneChip(
 @Composable
 private fun TaskWebViewHost(
   recoveryKey: Int,
+  isVisible: Boolean,
   lastUrl: String,
   onUrlUpdated: (String) -> Unit,
   onWebViewReady: (WebView) -> Unit,
@@ -678,6 +882,11 @@ private fun TaskWebViewHost(
                     destroyTemp()
                   }
                 }
+
+                override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                  destroyTemp()
+                  return true
+                }
               }
               (resultMsg?.obj as? WebView.WebViewTransport)?.webView = tempWebView
               resultMsg?.sendToTarget()
@@ -700,6 +909,9 @@ private fun TaskWebViewHost(
           onWebViewReady(this)
         }
       },
+      update = { wv ->
+        wv.visibility = if (isVisible) View.VISIBLE else View.GONE
+      },
       modifier = Modifier.fillMaxSize().testTag("prturbo_task_webview"),
     )
   }
@@ -708,6 +920,7 @@ private fun TaskWebViewHost(
 @Composable
 private fun InstagramWebViewHost(
   recoveryKey: Int,
+  isVisible: Boolean,
   lastUrl: String,
   onUrlUpdated: (String) -> Unit,
   onWebViewReady: (WebView) -> Unit,
@@ -779,6 +992,9 @@ private fun InstagramWebViewHost(
           onWebViewReady(this)
         }
       },
+      update = { wv ->
+        wv.visibility = if (isVisible) View.VISIBLE else View.GONE
+      },
       modifier = Modifier.fillMaxSize().testTag("prturbo_instagram_webview"),
     )
   }
@@ -787,20 +1003,24 @@ private fun InstagramWebViewHost(
 @SuppressLint("SetJavaScriptEnabled")
 private fun createBaseWebView(context: Context): WebView {
   val wv = WebView(context)
+  wv.setBackgroundColor(android.graphics.Color.parseColor("#0B1120"))
   wv.layoutParams = ViewGroup.LayoutParams(
     ViewGroup.LayoutParams.MATCH_PARENT,
     ViewGroup.LayoutParams.MATCH_PARENT,
   )
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
     runCatching {
-      wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+      wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
     }
   }
   val s = wv.settings
   s.javaScriptEnabled = true
   s.domStorageEnabled = true
-  s.databaseEnabled = true
   s.loadsImagesAutomatically = true
+  s.mediaPlaybackRequiresUserGesture = true
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    s.offscreenPreRaster = false
+  }
   s.useWideViewPort = true
   s.loadWithOverviewMode = true
   s.builtInZoomControls = true

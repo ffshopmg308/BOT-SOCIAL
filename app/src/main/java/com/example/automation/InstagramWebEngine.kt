@@ -341,13 +341,16 @@ object InstagramWebEngine {
           var followWords = ['s\'abonner', 'sabonner', 'suivre en retour', 'suivre', 'follow back', 'follow', 'seguir'];
 
           function isAlreadyFollowingLabel(t) {
-            if (!t || t.length < 4 || t.length > 28) return false;
-            // Ignore profile stats counter like "4 567 suivi(e)s" or "319 k followers"
-            if (/\d/.test(t) || t.indexOf('suivi(e)s') >= 0 || t.indexOf('suivis') >= 0 || t.indexOf('abonnés') >= 0 || t.indexOf('abonnes') >= 0 || t.indexOf('followers') >= 0) {
+            if (!t) return false;
+            var nt = String(t).replace(/[⌄▾▼›»]/g, '').replace(/\s+/g, ' ').trim();
+            if (!nt || nt.length < 4 || nt.length > 28) return false;
+            // Ignore profile stats counter & "Suivi(e) par @..." mutual-friend text!
+            if (/\d/.test(nt) || nt.indexOf('suivi(e) par') >= 0 || nt.indexOf('suivi par') >= 0 || nt.indexOf('followed by') >= 0 ||
+                nt.indexOf('suivi(e)s') >= 0 || nt.indexOf('suivis') >= 0 || nt.indexOf('abonnés') >= 0 || nt.indexOf('abonnes') >= 0 || nt.indexOf('followers') >= 0) {
               return false;
             }
             return alreadyFollowWords.some(function(w) {
-              return t === w || t.indexOf(w + ' ') === 0;
+              return nt === w || nt.indexOf(w + ' ') === 0 || nt.indexOf(w) === 0 && nt.length <= w.length + 3;
             });
           }
 
@@ -361,14 +364,7 @@ object InstagramWebEngine {
           }
 
           function handleFollowMatch(btnList) {
-            // If any header button is currently spinning/loading after tap, wait calmly!
-            var spinningBtn = btnList.find(function(b) { return hasLoadingSpinner(b); });
-            if (spinningBtn) {
-              emit('ig_loading', { reason: 'Validation Instagram en cours…' });
-              return true;
-            }
-
-            // 3a. Strict anti-unfollow + color check FIRST!
+            // 3a. Strict anti-unfollow + color check FIRST (so unrelated page spinners never block Suivi(e) ⌄)!
             var alreadyBtn = btnList.find(function(b) {
               var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
               var meta = getVisualMeta(b);
@@ -389,6 +385,16 @@ object InstagramWebEngine {
                 hasChevron: am.hasChevron,
                 rect: am.rect
               });
+              return true;
+            }
+
+            // 3a-wait. Only wait if an actual follow/loading action button itself is spinning!
+            var spinningBtn = btnList.find(function(b) {
+              var r = b.getBoundingClientRect();
+              return r.width >= 60 && r.height >= 26 && hasLoadingSpinner(b);
+            });
+            if (spinningBtn) {
+              emit('ig_loading', { reason: 'Validation Instagram en cours…' });
               return true;
             }
 

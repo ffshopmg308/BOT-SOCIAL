@@ -425,6 +425,23 @@ object BrowserTaskEngine {
             return cleaned.length >= 3 ? cleaned : '';
           }
 
+          function extractTargetHandleFromModal(modalEl, fullText) {
+            // Avoid grabbing the user's own account inside the "COMPTE" cell (e.g. @joh_nan_308)
+            var s = String(fullText || '');
+            var ownMatch = s.match(/compte\s*[:\s]*(@[a-zA-Z0-9._]{2,32})/i);
+            var ownHandle = ownMatch ? ownMatch[1].toLowerCase().replace(/\.+$/, '') : '';
+            var matches = s.match(/@[a-zA-Z0-9._]{2,32}/g) || [];
+            for (var hi = 0; hi < matches.length; hi++) {
+              var cand = matches[hi].toLowerCase();
+              if (cand.indexOf('..') >= 0) continue;
+              var cleanCand = cand.replace(/\.+$/, '');
+              if (cleanCand.length < 3) continue;
+              if (ownHandle && cleanCand === ownHandle) continue;
+              return cleanCand;
+            }
+            return '';
+          }
+
           function clickWithLock(el, lockMs) {
             window.__prTurboClickLockUntil = now + (lockMs || $stepCooldownMs);
             try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {}
@@ -437,6 +454,24 @@ object BrowserTaskEngine {
             el.click();
           }
 
+          function extractBalanceUsd() {
+            try {
+              var nodes = document.querySelectorAll('a, button, span, div');
+              for (var bi = 0; bi < nodes.length && bi < 180; bi++) {
+                var n = nodes[bi];
+                if (n.children && n.children.length > 1) continue;
+                var r = n.getBoundingClientRect();
+                if (r.top < 0 || r.top > 150 || r.width < 24 || r.height < 12) continue;
+                var txt = (n.innerText || '').trim();
+                if (/^\$\d{1,5}(?:[.,]\d{1,4})?$/.test(txt)) {
+                  var v = parseFloat(txt.replace('$', '').replace(',', '.'));
+                  if (!isNaN(v) && v >= 0 && v < 100000) return v;
+                }
+              }
+            } catch (e) {}
+            return -1;
+          }
+
           function emit(evt, extra) {
             var payload = Object.assign({
               event: evt,
@@ -444,6 +479,7 @@ object BrowserTaskEngine {
               phase: '$phaseName',
               url: url,
               title: title,
+              balanceUsd: extractBalanceUsd(),
               bodySample: sample.slice(0, 900)
             }, extra || {});
             window.PrTurboBridge.onDomEvent(JSON.stringify(payload));
@@ -578,7 +614,7 @@ object BrowserTaskEngine {
           var activeModal = findActiveModal();
           var searchScope = activeModal || document;
           var modalText = activeModal ? clean(activeModal.innerText || '').toLowerCase() : '';
-          var modalHandle = activeModal ? extractHandle(modalText) : '';
+          var modalHandle = activeModal ? (extractTargetHandleFromModal(activeModal, modalText) || extractHandle(modalText)) : '';
 
           // Helper to get visible clickable items inside chosen scope
           function getClickables(root) {
@@ -663,6 +699,57 @@ object BrowserTaskEngine {
               clickWithLock(keepBtn, 320);
               emit('modal_cta_clicked', { label: labelOf(keepBtn), handle: modalHandle });
               return;
+            }
+
+            // 2a-0b. Unsupported task modal (Commentaire, Republication, Story, Partage, or Like when Follow-only!)
+            var isCommentModal = modalText.indexOf('commentaire sur instagram') >= 0 ||
+              modalText.indexOf('copiez le commentaire') >= 0 ||
+              modalText.indexOf('plus aucun texte de commentaire') >= 0 ||
+              modalText.indexOf('tous les commentaires de cette tâche') >= 0 ||
+              modalText.indexOf('collez le commentaire') >= 0;
+            var isUnsupportedModal = ($skipCommentsJs && isCommentModal) ||
+              ($followOnlyJs && (
+                isCommentModal ||
+                modalText.indexOf('j\'aime sur instagram') >= 0 ||
+                modalText.indexOf('like sur instagram') >= 0 ||
+                modalText.indexOf('republication') >= 0 ||
+                modalText.indexOf('story sur instagram') >= 0 ||
+                modalText.indexOf('partage sur instagram') >= 0 ||
+                modalText.indexOf('enregistrement sur instagram') >= 0 ||
+                modalText.indexOf('ajoutez une capture d\'écran') >= 0 ||
+                modalText.indexOf('ajoutez une capture d\'ecran') >= 0
+              ));
+            if (isUnsupportedModal) {
+              var skipNextBtn = clickables.find(function(el) {
+                var t = textOf(el);
+                return !isForbiddenDangerBtn(t) && t.indexOf('mes tâches') < 0 && t.indexOf('mes taches') < 0 &&
+                  nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
+              });
+              if (skipNextBtn) {
+                clickWithLock(skipNextBtn, 300);
+                emit('clicked_next', { label: labelOf(skipNextBtn), handle: modalHandle });
+                return;
+              }
+              var skipCancelBtn = clickables.find(function(el) {
+                var t = textOf(el);
+                return !isForbiddenDangerBtn(t) && cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; }) && t.length <= 28;
+              });
+              if (skipCancelBtn) {
+                clickWithLock(skipCancelBtn, 340);
+                emit('modal_closed_error', { handle: modalHandle, label: 'Tâche non supportée annulée' });
+                return;
+              }
+              var skipCloseX = clickables.find(function(el) {
+                var rawT = clean(el.innerText || el.textContent || '');
+                var al = clean(el.getAttribute('aria-label') || '').toLowerCase();
+                var r = el.getBoundingClientRect();
+                return (rawT === '×' || rawT === 'x' || rawT === '✕' || al === 'close' || al === 'fermer') && r.width <= 64 && r.height <= 64;
+              });
+              if (skipCloseX) {
+                clickWithLock(skipCloseX, 340);
+                emit('modal_closed_error', { handle: modalHandle, label: 'Modale non supportée fermée' });
+                return;
+              }
             }
 
             // 2a-1. If we must cancel a stuck/failed/timed-out task so PR Social unblocks new tasks!
@@ -862,18 +949,29 @@ object BrowserTaskEngine {
               }
 
               // 2c-fallback. Click PR Social's "www.instagram.com... ↗" link box even if rendered without <a href> (captured via window.open hook)
-              var igLinkBox = Array.prototype.slice.call(activeModal.querySelectorAll('button, [role="button"], div')).find(function(el) {
+              var igLinkCandidates = Array.prototype.slice.call(activeModal.querySelectorAll('a, button, [role="button"], span, div')).filter(function(el) {
                 if (!isVisible(el) || isDisabledBtn(el)) return false;
                 var r = el.getBoundingClientRect();
-                if (r.height < 28 || r.height > 78 || r.width < 120) return false;
+                if (r.height < 20 || r.height > 82 || r.width < 100) return false;
                 var t = textOf(el);
-                if (t.length < 10 || t.length > 64) return false;
+                if (t.length < 10 || t.length > 68) return false;
                 if (t.indexOf('copier') >= 0 || t.indexOf('copy') >= 0 || isForbiddenDangerBtn(t)) return false;
                 return t.indexOf('www.instagram.com') >= 0 || t.indexOf('instagram.com/') >= 0;
               });
-              if (igLinkBox && (!modalHandle || !isSkippedSig(modalHandle))) {
+              if (igLinkCandidates.length > 0 && (!modalHandle || !isSkippedSig(modalHandle))) {
+                // Prefer the deepest/most specific clickable element so onClick actually fires!
+                igLinkCandidates.sort(function(a, b) {
+                  var areaA = a.getBoundingClientRect().width * a.getBoundingClientRect().height;
+                  var areaB = b.getBoundingClientRect().width * b.getBoundingClientRect().height;
+                  return areaA - areaB;
+                });
+                var igLinkBox = igLinkCandidates[0];
                 clickWithLock(igLinkBox, 480);
-                emit('modal_cta_clicked', { label: labelOf(igLinkBox) || 'Lien Instagram', handle: modalHandle });
+                emit('modal_cta_clicked', {
+                  label: labelOf(igLinkBox) || 'Lien Instagram',
+                  handle: modalHandle,
+                  isIgLinkClick: true
+                });
                 return;
               }
 
@@ -951,6 +1049,36 @@ object BrowserTaskEngine {
             }
             emit('scan_idle', { blockedCount: 0, clickableCount: clickables.length });
             return;
+          }
+
+          // 3b. ALWAYS check PR Social "Tâche en cours" -> "Continuer" banner even if scrolled slightly off top or in NEXT_TASK!
+          if (!$allowCancelJs && !activeModal) {
+            var allResumeBtns = Array.prototype.slice.call(document.querySelectorAll('button, a, [role="button"]')).filter(function(el) {
+              if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+              var st = window.getComputedStyle(el);
+              if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity || '1') <= 0.08) return false;
+              var r = el.getBoundingClientRect();
+              if (r.width < 40 || r.height < 22) return false;
+              var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
+              var t = textOf(el);
+              return rawT === 'continuer' || t === 'continuer' || t.indexOf('continuer') === 0 || rawT === 'reprendre' || t.indexOf('ouvrir l\'autre tâche') >= 0;
+            });
+            var validBannerContinue = allResumeBtns.find(function(el) {
+              var ctx = cardTextOf(el).toLowerCase();
+              return !nonIg.some(function(nw) { return ctx.indexOf(nw) >= 0; });
+            });
+            if (validBannerContinue) {
+              var rCtx = cardTextOf(validBannerContinue);
+              var rHandle = extractHandle(rCtx);
+              clickWithLock(validBannerContinue, 650);
+              emit('opening_task', {
+                actionType: isLikeContext(rCtx, '') ? 'LIKE' : 'FOLLOW',
+                label: 'Continuer tâche en cours',
+                handle: rHandle,
+                cardSample: rCtx.slice(0, 120)
+              });
+              return;
+            }
           }
 
           if ($allowClickVerify) {
@@ -1082,7 +1210,26 @@ object BrowserTaskEngine {
                 blockedFound++;
                 continue;
               }
-              if ($skipCommentsJs && (card.indexOf('commentaire') >= 0 || card.indexOf('commenter') >= 0)) {
+              if ($skipCommentsJs && (card.indexOf('commentaire') >= 0 || card.indexOf('commenter') >= 0 || card.indexOf('capture') >= 0)) {
+                continue;
+              }
+              if ($followOnlyJs && (
+                card.indexOf('commentaire') >= 0 ||
+                card.indexOf('commenter') >= 0 ||
+                card.indexOf('republication') >= 0 ||
+                card.indexOf('partage') >= 0 ||
+                card.indexOf('story') >= 0 ||
+                card.indexOf('enregistrement') >= 0 ||
+                card.indexOf('capture') >= 0 ||
+                card.indexOf('j\'aime') >= 0 ||
+                card.indexOf('like') >= 0
+              )) {
+                continue;
+              }
+              if ($followOnlyJs && '$siteKey' === 'PR_SOCIAL' && !igHref &&
+                  card.indexOf('abonnement sur instagram') < 0 &&
+                  card.indexOf('s\'abonner sur instagram') < 0 &&
+                  card.indexOf('suivre sur instagram') < 0) {
                 continue;
               }
               var isIgCard = igHref || igWords.some(function(iw) { return card.indexOf(iw) >= 0; }) || (lowerUrl.indexOf('net=instagram') >= 0);

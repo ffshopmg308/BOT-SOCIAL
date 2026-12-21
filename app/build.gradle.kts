@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -49,6 +50,25 @@ android {
     }
     buildConfigField("boolean", "BETA_DISCLAIMER_ENABLED", betaDisclaimerEnabled.toString())
     buildConfigField("String", "BETA_BUILD_TAG", "\"$betaSuffix\"")
+    val envProps = Properties().apply {
+      val envFile = rootProject.file(".env")
+      if (envFile.exists()) {
+        envFile.inputStream().use { load(it) }
+      }
+    }
+    fun resolveSecret(key: String): String {
+      val raw = (envProps.getProperty(key)
+        ?: project.findProperty(key) as? String
+        ?: System.getenv(key)
+        ?: "")
+        .trim()
+        .removeSurrounding("\"")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+      return "\"$raw\""
+    }
+    buildConfigField("String", "SUPABASE_URL", resolveSecret("SUPABASE_URL"))
+    buildConfigField("String", "SUPABASE_ANON_KEY", resolveSecret("SUPABASE_ANON_KEY"))
     manifestPlaceholders["appLabel"] = "PR-Turbo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -118,6 +138,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("SUPABASE_URL")
+  ignoreList.add("SUPABASE_ANON_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

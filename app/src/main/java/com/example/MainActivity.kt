@@ -16,15 +16,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.AutomationConfig
+import com.example.licensing.LicenseManager
+import com.example.ui.LicenseGateScreen
 import com.example.ui.MainViewModel
 import com.example.ui.PrBotSplashOverlay
 import com.example.ui.TaskPilotDashboard
 import com.example.ui.theme.TaskPilotTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -38,7 +42,14 @@ class MainActivity : ComponentActivity() {
     )
     setContent {
       val state by viewModel.state.collectAsStateWithLifecycle()
+      val licenseState by LicenseManager.state.collectAsStateWithLifecycle()
+      val scope = rememberCoroutineScope()
       val keepAwake = state.isRunning && !state.isPaused && state.keepScreenOn
+
+      LaunchedEffect(Unit) {
+        LicenseManager.initAndVerify(applicationContext)
+      }
+
       LaunchedEffect(keepAwake) {
         if (keepAwake) {
           window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -46,13 +57,37 @@ class MainActivity : ComponentActivity() {
           window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
       }
+      LaunchedEffect(licenseState.isEnabled, licenseState.isActivated, licenseState.isConfigured) {
+        if (licenseState.isConfigured && (!licenseState.isEnabled || !licenseState.isActivated) && state.isRunning) {
+          com.example.automation.AutomationCoordinator.stopAutomation("Bot désactivé à distance par l'administrateur")
+        }
+      }
+
       TaskPilotTheme(darkTheme = false) {
         var showSplash by rememberSaveable { mutableStateOf(true) }
         Box(modifier = Modifier.fillMaxSize()) {
-          TaskPilotDashboard(
-            viewModel = viewModel,
-            onRequestPipMode = { enterFloatingPip() },
-          )
+          if (!licenseState.isInitialized || !licenseState.requiresGate) {
+            TaskPilotDashboard(
+              viewModel = viewModel,
+              onRequestPipMode = { enterFloatingPip() },
+            )
+          } else {
+            LicenseGateScreen(
+              licenseState = licenseState,
+              onRetryOnline = {
+                scope.launch {
+                  LicenseManager.verifyOnline(
+                    follows = state.followsDone,
+                    likes = state.likesDone,
+                    totalTasks = state.totalCompletedTasks,
+                    earningsUsd = state.reportedEarningsUsd,
+                    initialCheck = true,
+                  )
+                }
+              },
+              onContinuePreview = { LicenseManager.acceptPreviewWithoutSupabase() },
+            )
+          }
           PrBotSplashOverlay(
             visible = showSplash,
             betaNoticeEnabled = AutomationConfig.IS_BETA_RELEASE,
