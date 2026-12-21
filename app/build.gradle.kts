@@ -57,9 +57,9 @@ android {
       }
     }
     fun resolveSecret(key: String): String {
-      val raw = (envProps.getProperty(key)
-        ?: project.findProperty(key) as? String
-        ?: System.getenv(key)
+      val raw = (envProps.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty(key) as? String)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(key)?.takeIf { it.isNotBlank() }
         ?: "")
         .trim()
         .removeSurrounding("\"")

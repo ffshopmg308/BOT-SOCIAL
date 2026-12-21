@@ -67,7 +67,6 @@ import kotlinx.coroutines.launch
 fun LicenseGateScreen(
   licenseState: LicenseState,
   onRetryOnline: () -> Unit,
-  onContinuePreview: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
   var codeInput by rememberSaveable { mutableStateOf("") }
@@ -156,24 +155,19 @@ fun LicenseGateScreen(
                 )
               }
               Text(
-                text = "Renseigne SUPABASE_URL et SUPABASE_ANON_KEY dans les Secrets AI Studio (ou .env) avant de compiler l'APK final afin d'activer les codes à 12 caractères et le contrôle à distance.",
+                text = "Accès bloqué : cette version n'est pas connectée au serveur de licences (SUPABASE_URL / SUPABASE_ANON_KEY manquants). Ajoute-les dans les Secrets GitHub Actions et compile un nouvel APK.",
                 color = Color(0xFFCBD5E1),
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 textAlign = TextAlign.Center,
               )
-              Button(
-                onClick = onContinuePreview,
-                colors = ButtonDefaults.buttonColors(containerColor = PrCyan, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(50.dp)
-                  .minimumInteractiveComponentSize()
-                  .testTag("license_preview_continue_button"),
-              ) {
-                Text("Ouvrir en aperçu local", fontWeight = FontWeight.Bold)
-              }
+              Text(
+                text = "Sans code d'activation valide, le bot ne peut pas s'ouvrir.",
+                color = Color(0xFFFCA5A5),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+              )
             }
 
             licenseState.isActivated && !licenseState.isEnabled -> {
@@ -352,7 +346,7 @@ fun LicenseGateScreen(
       }
 
       Text(
-        text = "PR-Turbo • ${AutomationConfig.appDisplayTitle()}",
+        text = AutomationConfig.appDisplayTitle(),
         color = Color(0xFF64748B),
         fontSize = 11.sp,
       )

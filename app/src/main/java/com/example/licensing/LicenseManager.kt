@@ -30,23 +30,16 @@ data class LicenseState(
   val isActivated: Boolean = false,
   val isEnabled: Boolean = true,
   val isOfflineLocked: Boolean = false,
-  val previewBypassAccepted: Boolean = false,
   val botPseudo: String = "",
   val activationCodeMasked: String = "",
   val errorMessage: String? = null,
   val lockMessage: String? = null,
 ) {
   val requiresGate: Boolean
-    get() = when {
-      !isConfigured -> !previewBypassAccepted
-      !isActivated -> true
-      !isEnabled -> true
-      isOfflineLocked -> true
-      else -> false
-    }
+    get() = !(isConfigured && isActivated && isEnabled && !isOfflineLocked)
 
   val canRunBot: Boolean
-    get() = !isConfigured || (isActivated && isEnabled && !isOfflineLocked)
+    get() = isConfigured && isActivated && isEnabled && !isOfflineLocked
 }
 
 sealed class ActivateResult {
@@ -185,12 +178,6 @@ object LicenseManager {
 
     if (configured && activated && cachedToken.isNotBlank()) {
       verifyOnline(follows = 0, likes = 0, totalTasks = 0, earningsUsd = 0.0, initialCheck = true)
-    }
-  }
-
-  fun acceptPreviewWithoutSupabase() {
-    if (!isSupabaseConfigured()) {
-      _state.update { it.copy(previewBypassAccepted = true, errorMessage = null) }
     }
   }
 

@@ -50,4 +50,27 @@ class LicenseManagerTest {
     val unauthHb = LicenseManager.parseHeartbeatResponse("""{"ok":false,"code":"UNAUTHORIZED","message":"Invalide"}""")
     assertTrue(unauthHb is HeartbeatResult.Unauthorized)
   }
+
+  @Test
+  fun strictlyLocksBotWithoutValidActiveLicense() {
+    val unconfigured = com.example.licensing.LicenseState(isConfigured = false, isActivated = false, isEnabled = true)
+    assertTrue(unconfigured.requiresGate)
+    assertFalse(unconfigured.canRunBot)
+
+    val unactivated = com.example.licensing.LicenseState(isConfigured = true, isActivated = false, isEnabled = true)
+    assertTrue(unactivated.requiresGate)
+    assertFalse(unactivated.canRunBot)
+
+    val disabled = com.example.licensing.LicenseState(isConfigured = true, isActivated = true, isEnabled = false)
+    assertTrue(disabled.requiresGate)
+    assertFalse(disabled.canRunBot)
+
+    val offline = com.example.licensing.LicenseState(isConfigured = true, isActivated = true, isEnabled = true, isOfflineLocked = true)
+    assertTrue(offline.requiresGate)
+    assertFalse(offline.canRunBot)
+
+    val valid = com.example.licensing.LicenseState(isConfigured = true, isActivated = true, isEnabled = true, isOfflineLocked = false)
+    assertFalse(valid.requiresGate)
+    assertTrue(valid.canRunBot)
+  }
 }

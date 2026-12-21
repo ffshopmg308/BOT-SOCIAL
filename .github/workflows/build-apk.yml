@@ -153,12 +153,19 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          echo "Check secrets -> SUPABASE_URL len=${#SUPABASE_URL}, SUPABASE_ANON_KEY len=${#SUPABASE_ANON_KEY}"
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL ou SUPABASE_ANON_KEY est vide dans GitHub Secrets (Settings -> Secrets and variables -> Actions) !"
+            exit 1
+          fi
           chmod +x gradlew
           ./gradlew assembleRelease \
             -PAPP_VERSION_NAME="0.0.1" \
             -PBETA_SUFFIX="${BETA_TAG}" \
             -PAPP_VERSION_CODE="${BETA_NUM}" \
             -PBETA_DISCLAIMER_ENABLED=true \
+            -PSUPABASE_URL="${SUPABASE_URL}" \
+            -PSUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
