@@ -143,6 +143,9 @@ object AutomationCoordinator {
   private var igConfirmedDoneForCurrentTask = false
   private val dataBlockedCounter = java.util.concurrent.atomic.AtomicInteger(0)
   private var lastPersistedBalanceUsd = -1.0
+  private var lastLoggedBalanceUsd = -1.0
+  private var currentTaskRewardUsd = 0.0
+  private var currentTaskRewardCounted = false
 
   /**
    * Optional real-bitmap pixel probe registered by BrowserScreen on the Instagram WebView.
@@ -204,9 +207,11 @@ object AutomationCoordinator {
             errorsCount = saved.errorsCount,
             lastDonationPopupAtMs = saved.lastDonationPopupAtMs,
             liveBalanceUsd = saved.liveBalanceUsd,
+            verifiedRewardsUsd = saved.verifiedRewardsUsd,
           )
         }
         lastPersistedBalanceUsd = saved.liveBalanceUsd
+        lastLoggedBalanceUsd = saved.liveBalanceUsd
         val nextOpens = saved.appOpenCount + 1
         repo.incrementAppOpenCount(nextOpens)
         val now = System.currentTimeMillis()
@@ -918,6 +923,15 @@ object AutomationCoordinator {
             )
             return@runCatching
           }
+          val headerHandle = obj.optString("headerHandle", "").removePrefix("@").trim().lowercase()
+          if (headerHandle.isNotBlank() && headerHandle != expectedHandle) {
+            logDomThrottled(
+              LogLevel.WARNING,
+              "Événement IG ignoré : profil affiché @$headerHandle ≠ @$expectedHandle",
+              category = LogCategory.ANTI_BOT,
+            )
+            return@runCatching
+          }
         }
       }
 
@@ -987,7 +1001,7 @@ object AutomationCoordinator {
           // - After clicking Follow: wait >= 900ms so Instagram finishes processing the mutation!
           // - Without clicking Follow: require 2 consecutive confirmations spaced >= 600ms apart!
           if (igWebClickedForCurrentTask) {
-            if (nowMs - igClickedAtMs < 900L) {
+            if (nowMs - igClickedAtMs < 1_000L) {
               _state.update { it.copy(hudTelemetry = "Confirmation de l'abonnement…") }
               return@runCatching
             }
@@ -1081,12 +1095,12 @@ object AutomationCoordinator {
               },
             )
           }
-          if (igStillBlueChecks >= 2 && igFollowAttempts < 4) {
+          if (igStillBlueChecks >= 2 && igFollowAttempts < 2) {
             igStillBlueChecks = 0
             igWebClickedForCurrentTask = false
             log(
               LogLevel.INFO,
-              "Bouton encore actif ($bgState) — nouvel essai clic (${igFollowAttempts + 1}/4)",
+              "Bouton profil encore actif ('${label.ifBlank { bgState }}') — nouvel essai clic (${igFollowAttempts + 1}/2)",
               details = task.handle.ifBlank { task.url },
               category = LogCategory.WEB,
             )
@@ -1144,6 +1158,21 @@ object AutomationCoordinator {
           lastPersistedBalanceUsd = scrapedBalance
           scope.launch { runCatching { repository?.saveLiveBalanceUsd(scrapedBalance) } }
         }
+        if (kotlin.math.abs(scrapedBalance - lastLoggedBalanceUsd) >= 0.0001) {
+          lastLoggedBalanceUsd = scrapedBalance
+          log(
+            LogLevel.INFO,
+            String.format("Solde PR Social détecté : $%.4f", scrapedBalance),
+            category = LogCategory.WEB,
+          )
+        }
+      }
+
+      val scrapedReward = obj.optDouble("rewardUsd", -1.0)
+      if (!scrapedReward.isNaN() && scrapedReward > 0.0 && scrapedReward < 5.0 &&
+        event in setOf("opening_task", "modal_cta_clicked", "ig_task_found", "clicked_verify", "verify_confirmed")
+      ) {
+        currentTaskRewardUsd = scrapedReward
       }
 
       val pageAlert = BrowserTaskEngine.detectPageAlert(url, title, bodySample)
@@ -1210,8 +1239,13 @@ object AutomationCoordinator {
           verifyWaitingTicks = 0
           val isIgLinkClick = obj.optBoolean("isIgLinkClick", false)
           if (isIgLinkClick && handle.isNotBlank() && !handle.contains("..")) {
-            igLinkClickPendingHandle = handle.removePrefix("@").trim()
-            igLinkClickFallbackTicks = 0
+            val cleanPending = handle.removePrefix("@").trim()
+            if (igLinkClickPendingHandle == cleanPending) {
+              if (tryTriggerIgLinkFallback()) return@runCatching
+            } else {
+              igLinkClickPendingHandle = cleanPending
+              igLinkClickFallbackTicks = 0
+            }
           }
           val info = if (handle.isNotBlank()) "$handle • $label" else label
           logDomThrottled(LogLevel.INFO, "Action modale : $info", category = LogCategory.DOM)
@@ -1284,6 +1318,14 @@ object AutomationCoordinator {
           verifyAttemptsForCurrentTask = 0
           modalWaitingTicks = 0
           if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
+          // Accumulate the exact reward printed by PR Social ONCE per confirmed task
+          val rewardToAdd = if (!currentTaskRewardCounted && currentTaskRewardUsd > 0.0) currentTaskRewardUsd else 0.0
+          if (rewardToAdd > 0.0) {
+            currentTaskRewardCounted = true
+            val nextVerified = _state.value.verifiedRewardsUsd + rewardToAdd
+            _state.update { it.copy(verifiedRewardsUsd = nextVerified) }
+            scope.launch { runCatching { repository?.saveVerifiedRewardsUsd(nextVerified) } }
+          }
           val cur = _state.value
           if (cur.cycleBreakEnabled && cur.tasksInCurrentCycle >= cur.cycleMaxTasks) {
             log(
@@ -1351,20 +1393,7 @@ object AutomationCoordinator {
         }
 
         "modal_waiting" -> {
-          if (igLinkClickPendingHandle.isNotBlank() && _state.value.pendingTask == null && _state.value.phase == AutomationPhase.SCANNING_BROWSER) {
-            igLinkClickFallbackTicks++
-            if (igLinkClickFallbackTicks >= 2) {
-              val fallbackHandle = igLinkClickPendingHandle
-              igLinkClickPendingHandle = ""
-              igLinkClickFallbackTicks = 0
-              val fallbackUrl = "https://www.instagram.com/$fallbackHandle/"
-              if (!isTargetRecentlySkipped(fallbackUrl, "@$fallbackHandle")) {
-                log(LogLevel.INFO, "Lien IG bloqué → ouverture directe de @$fallbackHandle", details = fallbackUrl, category = LogCategory.WEB)
-                launchInstagramTask(fallbackUrl, IgActionType.FOLLOW, label = "Ouverture directe", handle = "@$fallbackHandle")
-                return@runCatching
-              }
-            }
-          }
+          if (tryTriggerIgLinkFallback()) return@runCatching
           if (waitingForVerifyOutcome) {
             verifyConfirmWaitTicks++
             if (verifyConfirmWaitTicks >= 6) {
@@ -1416,6 +1445,7 @@ object AutomationCoordinator {
           shouldCancelCurrentModal = false
           allowClickReverifyNow = false
           waitingForVerifyOutcome = true
+          currentTaskRewardCounted = false
           if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
           log(
             LogLevel.SUCCESS,
@@ -1483,6 +1513,7 @@ object AutomationCoordinator {
         }
 
         "scan_heartbeat" -> {
+          if (tryTriggerIgLinkFallback()) return@runCatching
           if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
             verifyAttemptsForCurrentTask++
             if (verifyAttemptsForCurrentTask >= 8) {
@@ -1502,6 +1533,22 @@ object AutomationCoordinator {
       CrashLogStore.recordThrowable("DOM_JSON_PARSE", err)
       log(LogLevel.ERROR, "Erreur lecture événement DOM", details = err.message, category = LogCategory.DOM)
     }
+  }
+
+  private fun tryTriggerIgLinkFallback(): Boolean {
+    if (igLinkClickPendingHandle.isBlank() || _state.value.pendingTask != null || _state.value.phase != AutomationPhase.SCANNING_BROWSER) {
+      return false
+    }
+    igLinkClickFallbackTicks++
+    if (igLinkClickFallbackTicks < 2) return false
+    val fallbackHandle = igLinkClickPendingHandle
+    igLinkClickPendingHandle = ""
+    igLinkClickFallbackTicks = 0
+    val fallbackUrl = "https://www.instagram.com/$fallbackHandle/"
+    if (isTargetRecentlySkipped(fallbackUrl, "@$fallbackHandle")) return false
+    log(LogLevel.INFO, "Lien IG bloqué → ouverture directe de @$fallbackHandle", details = fallbackUrl, category = LogCategory.WEB)
+    launchInstagramTask(fallbackUrl, IgActionType.FOLLOW, label = "Ouverture directe", handle = "@$fallbackHandle")
+    return true
   }
 
   private fun logDomThrottled(
@@ -1612,6 +1659,7 @@ object AutomationCoordinator {
     igStillBlueChecks = 0
     igFollowAttempts = 0
     igConfirmedDoneForCurrentTask = false
+    currentTaskRewardCounted = false
 
     val useWeb = s.useEmbeddedInstagram
     val task = PendingIgTask(
@@ -1676,13 +1724,18 @@ object AutomationCoordinator {
             details = currentTask.url,
             category = LogCategory.ANTI_BOT,
           )
+          val pauseMsg = if (igFollowAttempts >= 2) {
+            "Instagram n'a pas enregistré l'abonnement après 2 clics — vérifie ici puis Play"
+          } else {
+            "Non suivi/non confirmé sur IG — vérifie ici puis Play"
+          }
           _state.update {
             it.copy(
               isPaused = true,
               browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.INSTAGRAM,
               phase = AutomationPhase.WAITING_FOR_USER,
               activeAlert = PageAlertType.NONE,
-              hudTelemetry = "Non suivi/non confirmé sur IG — vérifie ici puis Play",
+              hudTelemetry = pauseMsg,
             )
           }
           syncKeepAlive()
@@ -1698,7 +1751,7 @@ object AutomationCoordinator {
     igWebLoopJob?.cancel()
     igWebLoopJob = scope.launch {
       // Reliability floor: give Instagram Web React SPA time to navigate & commit the new profile!
-      val initialWait = _state.value.timings.igLoadWaitMs.coerceAtLeast(900L)
+      val initialWait = _state.value.timings.igLoadWaitMs.coerceAtLeast(1_000L)
       delay(PrTurboSpeedEngine.applyJitter(initialWait, _state.value.timings.jitterPercent))
       while (_state.value.isRunning && !_state.value.isPaused) {
         val current = _state.value.pendingTask
@@ -1707,8 +1760,8 @@ object AutomationCoordinator {
           emitImmediateInstagramScan(task.actionType, verifyOnly = igWebClickedForCurrentTask)
         }
         val basePoll =
-          if (igWebClickedForCurrentTask) _state.value.timings.igVerifyDelayMs.coerceAtLeast(1_000L)
-          else _state.value.timings.igPollIntervalMs.coerceAtLeast(450L)
+          if (igWebClickedForCurrentTask) _state.value.timings.igVerifyDelayMs.coerceAtLeast(1_400L)
+          else _state.value.timings.igPollIntervalMs.coerceAtLeast(550L)
         val pollMs = PrTurboSpeedEngine.applyJitter(basePoll, _state.value.timings.jitterPercent)
         delay(pollMs)
       }
@@ -2004,7 +2057,8 @@ object AutomationCoordinator {
             else -> Unit
           }
         }
-        delay(PrTurboSpeedEngine.applyJitter(s.timings.domScanIntervalMs, s.timings.jitterPercent))
+        val safeScanInterval = s.timings.domScanIntervalMs.coerceAtLeast(350L)
+        delay(PrTurboSpeedEngine.applyJitter(safeScanInterval, s.timings.jitterPercent))
       }
     }
   }
@@ -2083,6 +2137,9 @@ object AutomationCoordinator {
     completedTimestampsMs.clear()
     synchronized(skippedHandlesUntilMs) { skippedHandlesUntilMs.clear() }
     lastPersistedBalanceUsd = -1.0
+    lastLoggedBalanceUsd = -1.0
+    currentTaskRewardUsd = 0.0
+    currentTaskRewardCounted = false
     dataBlockedCounter.set(0)
     _state.update {
       it.copy(
@@ -2096,12 +2153,14 @@ object AutomationCoordinator {
         tasksInCurrentCycle = 0,
         dataRequestsBlockedCount = 0,
         liveBalanceUsd = -1.0,
+        verifiedRewardsUsd = 0.0,
       )
     }
     scope.launch {
       runCatching {
         repository?.resetStats()
         repository?.saveLiveBalanceUsd(-1.0)
+        repository?.saveVerifiedRewardsUsd(0.0)
       }
     }
     log(LogLevel.INFO, "Compteurs réinitialisés", category = LogCategory.SYSTEM)

@@ -163,8 +163,14 @@ class BrowserTaskEngineTest {
     val popupHook = BrowserTaskEngine.buildInstantPopupHookScript()
     assertTrue(popupHook.contains("onInstagramUrl"))
     assertTrue(script.contains("extractBalanceUsd(safeModal)"))
-    assertTrue(script.contains("activeModalEl.contains(n)"))
+    assertTrue(script.contains("activeModalEl.contains(el)"))
+    assertTrue(script.contains("parseUsdAmount"))
+    assertTrue(script.contains("walletLinks"))
+    assertTrue(script.contains("extractModalRewardUsd"))
+    assertTrue(script.contains("rewardUsd: rw"))
     assertTrue(script.contains("rawModalHtml"))
+    assertTrue(script.contains("www.instagram.c"))
+    assertTrue(script.contains("pt.indexOf('en cours') >= 0"))
     assertTrue(script.contains("closest('a[href], button, [role=\"button\"]')"))
   }
 }

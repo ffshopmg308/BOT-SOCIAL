@@ -454,32 +454,77 @@ object BrowserTaskEngine {
             el.click();
           }
 
+          function parseUsdAmount(raw) {
+            var s = clean(raw || '');
+            if (!s || s.length > 36) return -1;
+            // Require explicit currency indicator ($ / USD / €) so random numbers are never mistaken for balance
+            if (!/(\$|usd|€)/i.test(s)) return -1;
+            var m = s.match(/(?:\$|usd\s*|€\s*)(\d{1,5}(?:[.,]\d{1,6})?)/i) ||
+              s.match(/(\d{1,5}(?:[.,]\d{1,6})?)\s*(?:\$|usd|€)/i);
+            if (!m) return -1;
+            var v = parseFloat(m[1].replace(',', '.'));
+            return (!isNaN(v) && v >= 0 && v < 100000) ? v : -1;
+          }
+
+          function isInsideTaskOrModalCard(el, activeModalEl) {
+            if (activeModalEl && activeModalEl.contains(el)) return true;
+            var p = el;
+            for (var ci = 0; ci < 4 && p; ci++) {
+              var ctx = clean(p.innerText || '').toLowerCase();
+              if (ctx.length <= 280 && (
+                  ctx.indexOf('places') >= 0 ||
+                  ctx.indexOf('récompense') >= 0 ||
+                  ctx.indexOf('recompense') >= 0 ||
+                  ctx.indexOf('abonnement sur') >= 0 ||
+                  ctx.indexOf('j\'aime sur') >= 0 ||
+                  ctx.indexOf('commentaire') >= 0 ||
+                  ctx.indexOf('commencer') >= 0
+              )) {
+                return true;
+              }
+              p = p.parentElement;
+            }
+            return false;
+          }
+
           function extractBalanceUsd(activeModalEl) {
             try {
-              var headerRoot = document.querySelector('header, nav') || document;
-              var nodes = headerRoot.querySelectorAll('a, button, span, div');
-              for (var bi = 0; bi < nodes.length && bi < 140; bi++) {
-                var n = nodes[bi];
-                if (activeModalEl && activeModalEl.contains(n)) continue;
-                if (n.children && n.children.length > 1) continue;
-                var r = n.getBoundingClientRect();
-                if (r.top < 0 || r.top > 96 || r.width < 24 || r.height < 12) continue;
-                var txt = (n.innerText || '').trim();
-                if (!/^\$\d{1,5}(?:[.,]\d{1,4})?$/.test(txt)) continue;
-                // Exclude task reward pills inside task rows/cards
-                var ctx = '';
-                var p = n.parentElement;
-                for (var ci = 0; ci < 3 && p; ci++) {
-                  ctx += ' ' + clean(p.innerText || '').toLowerCase();
-                  p = p.parentElement;
-                }
-                if (ctx.indexOf('places') >= 0 || ctx.indexOf('récompense') >= 0 || ctx.indexOf('recompense') >= 0 ||
-                    ctx.indexOf('abonnement sur') >= 0 || ctx.indexOf('j\'aime sur') >= 0 || ctx.indexOf('commentaire') >= 0) {
-                  continue;
-                }
-                var v = parseFloat(txt.replace('$', '').replace(',', '.'));
-                if (!isNaN(v) && v >= 0 && v < 100000) return v;
+              // 1. Priority: explicit wallet / balance link anywhere outside the active modal
+              var walletLinks = document.querySelectorAll('a[href*="/wallet"], a[href*="/balance"], a[href*="/portefeuille"], a[href*="/earnings"], a[href*="/funds"], a[href*="/retrait"]');
+              for (var wi = 0; wi < walletLinks.length; wi++) {
+                var wl = walletLinks[wi];
+                if (activeModalEl && activeModalEl.contains(wl)) continue;
+                var wv = parseUsdAmount(wl.innerText || wl.textContent || '');
+                if (wv >= 0) return wv;
               }
+
+              // 2. Fallback: visible top header / sticky bar (<= 120px from top), ignoring modals & task rows
+              var nodes = document.querySelectorAll('header a, header button, header span, header div, a, button, span, div');
+              for (var bi = 0; bi < nodes.length && bi < 240; bi++) {
+                var n = nodes[bi];
+                if (n.children && n.children.length > 2) continue;
+                var r = n.getBoundingClientRect();
+                if (r.top < 0 || r.top > 120 || r.width < 18 || r.height < 10 || r.height > 64) continue;
+                if (isInsideTaskOrModalCard(n, activeModalEl)) continue;
+                var txt = clean(n.innerText || n.textContent || '');
+                if (txt.length > 30) continue;
+                var v = parseUsdAmount(txt);
+                if (v >= 0) return v;
+              }
+            } catch (e) {}
+            return -1;
+          }
+
+          function extractModalRewardUsd(modalEl) {
+            if (!modalEl) return -1;
+            try {
+              var mt = clean(modalEl.innerText || '');
+              var rm = mt.match(/r[eé]compense\s*[:\s]*\$?\s*(\d{1,3}(?:[.,]\d{1,6}))/i) ||
+                mt.match(/commencer\s*[·•:\-\s]*\$\s*(\d{1,3}(?:[.,]\d{1,6}))/i) ||
+                mt.match(/\$\s*(\d{1,2}[.,]\d{2,6})/);
+              if (!rm) return -1;
+              var rv = parseFloat(rm[1].replace(',', '.'));
+              return (!isNaN(rv) && rv > 0 && rv < 5) ? rv : -1;
             } catch (e) {}
             return -1;
           }
@@ -487,6 +532,7 @@ object BrowserTaskEngine {
           function emit(evt, extra) {
             var safeModal = (typeof activeModal !== 'undefined') ? activeModal : null;
             var bal = (lowerUrl.indexOf('pr.social') >= 0 && !safeModal) ? extractBalanceUsd(safeModal) : -1;
+            var rw = (safeModal && lowerUrl.indexOf('pr.social') >= 0) ? extractModalRewardUsd(safeModal) : -1;
             var payload = Object.assign({
               event: evt,
               site: '$siteKey',
@@ -494,6 +540,7 @@ object BrowserTaskEngine {
               url: url,
               title: title,
               balanceUsd: bal,
+              rewardUsd: rw,
               bodySample: sample.slice(0, 900)
             }, extra || {});
             window.PrTurboBridge.onDomEvent(JSON.stringify(payload));
@@ -602,7 +649,11 @@ object BrowserTaskEngine {
                 if ((st.position === 'fixed' || st.position === 'absolute') && p.getBoundingClientRect().height > 150) {
                   return p;
                 }
-                if ((pt.indexOf('récompense') >= 0 && pt.indexOf('places restantes') >= 0) || pt.indexOf('en vérification') >= 0 || pt.indexOf('vous avez une autre tâche en cours') >= 0 || pt.indexOf('un peu trop vite') >= 0) {
+                if ((pt.indexOf('récompense') >= 0 && pt.indexOf('places restantes') >= 0) ||
+                    (pt.indexOf('en cours') >= 0 && (pt.indexOf('ouvrez le profil') >= 0 || pt.indexOf('vérifier mon abonnement') >= 0 || pt.indexOf('vérifier mon j\'aime') >= 0)) ||
+                    pt.indexOf('en vérification') >= 0 ||
+                    pt.indexOf('vous avez une autre tâche en cours') >= 0 ||
+                    pt.indexOf('un peu trop vite') >= 0) {
                   return p;
                 }
                 p = p.parentElement;
@@ -980,15 +1031,19 @@ object BrowserTaskEngine {
                 }
               }
 
-              // 2c-fallback. Click PR Social's "www.instagram.com... ↗" link box via its real interactive parent!
+              // 2c-fallback. Click PR Social's "www.instagram.com... ↗" (including truncated "www.instagram.c...") link box via its real interactive parent!
               var igLinkCandidates = Array.prototype.slice.call(activeModal.querySelectorAll('a, button, [role="button"], span, div')).filter(function(el) {
                 if (!isVisible(el) || isDisabledBtn(el)) return false;
                 var r = el.getBoundingClientRect();
                 if (r.height < 20 || r.height > 92 || r.width < 90) return false;
                 var t = textOf(el);
                 if (t.length < 10 || t.length > 80) return false;
-                if (t.indexOf('copier') >= 0 || t.indexOf('copy') >= 0 || isForbiddenDangerBtn(t)) return false;
-                return t.indexOf('www.instagram.com') >= 0 || t.indexOf('instagram.com/') >= 0;
+                if (t.indexOf('copier') >= 0 || t.indexOf('copy') >= 0 || t.indexOf('abonnement sur') >= 0 || t.indexOf('commentaire') >= 0 || t.indexOf('j\'aime sur') >= 0 || isForbiddenDangerBtn(t)) return false;
+                return t.indexOf('www.instagram.com') >= 0 ||
+                  t.indexOf('instagram.com/') >= 0 ||
+                  t.indexOf('www.instagram.c') >= 0 ||
+                  t.indexOf('instagram.c') >= 0 ||
+                  (t.indexOf('instagram') >= 0 && t.indexOf('↗') >= 0);
               });
               if (igLinkCandidates.length > 0 && (!modalHandle || !isSkippedSig(modalHandle))) {
                 igLinkCandidates.sort(function(a, b) {

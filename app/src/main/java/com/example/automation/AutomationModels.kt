@@ -100,6 +100,7 @@ data class AutomationState(
   val lastDonationPopupAtMs: Long = 0L,
   val lastTaskLatencyMs: Long = 0L,
   val liveBalanceUsd: Double = -1.0,
+  val verifiedRewardsUsd: Double = 0.0,
   val hudTelemetry: String = "Connecte-toi sur PR Social et Instagram puis Play",
   val crashReports: List<CrashReport> = emptyList(),
   val logs: List<AutomationLogEntry> = emptyList(),
@@ -108,7 +109,10 @@ data class AutomationState(
     get() = followsDone + likesDone
 
   val reportedEarningsUsd: Double
-    get() = if (liveBalanceUsd >= 0.0) liveBalanceUsd else 0.0
+    get() = maxOf(
+      if (liveBalanceUsd >= 0.0) liveBalanceUsd else 0.0,
+      verifiedRewardsUsd.coerceAtLeast(0.0),
+    )
 
   val timings: PrTurboTimings
     get() = PrTurboSpeedEngine.computeTimings(

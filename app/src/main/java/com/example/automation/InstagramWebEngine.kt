@@ -375,19 +375,93 @@ object InstagramWebEngine {
             return followWords.some(function(w) { return t === w; });
           }
 
+          function isSuggestionHeadingText(raw) {
+            var ht = clean(raw || '');
+            return ht === 'suggestions pour vous' ||
+              ht === 'suggested for you' ||
+              ht === 'comptes similaires' ||
+              ht === 'similar accounts' ||
+              ht === 'découvrir des personnes' ||
+              ht === 'discover people' ||
+              ht.indexOf('suggestions pour vous') === 0 ||
+              ht.indexOf('suggested for you') === 0;
+          }
+
+          function findFirstSuggestionHeadingTop() {
+            var bestTop = Infinity;
+            try {
+              var nodes = document.querySelectorAll('h2, h3, h4, span, div');
+              for (var i = 0; i < nodes.length && i < 280; i++) {
+                var n = nodes[i];
+                if (n.children && n.children.length > 1) continue;
+                var raw = String(n.innerText || n.textContent || '');
+                if (raw.length < 10 || raw.length > 42) continue;
+                if (!isSuggestionHeadingText(raw)) continue;
+                var r = n.getBoundingClientRect();
+                if (r.width >= 60 && r.height >= 12 && r.top > 40 && r.top < bestTop) {
+                  bestTop = r.top;
+                }
+              }
+            } catch (e) {}
+            return bestTop;
+          }
+
+          function hasCardCloseButton(container) {
+            if (!container || !container.querySelectorAll) return false;
+            try {
+              var closeEls = container.querySelectorAll(
+                'button[aria-label*="fermer" i], button[aria-label*="close" i], ' +
+                'button[aria-label*="dismiss" i], button[aria-label*="ignorer" i], ' +
+                'button[aria-label*="retirer" i], svg[aria-label*="fermer" i], ' +
+                'svg[aria-label*="close" i], svg[aria-label*="dismiss" i], ' +
+                'svg[aria-label*="ignorer" i], svg[aria-label*="retirer" i]'
+              );
+              if (closeEls && closeEls.length > 0) return true;
+              var btns = container.querySelectorAll('button, [role="button"]');
+              for (var ci = 0; ci < btns.length && ci < 8; ci++) {
+                var txt = String(btns[ci].innerText || btns[ci].textContent || '').trim();
+                if (txt === '×' || txt === '✕' || txt === '✖') return true;
+              }
+            } catch (e) {}
+            return false;
+          }
+
+          var suggestionHeadingTop = findFirstSuggestionHeadingTop();
+
           function isInsideSuggestedSection(el) {
             if (!el) return false;
             try {
+              // 1. Physical position guard: ANY button at/below "Suggestions pour vous" heading is a suggestion!
+              var elRect = el.getBoundingClientRect();
+              if (suggestionHeadingTop < Infinity && elRect.top >= suggestionHeadingTop - 8) {
+                return true;
+              }
+              // 2. Carousel list guard: suggestion cards live inside <ul>/<li> or [role="listitem"]
+              if (el.closest && el.closest('li, ul, [role="list"], [role="listitem"]')) {
+                return true;
+              }
+              // 3. Ancestor walk: close "×" button inside card OR preceding sibling suggestion header
               var cur = el;
-              for (var si = 0; si < 6 && cur; si++) {
+              for (var si = 0; si < 7 && cur && cur !== document.body; si++) {
+                var tag = String(cur.tagName || '').toLowerCase();
+                if (tag === 'main' || tag === 'header') break;
                 var tid = clean(cur.getAttribute && (cur.getAttribute('data-testid') || '') || '');
                 if (tid.indexOf('suggest') >= 0) return true;
-                var heading = cur.querySelector && cur.querySelector('h2, h3, h4, span');
-                if (heading && si >= 2) {
-                  var ht = clean(heading.innerText || '');
-                  if (ht === 'suggestions pour vous' || ht === 'suggested for you' || ht === 'comptes similaires' || ht === 'similar accounts') {
+                if (si >= 1 && si <= 4) {
+                  var cr = cur.getBoundingClientRect();
+                  // Suggestion cards are compact vertical cards (approx 110–250px wide) with an "×" close button
+                  if (cr.width >= 90 && cr.width <= 270 && cr.height >= 100 && cr.height <= 360 && hasCardCloseButton(cur)) {
                     return true;
                   }
+                }
+                var prev = cur.previousElementSibling;
+                if (prev) {
+                  var prevText = clean((prev.innerText || prev.textContent || '').slice(0, 80));
+                  if (isSuggestionHeadingText(prevText)) return true;
+                }
+                var firstHead = cur.querySelector && cur.querySelector('h2, h3, h4');
+                if (firstHead && si >= 2) {
+                  if (isSuggestionHeadingText(firstHead.innerText || '')) return true;
                 }
                 cur = cur.parentElement;
               }
@@ -395,17 +469,71 @@ object InstagramWebEngine {
             return false;
           }
 
+          var profileHeaderEl = document.querySelector('main header') || document.querySelector('header');
+          var headerHandle = '';
+          if (profileHeaderEl) {
+            try {
+              var hEl = profileHeaderEl.querySelector('h1, h2, h3');
+              if (hEl) {
+                headerHandle = clean(hEl.innerText || hEl.textContent || '').replace(/^@+/, '').split(' ')[0];
+              }
+            } catch (e) {}
+          }
+
+          function isSecondaryProfileButtonLabel(t) {
+            if (!t) return false;
+            return t === 'contacter' ||
+              t === 'contact' ||
+              t === 'message' ||
+              t === 'envoyer un message' ||
+              t === 'send message' ||
+              t === 'partager' ||
+              t === 'share' ||
+              t === 'modifier le profil' ||
+              t === 'edit profile' ||
+              t === 'voir tout' ||
+              t === 'see all' ||
+              t === 'options' ||
+              t === 'paramètres' ||
+              t === 'settings' ||
+              t === 'fermer' ||
+              t === 'close' ||
+              t === '×' ||
+              t === '✕' ||
+              t === 'e-mail' ||
+              t === 'email' ||
+              t === 'appeler' ||
+              t === 'call' ||
+              t.indexOf('comptes similaires') >= 0 ||
+              t.indexOf('similar accounts') >= 0 ||
+              t.indexOf('modifier') >= 0 ||
+              t.indexOf('archives') >= 0;
+          }
+
           function handleFollowMatch(btnList, allowFallbackAlready) {
-            // 3a. Filter out buttons inside suggested-users carousels/lists
-            var targetBtns = btnList.filter(function(b) { return !isInsideSuggestedSection(b); });
+            // 3a. Strictly filter out buttons inside suggested-users carousels/lists or secondary actions
+            var targetBtns = btnList.filter(function(b) {
+              if (isInsideSuggestedSection(b)) return false;
+              var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
+              if (isSecondaryProfileButtonLabel(t)) return false;
+              if (!t && b.getBoundingClientRect().width < 70) return false;
+              return true;
+            });
             if (targetBtns.length === 0) return false;
 
-            // 3b. Active Follow button FIRST! Prevents a stray "Suivi" button anywhere else on page from skipping Follow!
+            // 3b. Active Follow button FIRST within the isolated target profile header!
             var followBtn = targetBtns.find(function(b) {
               var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
               if (isPromoIgLite(t) || isAlreadyFollowingLabel(t)) return false;
               var meta = getVisualMeta(b);
-              return isFollowActionLabel(t) || (meta.visualState === 'BLUE_FOLLOW' && t.indexOf('messag') < 0 && t.indexOf('partag') < 0 && t.length <= 24 && t.length >= 4);
+              if (isFollowActionLabel(t)) return true;
+              return meta.visualState === 'BLUE_FOLLOW' &&
+                t.indexOf('messag') < 0 &&
+                t.indexOf('partag') < 0 &&
+                t.indexOf('contact') < 0 &&
+                t.length <= 24 &&
+                t.length >= 4 &&
+                (t.indexOf('suiv') >= 0 || t.indexOf('follow') >= 0 || t.indexOf('abonn') >= 0 || t.indexOf('seguir') >= 0);
             });
             if (followBtn) {
               var fm = getVisualMeta(followBtn);
@@ -414,6 +542,7 @@ object InstagramWebEngine {
                 emit('ig_still_not_followed', {
                   reason: 'Bouton encore actif/bleu (' + fLbl + ' • ' + fm.visualState + ')',
                   label: fLbl,
+                  headerHandle: headerHandle,
                   visualState: fm.visualState,
                   bgColor: fm.bgColor,
                   hasChevron: fm.hasChevron,
@@ -424,6 +553,7 @@ object InstagramWebEngine {
               triggerClick(followBtn);
               emit('ig_clicked', {
                 label: fLbl,
+                headerHandle: headerHandle,
                 visualState: fm.visualState,
                 bgColor: fm.bgColor,
                 hasChevron: fm.hasChevron,
@@ -438,17 +568,16 @@ object InstagramWebEngine {
               return r.width >= 60 && r.height >= 26 && hasLoadingSpinner(b);
             });
             if (spinningBtn) {
-              emit('ig_loading', { reason: 'Validation Instagram en cours…' });
+              emit('ig_loading', { reason: 'Validation Instagram en cours…', headerHandle: headerHandle });
               return true;
             }
 
-            // 3d. Strict anti-unfollow + neutral color check ONLY after confirming NO active Follow button exists!
+            // 3d. Strict anti-unfollow + neutral color check ONLY within the target profile header!
             if (allowFallbackAlready) {
               var alreadyBtn = targetBtns.find(function(b) {
                 var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
                 var meta = getVisualMeta(b);
                 if (isAlreadyFollowingLabel(t)) {
-                  // Reject false-positive if button is STILL unmistakably bright Instagram blue!
                   return meta.visualState !== 'BLUE_FOLLOW';
                 }
                 return false;
@@ -459,6 +588,7 @@ object InstagramWebEngine {
                 emit('ig_already_done', {
                   reason: 'Suivi confirmé (' + aLbl + ' • ' + am.visualState + (am.hasChevron ? ' • ⌄' : '') + ')',
                   label: aLbl,
+                  headerHandle: headerHandle,
                   visualState: am.visualState,
                   bgColor: am.bgColor,
                   hasChevron: am.hasChevron,
@@ -470,18 +600,29 @@ object InstagramWebEngine {
             return false;
           }
 
-          // Inspect profile header buttons (top 65% of viewport so suggested profiles below are never clicked!)
-          var headerBtns = allBtns.filter(function(b) {
+          // STRICT TARGETING: When a profile <header> exists, ONLY inspect buttons inside it!
+          // NEVER fall through to allBtns on a profile page (prevents clicking "Suggestions pour vous"!).
+          if (profileHeaderEl) {
+            var headerBtns = Array.prototype.slice.call(
+              profileHeaderEl.querySelectorAll('button, [role="button"], a[role="button"]')
+            ).filter(function(b) {
+              if (!isVisible(b)) return false;
+              var r = b.getBoundingClientRect();
+              return r.width >= 48 && r.height >= 24 && r.top >= 0;
+            });
+            if (handleFollowMatch(headerBtns, true)) return;
+            emit('ig_loading', { reason: 'Attente bouton profil dans l\'en-tête IG…', headerHandle: headerHandle });
+            return;
+          }
+
+          // Fallback ONLY when no <header> exists at all on the page (strictly top 55% + suggestion-filtered!)
+          var topBtns = allBtns.filter(function(b) {
             var r = b.getBoundingClientRect();
-            return r.top >= 0 && r.top <= (window.innerHeight || 800) * 0.65 && r.width >= 48;
+            return r.top >= 0 && r.top <= (window.innerHeight || 800) * 0.55 && r.width >= 48 && r.height >= 24;
           });
+          if (handleFollowMatch(topBtns, true)) return;
 
-          // Prefer active Follow anywhere in header first, then already-following confirmation in header
-          if (handleFollowMatch(headerBtns, true)) return;
-          // Secondary scan across all visible buttons (long bio pushing Follow slightly below 65%!)
-          if (handleFollowMatch(allBtns, false)) return;
-
-          emit('ig_loading', { reason: 'Recherche bouton S\'abonner / Suivre…' });
+          emit('ig_loading', { reason: 'Recherche bouton S\'abonner / Suivre…', headerHandle: headerHandle });
         } catch (err) {
           if (window.PrTurboBridge && window.PrTurboBridge.onJsError) {
             window.PrTurboBridge.onJsError(String(err && err.message ? err.message : err), location.href || '');

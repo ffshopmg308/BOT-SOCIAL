@@ -1067,8 +1067,8 @@ private fun createBaseWebView(context: Context): WebView {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
     s.offscreenPreRaster = false
   }
-  s.useWideViewPort = true
-  s.loadWithOverviewMode = true
+  s.useWideViewPort = false
+  s.loadWithOverviewMode = false
   s.builtInZoomControls = true
   s.displayZoomControls = false
   s.setSupportMultipleWindows(true)

@@ -46,6 +46,7 @@ data class PersistedSettings(
   val appOpenCount: Int = 0,
   val lastDonationPopupAtMs: Long = 0L,
   val liveBalanceUsd: Double = -1.0,
+  val verifiedRewardsUsd: Double = 0.0,
 )
 
 class AutomationRepository(private val context: Context) {
@@ -81,6 +82,7 @@ class AutomationRepository(private val context: Context) {
     val APP_OPEN_COUNT = intPreferencesKey("app_open_count")
     val LAST_DONATION_MS = longPreferencesKey("last_donation_popup_ms")
     val LIVE_BALANCE_USD = doublePreferencesKey("live_balance_usd")
+    val VERIFIED_REWARDS_USD = doublePreferencesKey("verified_rewards_usd")
   }
 
   val settingsFlow: Flow<PersistedSettings> =
@@ -125,6 +127,7 @@ class AutomationRepository(private val context: Context) {
         appOpenCount = prefs[Keys.APP_OPEN_COUNT] ?: 0,
         lastDonationPopupAtMs = prefs[Keys.LAST_DONATION_MS] ?: 0L,
         liveBalanceUsd = prefs[Keys.LIVE_BALANCE_USD] ?: -1.0,
+        verifiedRewardsUsd = prefs[Keys.VERIFIED_REWARDS_USD] ?: 0.0,
       )
     }
 
@@ -185,5 +188,9 @@ class AutomationRepository(private val context: Context) {
 
   suspend fun saveLiveBalanceUsd(balanceUsd: Double) {
     context.prTurboDataStore.edit { prefs -> prefs[Keys.LIVE_BALANCE_USD] = balanceUsd }
+  }
+
+  suspend fun saveVerifiedRewardsUsd(totalUsd: Double) {
+    context.prTurboDataStore.edit { prefs -> prefs[Keys.VERIFIED_REWARDS_USD] = totalUsd }
   }
 }
