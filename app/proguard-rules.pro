@@ -21,6 +21,11 @@
 #-renamesourcefileattribute SourceFile
 
 -keep class com.example.MainActivity { *; }
+-keep class com.example.afree.AFreeAccessibilityService { *; }
+-keepclassmembers enum com.example.afree.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 -keep class com.example.automation.TaskPilotAccessibilityService { *; }
 -keep class com.example.automation.KeepAliveForegroundService { *; }
 -keepclassmembers enum com.example.automation.** {

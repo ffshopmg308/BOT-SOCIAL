@@ -71,6 +71,7 @@ jobs:
   build_afreebot_prerelease:
     name: "6. Build & Pré-release A-Free-Bot (Shorts & Vidéos)"
     needs: [backup_prbot, backup_b4, backup_turbautom, backup_aeasybot, backup_prturbo]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -212,9 +213,18 @@ jobs:
           EOF
 
           git tag -d "${RELEASE_TAG}" >/dev/null 2>&1 || true
-          gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
-            --target "${GITHUB_SHA}" \
-            --title "${RELEASE_TITLE}" \
-            --notes-file /tmp/afreebot_release_notes.md \
-            --prerelease \
-            --latest=false
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" --clobber
+            gh release edit "${RELEASE_TAG}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file /tmp/afreebot_release_notes.md \
+              --prerelease \
+              --latest=false
+          else
+            gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
+              --target "${GITHUB_SHA}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file /tmp/afreebot_release_notes.md \
+              --prerelease \
+              --latest=false
+          fi
