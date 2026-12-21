@@ -150,6 +150,8 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: prturbo_release_key_2026
           KEY_PASSWORD: prturbo_release_key_2026
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
