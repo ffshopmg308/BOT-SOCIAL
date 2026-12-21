@@ -61,4 +61,55 @@ class DataSaverInterceptorTest {
     assertTrue(onScript.contains("if (true && m.getAttribute('src'))"))
     assertTrue(offScript.contains("if (false && m.getAttribute('src'))"))
   }
+
+  @Test
+  fun alwaysAllowsCaptchaAndInstagramChallengePageImages() {
+    // Google reCAPTCHA / hCaptcha / Arkose / Meta challenge image payloads MUST load!
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://www.google.com/recaptcha/api2/payload?p=abc&k=xyz",
+        dataSaverEnabled = true,
+        pageUrl = "https://www.instagram.com/accounts/login/",
+      ),
+    )
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://www.gstatic.com/recaptcha/releases/v1/styles__ltr.css",
+        dataSaverEnabled = true,
+      ),
+    )
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://www.recaptcha.net/recaptcha/api2/bframe?hl=fr",
+        dataSaverEnabled = true,
+      ),
+    )
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://imgs.hcaptcha.com/challenge/tile.png",
+        dataSaverEnabled = true,
+      ),
+    )
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://scontent.xx.fbcdn.net/v/t51.2885-15/challenge_img.jpg",
+        dataSaverEnabled = true,
+        pageUrl = "https://www.instagram.com/challenge/?next=/",
+      ),
+    )
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://lookaside.fbsbx.com/ig_captcha/image.jpg",
+        dataSaverEnabled = true,
+      ),
+    )
+    // Normal profile photos stay blocked during regular automated Follow browsing!
+    assertTrue(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://scontent-cdg4-2.cdninstagram.com/v/t51.2885-15/photo.jpg",
+        dataSaverEnabled = true,
+        pageUrl = "https://www.instagram.com/some_creator/",
+      ),
+    )
+  }
 }

@@ -948,9 +948,11 @@ private fun InstagramWebViewHost(
     AndroidView(
       factory = { ctx ->
         createBaseWebView(ctx).apply {
-          // Disable automatic network image downloads on Instagram when Data Saver is ON (massive mobile data savings!)
-          settings.loadsImagesAutomatically = !dataSaverEnabled
-          settings.blockNetworkImage = dataSaverEnabled
+          // Keep loadsImagesAutomatically=true and blockNetworkImage=false so reCAPTCHA/hCaptcha/Meta
+          // challenge images render normally! DataSaverInterceptor.shouldInterceptRequest blocks
+          // Instagram profile/post photos, videos, audio, fonts, and trackers selectively.
+          settings.loadsImagesAutomatically = true
+          settings.blockNetworkImage = false
           addJavascriptInterface(
             PrTurboWebBridge(
               onDomEventCallback = {},
@@ -963,7 +965,8 @@ private fun InstagramWebViewHost(
           webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
               val reqUrl = request?.url?.toString()
-              if (DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, AutomationCoordinator.state.value.dataSaverEnabled)) {
+              val igState = AutomationCoordinator.state.value
+              if (DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, igState.dataSaverEnabled, igState.igCurrentUrl)) {
                 AutomationCoordinator.recordDataRequestBlocked()
                 return emptyWebResourceResponse()
               }
@@ -1032,8 +1035,8 @@ private fun InstagramWebViewHost(
       },
       update = { wv ->
         wv.visibility = if (isVisible) View.VISIBLE else View.GONE
-        wv.settings.loadsImagesAutomatically = !dataSaverEnabled
-        wv.settings.blockNetworkImage = dataSaverEnabled
+        wv.settings.loadsImagesAutomatically = true
+        wv.settings.blockNetworkImage = false
       },
       modifier = Modifier.fillMaxSize().testTag("prturbo_instagram_webview"),
     )

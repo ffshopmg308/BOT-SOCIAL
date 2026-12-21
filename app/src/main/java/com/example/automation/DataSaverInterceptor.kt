@@ -74,16 +74,64 @@ object DataSaverInterceptor {
     "cdninstagram.com/v/",
   )
 
+  private val CAPTCHA_HOSTS = listOf(
+    "recaptcha.net",
+    "gstatic.com",
+    "hcaptcha.com",
+    "cloudflare.com",
+    "arkoselabs.com",
+    "funcaptcha.com",
+    "fbsbx.com",
+    "captcha.com",
+  )
+
+  private val AUTH_OR_CHALLENGE_PAGE_PATHS = listOf(
+    "/challenge/",
+    "/checkpoint/",
+    "/accounts/login",
+    "/accounts/suspended",
+    "/accounts/onetap",
+    "/captcha",
+    "/two_factor",
+    "/auth_platform",
+  )
+
+  fun isCaptchaOrVerificationResource(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val lower = rawUrl.trim().lowercase()
+    val host = extractHost(lower)
+    if (CAPTCHA_HOSTS.any { host == it || host.endsWith(".$it") }) return true
+    if (host.contains("google.") && lower.contains("/recaptcha")) return true
+    if (lower.contains("/recaptcha/") || lower.contains("/captcha") || lower.contains("/challenge/")) return true
+    return false
+  }
+
+  fun isInstagramAuthOrChallengePage(pageUrl: String?): Boolean {
+    if (pageUrl.isNullOrBlank()) return false
+    val lower = pageUrl.trim().lowercase()
+    return AUTH_OR_CHALLENGE_PAGE_PATHS.any { lower.contains(it) }
+  }
+
   /**
    * Returns true if an Instagram WebView sub-resource request should be blocked to save data.
    *
    * CRITICAL: Always allows `.js`, `.mjs`, and `.css` bundles from `static.cdninstagram.com`
    * (and other IG hosts) so the Instagram React app boots and renders the Follow button!
    */
-  fun shouldBlockInstagramRequest(rawUrl: String?, dataSaverEnabled: Boolean): Boolean {
+  fun shouldBlockInstagramRequest(
+    rawUrl: String?,
+    dataSaverEnabled: Boolean,
+    pageUrl: String = "",
+  ): Boolean {
     if (rawUrl.isNullOrBlank()) return false
     val lower = rawUrl.trim().lowercase()
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+
+    // CRITICAL: Always allow ALL Captcha/reCAPTCHA/hCaptcha/Arkose/Meta challenge resources & images!
+    if (isCaptchaOrVerificationResource(lower)) return false
+
+    // Allow images on login/challenge/checkpoint pages so users can solve Instagram verification puzzles
+    if (isInstagramAuthOrChallengePage(pageUrl)) return false
 
     val host = extractHost(lower)
     val pathNoQuery = lower.substringBefore('?').substringBefore('#')
@@ -128,11 +176,8 @@ object DataSaverInterceptor {
     val lower = rawUrl.trim().lowercase()
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
 
-    val host = extractHost(lower)
     // Never interfere with Captcha or Cloudflare challenge assets
-    if (host.contains("hcaptcha") || host.contains("recaptcha") || host.contains("cloudflare") || host.contains("gstatic.com")) {
-      return false
-    }
+    if (isCaptchaOrVerificationResource(lower)) return false
 
     val pathNoQuery = lower.substringBefore('?').substringBefore('#')
 
