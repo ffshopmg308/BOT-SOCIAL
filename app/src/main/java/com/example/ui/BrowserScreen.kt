@@ -22,9 +22,11 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -88,6 +90,7 @@ import com.example.automation.AutomationState
 import com.example.automation.BrowserCommand
 import com.example.automation.BrowserPane
 import com.example.automation.BrowserTaskEngine
+import com.example.automation.DataSaverInterceptor
 import com.example.automation.IgActionType
 import com.example.automation.InstagramVisualDetector
 import com.example.automation.InstagramWebEngine
@@ -523,6 +526,7 @@ fun BrowserScreen(
             TaskWebViewHost(
               recoveryKey = taskRecoveryKey,
               isVisible = true,
+              dataSaverEnabled = state.dataSaverEnabled,
               lastUrl = lastTaskUrl,
               onUrlUpdated = { lastTaskUrl = it },
               onWebViewReady = {
@@ -557,6 +561,7 @@ fun BrowserScreen(
             InstagramWebViewHost(
               recoveryKey = igRecoveryKey,
               isVisible = true,
+              dataSaverEnabled = state.dataSaverEnabled,
               lastUrl = lastIgUrl,
               onUrlUpdated = { lastIgUrl = it },
               onWebViewReady = {
@@ -599,6 +604,7 @@ fun BrowserScreen(
             TaskWebViewHost(
               recoveryKey = taskRecoveryKey,
               isVisible = !showIg,
+              dataSaverEnabled = state.dataSaverEnabled,
               lastUrl = lastTaskUrl,
               onUrlUpdated = { lastTaskUrl = it },
               onWebViewReady = {
@@ -638,6 +644,7 @@ fun BrowserScreen(
               InstagramWebViewHost(
                 recoveryKey = igRecoveryKey,
                 isVisible = showIg,
+                dataSaverEnabled = state.dataSaverEnabled,
                 lastUrl = lastIgUrl,
                 onUrlUpdated = { lastIgUrl = it },
                 onWebViewReady = {
@@ -772,6 +779,7 @@ private fun PaneChip(
 private fun TaskWebViewHost(
   recoveryKey: Int,
   isVisible: Boolean,
+  dataSaverEnabled: Boolean,
   lastUrl: String,
   onUrlUpdated: (String) -> Unit,
   onWebViewReady: (WebView) -> Unit,
@@ -793,6 +801,15 @@ private fun TaskWebViewHost(
           val popupHookJs = BrowserTaskEngine.buildInstantPopupHookScript()
           val mainHandler = Handler(Looper.getMainLooper())
           webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+              val reqUrl = request?.url?.toString()
+              if (DataSaverInterceptor.shouldBlockTaskSiteRequest(reqUrl, AutomationCoordinator.state.value.dataSaverEnabled)) {
+                AutomationCoordinator.recordDataRequestBlocked()
+                return emptyWebResourceResponse()
+              }
+              return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
               if (!url.isNullOrBlank()) {
                 onUrlUpdated(url)
@@ -921,6 +938,7 @@ private fun TaskWebViewHost(
 private fun InstagramWebViewHost(
   recoveryKey: Int,
   isVisible: Boolean,
+  dataSaverEnabled: Boolean,
   lastUrl: String,
   onUrlUpdated: (String) -> Unit,
   onWebViewReady: (WebView) -> Unit,
@@ -930,6 +948,9 @@ private fun InstagramWebViewHost(
     AndroidView(
       factory = { ctx ->
         createBaseWebView(ctx).apply {
+          // Disable automatic network image downloads on Instagram when Data Saver is ON (massive mobile data savings!)
+          settings.loadsImagesAutomatically = !dataSaverEnabled
+          settings.blockNetworkImage = dataSaverEnabled
           addJavascriptInterface(
             PrTurboWebBridge(
               onDomEventCallback = {},
@@ -940,16 +961,33 @@ private fun InstagramWebViewHost(
             "PrTurboBridge",
           )
           webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+              val reqUrl = request?.url?.toString()
+              if (DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, AutomationCoordinator.state.value.dataSaverEnabled)) {
+                AutomationCoordinator.recordDataRequestBlocked()
+                return emptyWebResourceResponse()
+              }
+              return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
               if (!url.isNullOrBlank()) {
                 onUrlUpdated(url)
                 AutomationCoordinator.onIgPageStarted(url)
               }
+              view?.evaluateJavascript(
+                DataSaverInterceptor.buildInstagramMediaKillerScript(AutomationCoordinator.state.value.dataSaverEnabled),
+                null,
+              )
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
               val safeUrl = url.orEmpty()
               if (safeUrl.isNotBlank()) onUrlUpdated(safeUrl)
+              view?.evaluateJavascript(
+                DataSaverInterceptor.buildInstagramMediaKillerScript(AutomationCoordinator.state.value.dataSaverEnabled),
+                null,
+              )
               runCatching { CookieManager.getInstance().flush() }
               AutomationCoordinator.onIgPageFinished(safeUrl, view?.title.orEmpty())
             }
@@ -994,11 +1032,16 @@ private fun InstagramWebViewHost(
       },
       update = { wv ->
         wv.visibility = if (isVisible) View.VISIBLE else View.GONE
+        wv.settings.loadsImagesAutomatically = !dataSaverEnabled
+        wv.settings.blockNetworkImage = dataSaverEnabled
       },
       modifier = Modifier.fillMaxSize().testTag("prturbo_instagram_webview"),
     )
   }
 }
+
+private fun emptyWebResourceResponse(): WebResourceResponse =
+  WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
 @SuppressLint("SetJavaScriptEnabled")
 private fun createBaseWebView(context: Context): WebView {

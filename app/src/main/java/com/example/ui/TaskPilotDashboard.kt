@@ -168,6 +168,7 @@ fun TaskPilotDashboard(
           onIgTimeoutSecChange = viewModel::setIgTimeoutSec,
           onToggleStrictStayOnIg = viewModel::setStrictStayOnIg,
           onToggleVisualColorCheck = viewModel::setVisualColorCheckEnabled,
+          onToggleDataSaver = viewModel::setDataSaverEnabled,
           onSkipCycleBreak = viewModel::skipCycleBreak,
           onToggleEmbeddedInstagram = viewModel::setUseEmbeddedInstagram,
           onTogglePreferIgLite = viewModel::setPreferIgLite,

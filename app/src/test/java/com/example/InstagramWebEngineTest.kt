@@ -85,5 +85,12 @@ class InstagramWebEngineTest {
     assertTrue(verifyFollow.contains("followed by"))
     assertTrue(verifyLike.contains("RED_HEART_LIKED"))
     assertTrue(verifyLike.contains("analyzeHeartSvg"))
+    assertTrue(verifyFollow.contains("document.querySelectorAll('video, audio')"))
+    assertTrue(verifyFollow.contains("isInsideSuggestedSection"))
+    assertTrue(verifyFollow.contains("handleFollowMatch(headerBtns, true)"))
+    assertTrue(verifyFollow.contains("handleFollowMatch(allBtns, false)"))
+    val followIdx = verifyFollow.indexOf("var followBtn = targetBtns.find")
+    val alreadyIdx = verifyFollow.indexOf("var alreadyBtn = targetBtns.find")
+    assertTrue("Active Follow button must be checked BEFORE alreadyBtn!", followIdx in 1 until alreadyIdx)
   }
 }

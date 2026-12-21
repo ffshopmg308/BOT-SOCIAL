@@ -90,6 +90,7 @@ fun SpeedSettingsScreen(
   onIgTimeoutSecChange: (Int) -> Unit,
   onToggleStrictStayOnIg: (Boolean) -> Unit,
   onToggleVisualColorCheck: (Boolean) -> Unit,
+  onToggleDataSaver: (Boolean) -> Unit,
   onSkipCycleBreak: () -> Unit,
   onToggleEmbeddedInstagram: (Boolean) -> Unit,
   onTogglePreferIgLite: (Boolean) -> Unit,
@@ -424,6 +425,13 @@ fun SpeedSettingsScreen(
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Comportement & personnalisation", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
+        SettingToggleRow(
+          title = "Éco Data Instagram (bloque photos & vidéos)",
+          subtitle = "Économise ~90 % du forfait mobile • ${state.dataRequestsBlockedCount} médias/trackers bloqués",
+          checked = state.dataSaverEnabled,
+          onCheckedChange = onToggleDataSaver,
+          tag = "toggle_data_saver",
+        )
         SettingToggleRow(
           title = "Rester sur IG tant que non suivi (strict)",
           subtitle = "Interdit tout retour vers PR Social tant que le compte n'est pas confirmé suivi",

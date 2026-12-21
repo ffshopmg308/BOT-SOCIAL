@@ -90,6 +90,8 @@ data class AutomationState(
   val igTimeoutSec: Int = PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC,
   val strictStayOnIg: Boolean = true,
   val visualColorCheckEnabled: Boolean = true,
+  val dataSaverEnabled: Boolean = true,
+  val dataRequestsBlockedCount: Int = 0,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
   val showOverlayWhenIdle: Boolean = true,
   val hideOverlayInsideApp: Boolean = true,
@@ -106,7 +108,7 @@ data class AutomationState(
     get() = followsDone + likesDone
 
   val reportedEarningsUsd: Double
-    get() = if (liveBalanceUsd >= 0.0) liveBalanceUsd else (followsDone * 0.002) + (likesDone * 0.001)
+    get() = if (liveBalanceUsd >= 0.0) liveBalanceUsd else 0.0
 
   val timings: PrTurboTimings
     get() = PrTurboSpeedEngine.computeTimings(

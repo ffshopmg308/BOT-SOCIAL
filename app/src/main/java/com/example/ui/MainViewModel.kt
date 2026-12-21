@@ -75,6 +75,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setIgTimeoutSec(seconds: Int) = AutomationCoordinator.setIgTimeoutSec(seconds)
   fun setStrictStayOnIg(enabled: Boolean) = AutomationCoordinator.setStrictStayOnIg(enabled)
   fun setVisualColorCheckEnabled(enabled: Boolean) = AutomationCoordinator.setVisualColorCheckEnabled(enabled)
+  fun setDataSaverEnabled(enabled: Boolean) = AutomationCoordinator.setDataSaverEnabled(enabled)
   fun skipCycleBreak() = AutomationCoordinator.skipCycleBreak()
   fun setUseEmbeddedInstagram(enabled: Boolean) = AutomationCoordinator.setUseEmbeddedInstagram(enabled)
   fun setPreferIgLite(enabled: Boolean) = AutomationCoordinator.setPreferIgLite(enabled)

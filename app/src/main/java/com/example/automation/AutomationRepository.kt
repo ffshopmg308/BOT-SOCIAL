@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -31,6 +32,7 @@ data class PersistedSettings(
   val igTimeoutSec: Int = PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC,
   val strictStayOnIg: Boolean = true,
   val visualColorCheckEnabled: Boolean = true,
+  val dataSaverEnabled: Boolean = true,
   val useEmbeddedInstagram: Boolean = true,
   val preferIgLite: Boolean = true,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
@@ -43,6 +45,7 @@ data class PersistedSettings(
   val errorsCount: Int = 0,
   val appOpenCount: Int = 0,
   val lastDonationPopupAtMs: Long = 0L,
+  val liveBalanceUsd: Double = -1.0,
 )
 
 class AutomationRepository(private val context: Context) {
@@ -64,6 +67,7 @@ class AutomationRepository(private val context: Context) {
     val IG_TIMEOUT_SEC = intPreferencesKey("ig_timeout_sec")
     val STRICT_STAY_ON_IG = booleanPreferencesKey("strict_stay_on_ig")
     val VISUAL_COLOR_CHECK = booleanPreferencesKey("visual_color_check")
+    val DATA_SAVER_ENABLED = booleanPreferencesKey("data_saver_enabled")
     val USE_EMBEDDED_IG = booleanPreferencesKey("use_embedded_instagram")
     val PREFER_IG_LITE = booleanPreferencesKey("prefer_ig_lite")
     val MAX_TASKS_PER_HOUR = intPreferencesKey("max_tasks_per_hour")
@@ -76,6 +80,7 @@ class AutomationRepository(private val context: Context) {
     val ERRORS_COUNT = intPreferencesKey("errors_count")
     val APP_OPEN_COUNT = intPreferencesKey("app_open_count")
     val LAST_DONATION_MS = longPreferencesKey("last_donation_popup_ms")
+    val LIVE_BALANCE_USD = doublePreferencesKey("live_balance_usd")
   }
 
   val settingsFlow: Flow<PersistedSettings> =
@@ -105,6 +110,7 @@ class AutomationRepository(private val context: Context) {
           .coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC),
         strictStayOnIg = prefs[Keys.STRICT_STAY_ON_IG] ?: true,
         visualColorCheckEnabled = prefs[Keys.VISUAL_COLOR_CHECK] ?: true,
+        dataSaverEnabled = prefs[Keys.DATA_SAVER_ENABLED] ?: true,
         useEmbeddedInstagram = prefs[Keys.USE_EMBEDDED_IG] ?: true,
         preferIgLite = prefs[Keys.PREFER_IG_LITE] ?: true,
         maxTasksPerHour = (prefs[Keys.MAX_TASKS_PER_HOUR] ?: PrTurboSpeedEngine.DEFAULT_HOURLY_CAP)
@@ -118,6 +124,7 @@ class AutomationRepository(private val context: Context) {
         errorsCount = prefs[Keys.ERRORS_COUNT] ?: 0,
         appOpenCount = prefs[Keys.APP_OPEN_COUNT] ?: 0,
         lastDonationPopupAtMs = prefs[Keys.LAST_DONATION_MS] ?: 0L,
+        liveBalanceUsd = prefs[Keys.LIVE_BALANCE_USD] ?: -1.0,
       )
     }
 
@@ -139,6 +146,7 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.IG_TIMEOUT_SEC] = s.igTimeoutSec.coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC)
       prefs[Keys.STRICT_STAY_ON_IG] = s.strictStayOnIg
       prefs[Keys.VISUAL_COLOR_CHECK] = s.visualColorCheckEnabled
+      prefs[Keys.DATA_SAVER_ENABLED] = s.dataSaverEnabled
       prefs[Keys.USE_EMBEDDED_IG] = s.useEmbeddedInstagram
       prefs[Keys.PREFER_IG_LITE] = s.preferIgLite
       prefs[Keys.MAX_TASKS_PER_HOUR] = s.maxTasksPerHour.coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP)
@@ -173,5 +181,9 @@ class AutomationRepository(private val context: Context) {
 
   suspend fun saveLastDonationPopupAt(timestampMs: Long) {
     context.prTurboDataStore.edit { prefs -> prefs[Keys.LAST_DONATION_MS] = timestampMs }
+  }
+
+  suspend fun saveLiveBalanceUsd(balanceUsd: Double) {
+    context.prTurboDataStore.edit { prefs -> prefs[Keys.LIVE_BALANCE_USD] = balanceUsd }
   }
 }

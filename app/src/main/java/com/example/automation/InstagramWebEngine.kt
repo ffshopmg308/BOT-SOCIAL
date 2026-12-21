@@ -31,6 +31,18 @@ object InstagramWebEngine {
           var now = Date.now();
           if (window.__prIgLockUntil && now < window.__prIgLockUntil) return;
 
+          // Immediately kill any auto-playing video/audio buffers to save mobile data
+          try {
+            var mediaEls = document.querySelectorAll('video, audio');
+            for (var mi = 0; mi < mediaEls.length; mi++) {
+              var md = mediaEls[mi];
+              md.autoplay = false;
+              md.muted = true;
+              md.preload = 'none';
+              md.pause();
+            }
+          } catch (e) {}
+
           var url = location.href || '';
           var lowerUrl = url.toLowerCase();
           var bodyText = (document.body ? document.body.innerText : '') || '';
@@ -363,43 +375,33 @@ object InstagramWebEngine {
             return followWords.some(function(w) { return t === w; });
           }
 
-          function handleFollowMatch(btnList) {
-            // 3a. Strict anti-unfollow + color check FIRST (so unrelated page spinners never block Suivi(e) ⌄)!
-            var alreadyBtn = btnList.find(function(b) {
-              var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
-              var meta = getVisualMeta(b);
-              if (isAlreadyFollowingLabel(t)) {
-                // Reject false-positive if button is STILL unmistakably bright Instagram blue!
-                return meta.visualState !== 'BLUE_FOLLOW';
+          function isInsideSuggestedSection(el) {
+            if (!el) return false;
+            try {
+              var cur = el;
+              for (var si = 0; si < 6 && cur; si++) {
+                var tid = clean(cur.getAttribute && (cur.getAttribute('data-testid') || '') || '');
+                if (tid.indexOf('suggest') >= 0) return true;
+                var heading = cur.querySelector && cur.querySelector('h2, h3, h4, span');
+                if (heading && si >= 2) {
+                  var ht = clean(heading.innerText || '');
+                  if (ht === 'suggestions pour vous' || ht === 'suggested for you' || ht === 'comptes similaires' || ht === 'similar accounts') {
+                    return true;
+                  }
+                }
+                cur = cur.parentElement;
               }
-              return false;
-            });
-            if (alreadyBtn) {
-              var am = getVisualMeta(alreadyBtn);
-              var aLbl = clean(alreadyBtn.innerText || alreadyBtn.textContent || alreadyBtn.getAttribute('aria-label')).slice(0, 24);
-              emit('ig_already_done', {
-                reason: 'Suivi confirmé (' + aLbl + ' • ' + am.visualState + (am.hasChevron ? ' • ⌄' : '') + ')',
-                label: aLbl,
-                visualState: am.visualState,
-                bgColor: am.bgColor,
-                hasChevron: am.hasChevron,
-                rect: am.rect
-              });
-              return true;
-            }
+            } catch (e) {}
+            return false;
+          }
 
-            // 3a-wait. Only wait if an actual follow/loading action button itself is spinning!
-            var spinningBtn = btnList.find(function(b) {
-              var r = b.getBoundingClientRect();
-              return r.width >= 60 && r.height >= 26 && hasLoadingSpinner(b);
-            });
-            if (spinningBtn) {
-              emit('ig_loading', { reason: 'Validation Instagram en cours…' });
-              return true;
-            }
+          function handleFollowMatch(btnList, allowFallbackAlready) {
+            // 3a. Filter out buttons inside suggested-users carousels/lists
+            var targetBtns = btnList.filter(function(b) { return !isInsideSuggestedSection(b); });
+            if (targetBtns.length === 0) return false;
 
-            // 3b. Active Follow button (text match OR unmistakably BLUE button in profile header!)
-            var followBtn = btnList.find(function(b) {
+            // 3b. Active Follow button FIRST! Prevents a stray "Suivi" button anywhere else on page from skipping Follow!
+            var followBtn = targetBtns.find(function(b) {
               var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
               if (isPromoIgLite(t) || isAlreadyFollowingLabel(t)) return false;
               var meta = getVisualMeta(b);
@@ -429,6 +431,42 @@ object InstagramWebEngine {
               });
               return true;
             }
+
+            // 3c. Wait if an action button itself is currently spinning (Instagram saving Follow mutation)
+            var spinningBtn = targetBtns.find(function(b) {
+              var r = b.getBoundingClientRect();
+              return r.width >= 60 && r.height >= 26 && hasLoadingSpinner(b);
+            });
+            if (spinningBtn) {
+              emit('ig_loading', { reason: 'Validation Instagram en cours…' });
+              return true;
+            }
+
+            // 3d. Strict anti-unfollow + neutral color check ONLY after confirming NO active Follow button exists!
+            if (allowFallbackAlready) {
+              var alreadyBtn = targetBtns.find(function(b) {
+                var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
+                var meta = getVisualMeta(b);
+                if (isAlreadyFollowingLabel(t)) {
+                  // Reject false-positive if button is STILL unmistakably bright Instagram blue!
+                  return meta.visualState !== 'BLUE_FOLLOW';
+                }
+                return false;
+              });
+              if (alreadyBtn) {
+                var am = getVisualMeta(alreadyBtn);
+                var aLbl = clean(alreadyBtn.innerText || alreadyBtn.textContent || alreadyBtn.getAttribute('aria-label')).slice(0, 24);
+                emit('ig_already_done', {
+                  reason: 'Suivi confirmé (' + aLbl + ' • ' + am.visualState + (am.hasChevron ? ' • ⌄' : '') + ')',
+                  label: aLbl,
+                  visualState: am.visualState,
+                  bgColor: am.bgColor,
+                  hasChevron: am.hasChevron,
+                  rect: am.rect
+                });
+                return true;
+              }
+            }
             return false;
           }
 
@@ -438,9 +476,10 @@ object InstagramWebEngine {
             return r.top >= 0 && r.top <= (window.innerHeight || 800) * 0.65 && r.width >= 48;
           });
 
-          if (handleFollowMatch(headerBtns)) return;
+          // Prefer active Follow anywhere in header first, then already-following confirmation in header
+          if (handleFollowMatch(headerBtns, true)) return;
           // Secondary scan across all visible buttons (long bio pushing Follow slightly below 65%!)
-          if (handleFollowMatch(allBtns)) return;
+          if (handleFollowMatch(allBtns, false)) return;
 
           emit('ig_loading', { reason: 'Recherche bouton S\'abonner / Suivre…' });
         } catch (err) {

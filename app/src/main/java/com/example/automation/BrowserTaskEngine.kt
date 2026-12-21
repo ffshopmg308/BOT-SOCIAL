@@ -454,32 +454,46 @@ object BrowserTaskEngine {
             el.click();
           }
 
-          function extractBalanceUsd() {
+          function extractBalanceUsd(activeModalEl) {
             try {
-              var nodes = document.querySelectorAll('a, button, span, div');
-              for (var bi = 0; bi < nodes.length && bi < 180; bi++) {
+              var headerRoot = document.querySelector('header, nav') || document;
+              var nodes = headerRoot.querySelectorAll('a, button, span, div');
+              for (var bi = 0; bi < nodes.length && bi < 140; bi++) {
                 var n = nodes[bi];
+                if (activeModalEl && activeModalEl.contains(n)) continue;
                 if (n.children && n.children.length > 1) continue;
                 var r = n.getBoundingClientRect();
-                if (r.top < 0 || r.top > 150 || r.width < 24 || r.height < 12) continue;
+                if (r.top < 0 || r.top > 96 || r.width < 24 || r.height < 12) continue;
                 var txt = (n.innerText || '').trim();
-                if (/^\$\d{1,5}(?:[.,]\d{1,4})?$/.test(txt)) {
-                  var v = parseFloat(txt.replace('$', '').replace(',', '.'));
-                  if (!isNaN(v) && v >= 0 && v < 100000) return v;
+                if (!/^\$\d{1,5}(?:[.,]\d{1,4})?$/.test(txt)) continue;
+                // Exclude task reward pills inside task rows/cards
+                var ctx = '';
+                var p = n.parentElement;
+                for (var ci = 0; ci < 3 && p; ci++) {
+                  ctx += ' ' + clean(p.innerText || '').toLowerCase();
+                  p = p.parentElement;
                 }
+                if (ctx.indexOf('places') >= 0 || ctx.indexOf('récompense') >= 0 || ctx.indexOf('recompense') >= 0 ||
+                    ctx.indexOf('abonnement sur') >= 0 || ctx.indexOf('j\'aime sur') >= 0 || ctx.indexOf('commentaire') >= 0) {
+                  continue;
+                }
+                var v = parseFloat(txt.replace('$', '').replace(',', '.'));
+                if (!isNaN(v) && v >= 0 && v < 100000) return v;
               }
             } catch (e) {}
             return -1;
           }
 
           function emit(evt, extra) {
+            var safeModal = (typeof activeModal !== 'undefined') ? activeModal : null;
+            var bal = (lowerUrl.indexOf('pr.social') >= 0 && !safeModal) ? extractBalanceUsd(safeModal) : -1;
             var payload = Object.assign({
               event: evt,
               site: '$siteKey',
               phase: '$phaseName',
               url: url,
               title: title,
-              balanceUsd: extractBalanceUsd(),
+              balanceUsd: bal,
               bodySample: sample.slice(0, 900)
             }, extra || {});
             window.PrTurboBridge.onDomEvent(JSON.stringify(payload));
@@ -948,27 +962,56 @@ object BrowserTaskEngine {
                 }
               }
 
-              // 2c-fallback. Click PR Social's "www.instagram.com... ↗" link box even if rendered without <a href> (captured via window.open hook)
+              // 2c-raw. Extract full Instagram URL directly from modal HTML / text / data-* attributes if present
+              var rawModalHtml = String(activeModal.innerHTML || '') + ' ' + String(activeModal.innerText || '');
+              var rawIgMatch = rawModalHtml.match(/https?:\/\/(?:www\.|m\.)?instagram\.com\/[a-zA-Z0-9._\-\/?=&%]+/i);
+              if (rawIgMatch && (!modalHandle || !isSkippedSig(modalHandle))) {
+                var extractedRawUrl = rawIgMatch[0].replace(/["'<>),;]+$/, '');
+                var lowerExt = extractedRawUrl.toLowerCase();
+                if (lowerExt.indexOf('/accounts/') < 0 && lowerExt.length > 26) {
+                  window.__prTurboClickLockUntil = now + 900;
+                  emit('ig_task_found', {
+                    taskUrl: extractedRawUrl,
+                    actionType: isLikeContext(modalText, extractedRawUrl) ? 'LIKE' : 'FOLLOW',
+                    label: 'Lien Instagram modal',
+                    handle: modalHandle
+                  });
+                  return;
+                }
+              }
+
+              // 2c-fallback. Click PR Social's "www.instagram.com... ↗" link box via its real interactive parent!
               var igLinkCandidates = Array.prototype.slice.call(activeModal.querySelectorAll('a, button, [role="button"], span, div')).filter(function(el) {
                 if (!isVisible(el) || isDisabledBtn(el)) return false;
                 var r = el.getBoundingClientRect();
-                if (r.height < 20 || r.height > 82 || r.width < 100) return false;
+                if (r.height < 20 || r.height > 92 || r.width < 90) return false;
                 var t = textOf(el);
-                if (t.length < 10 || t.length > 68) return false;
+                if (t.length < 10 || t.length > 80) return false;
                 if (t.indexOf('copier') >= 0 || t.indexOf('copy') >= 0 || isForbiddenDangerBtn(t)) return false;
                 return t.indexOf('www.instagram.com') >= 0 || t.indexOf('instagram.com/') >= 0;
               });
               if (igLinkCandidates.length > 0 && (!modalHandle || !isSkippedSig(modalHandle))) {
-                // Prefer the deepest/most specific clickable element so onClick actually fires!
                 igLinkCandidates.sort(function(a, b) {
                   var areaA = a.getBoundingClientRect().width * a.getBoundingClientRect().height;
                   var areaB = b.getBoundingClientRect().width * b.getBoundingClientRect().height;
                   return areaA - areaB;
                 });
                 var igLinkBox = igLinkCandidates[0];
-                clickWithLock(igLinkBox, 480);
+                var interactiveTarget = (igLinkBox.closest && igLinkBox.closest('a[href], button, [role="button"]')) || igLinkBox;
+                var directHref = findHrefInScope(interactiveTarget);
+                if (isIgHref(directHref)) {
+                  window.__prTurboClickLockUntil = now + 900;
+                  emit('ig_task_found', {
+                    taskUrl: directHref,
+                    actionType: isLikeContext(modalText, directHref) ? 'LIKE' : 'FOLLOW',
+                    label: labelOf(interactiveTarget) || 'Lien Instagram',
+                    handle: modalHandle
+                  });
+                  return;
+                }
+                clickWithLock(interactiveTarget, 480);
                 emit('modal_cta_clicked', {
-                  label: labelOf(igLinkBox) || 'Lien Instagram',
+                  label: labelOf(interactiveTarget) || 'Lien Instagram',
                   handle: modalHandle,
                   isIgLinkClick: true
                 });
