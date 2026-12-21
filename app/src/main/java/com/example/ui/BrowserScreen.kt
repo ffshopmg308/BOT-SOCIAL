@@ -194,6 +194,8 @@ fun BrowserScreen(
             allowCancelTask = cmd.allowCancelTask,
             allowClickReverify = cmd.allowClickReverify,
             waitingForVerifyOutcome = cmd.waitingForVerifyOutcome,
+            followOnly = cmd.followOnly,
+            directTurboVerify = cmd.directTurboVerify,
           )
           taskWv?.evaluateJavascript(script, null)
         }
@@ -419,10 +421,15 @@ fun BrowserScreen(
           modifier = Modifier.weight(1f),
         )
         Text(
-          text = "${state.followsDone} ab. • ${state.likesDone} lk • ${state.speedPercent}%",
+          text = if (state.cooldownRemainingSec > 0) {
+            "Pause ${state.formattedCooldown}"
+          } else {
+            val cycleTag = if (state.cycleBreakEnabled) " • ${state.tasksInCurrentCycle}/${state.cycleMaxTasks}" else ""
+            "${state.followsDone} ab. • ${state.likesDone} lk$cycleTag • ${state.speedPercent}%"
+          },
           fontSize = 10.sp,
           fontWeight = FontWeight.Bold,
-          color = PrEmerald,
+          color = if (state.cooldownRemainingSec > 0) PrAmber else PrEmerald,
         )
       }
     }

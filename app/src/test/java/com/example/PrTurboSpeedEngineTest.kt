@@ -15,14 +15,18 @@ class PrTurboSpeedEngineTest {
     val hyper = PrTurboSpeedEngine.computeTimings(300, humanJitterEnabled = true, customHourlyCap = 500)
 
     assertEquals("Prudent", slow.modeLabel)
-    assertEquals("Turbo", mid.modeLabel)
+    assertEquals("B1 Turbo", mid.modeLabel)
     assertEquals("Hyper x3", hyper.modeLabel)
     assertTrue(slow.domScanIntervalMs > mid.domScanIntervalMs)
     assertTrue(mid.domScanIntervalMs > hyper.domScanIntervalMs)
     assertTrue(slow.igLoadWaitMs > hyper.igLoadWaitMs)
     assertTrue(slow.igTimeoutMs > hyper.igTimeoutMs)
     assertTrue(slow.jitterPercent >= hyper.jitterPercent)
-    assertTrue(hyper.domScanIntervalMs <= 120L)
+    assertTrue(hyper.domScanIntervalMs <= 80L)
+    assertEquals(50, PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS)
+    assertEquals(30, PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES)
+    assertEquals(200, PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT)
+    assertEquals(12_000L, PrTurboSpeedEngine.computeTimings(200, customIgTimeoutSec = 12).igTimeoutMs)
   }
 
   @Test

@@ -20,6 +20,14 @@ data class PersistedSettings(
   val humanJitterEnabled: Boolean = true,
   val autoSwitchOnNoTasks: Boolean = true,
   val skipComments: Boolean = true,
+  val followOnlyMode: Boolean = true,
+  val directTurboVerify: Boolean = true,
+  val keepScreenOn: Boolean = true,
+  val cycleBreakEnabled: Boolean = true,
+  val cycleMaxTasks: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS,
+  val cycleBreakMinutes: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES,
+  val reverifyDelaySec: Int = PrTurboSpeedEngine.DEFAULT_REVERIFY_DELAY_SEC,
+  val igTimeoutSec: Int = PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC,
   val useEmbeddedInstagram: Boolean = true,
   val preferIgLite: Boolean = true,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
@@ -42,6 +50,14 @@ class AutomationRepository(private val context: Context) {
     val HUMAN_JITTER = booleanPreferencesKey("human_jitter_enabled")
     val AUTO_SWITCH_NO_TASKS = booleanPreferencesKey("auto_switch_no_tasks")
     val SKIP_COMMENTS = booleanPreferencesKey("skip_comments")
+    val FOLLOW_ONLY_MODE = booleanPreferencesKey("follow_only_mode")
+    val DIRECT_TURBO_VERIFY = booleanPreferencesKey("direct_turbo_verify")
+    val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+    val CYCLE_BREAK_ENABLED = booleanPreferencesKey("cycle_break_enabled")
+    val CYCLE_MAX_TASKS = intPreferencesKey("cycle_max_tasks")
+    val CYCLE_BREAK_MINUTES = intPreferencesKey("cycle_break_minutes")
+    val REVERIFY_DELAY_SEC = intPreferencesKey("reverify_delay_sec")
+    val IG_TIMEOUT_SEC = intPreferencesKey("ig_timeout_sec")
     val USE_EMBEDDED_IG = booleanPreferencesKey("use_embedded_instagram")
     val PREFER_IG_LITE = booleanPreferencesKey("prefer_ig_lite")
     val MAX_TASKS_PER_HOUR = intPreferencesKey("max_tasks_per_hour")
@@ -67,6 +83,18 @@ class AutomationRepository(private val context: Context) {
         humanJitterEnabled = prefs[Keys.HUMAN_JITTER] ?: true,
         autoSwitchOnNoTasks = prefs[Keys.AUTO_SWITCH_NO_TASKS] ?: true,
         skipComments = prefs[Keys.SKIP_COMMENTS] ?: true,
+        followOnlyMode = prefs[Keys.FOLLOW_ONLY_MODE] ?: true,
+        directTurboVerify = prefs[Keys.DIRECT_TURBO_VERIFY] ?: true,
+        keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
+        cycleBreakEnabled = prefs[Keys.CYCLE_BREAK_ENABLED] ?: true,
+        cycleMaxTasks = (prefs[Keys.CYCLE_MAX_TASKS] ?: PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS)
+          .coerceIn(PrTurboSpeedEngine.MIN_CYCLE_MAX_TASKS, PrTurboSpeedEngine.MAX_CYCLE_MAX_TASKS),
+        cycleBreakMinutes = (prefs[Keys.CYCLE_BREAK_MINUTES] ?: PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES)
+          .coerceIn(PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES, PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES),
+        reverifyDelaySec = (prefs[Keys.REVERIFY_DELAY_SEC] ?: PrTurboSpeedEngine.DEFAULT_REVERIFY_DELAY_SEC)
+          .coerceIn(PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC),
+        igTimeoutSec = (prefs[Keys.IG_TIMEOUT_SEC] ?: PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC)
+          .coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC),
         useEmbeddedInstagram = prefs[Keys.USE_EMBEDDED_IG] ?: true,
         preferIgLite = prefs[Keys.PREFER_IG_LITE] ?: true,
         maxTasksPerHour = (prefs[Keys.MAX_TASKS_PER_HOUR] ?: PrTurboSpeedEngine.DEFAULT_HOURLY_CAP)
@@ -90,6 +118,14 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.HUMAN_JITTER] = s.humanJitterEnabled
       prefs[Keys.AUTO_SWITCH_NO_TASKS] = s.autoSwitchOnNoTasks
       prefs[Keys.SKIP_COMMENTS] = s.skipComments
+      prefs[Keys.FOLLOW_ONLY_MODE] = s.followOnlyMode
+      prefs[Keys.DIRECT_TURBO_VERIFY] = s.directTurboVerify
+      prefs[Keys.KEEP_SCREEN_ON] = s.keepScreenOn
+      prefs[Keys.CYCLE_BREAK_ENABLED] = s.cycleBreakEnabled
+      prefs[Keys.CYCLE_MAX_TASKS] = s.cycleMaxTasks.coerceIn(PrTurboSpeedEngine.MIN_CYCLE_MAX_TASKS, PrTurboSpeedEngine.MAX_CYCLE_MAX_TASKS)
+      prefs[Keys.CYCLE_BREAK_MINUTES] = s.cycleBreakMinutes.coerceIn(PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES, PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES)
+      prefs[Keys.REVERIFY_DELAY_SEC] = s.reverifyDelaySec.coerceIn(PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC)
+      prefs[Keys.IG_TIMEOUT_SEC] = s.igTimeoutSec.coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC)
       prefs[Keys.USE_EMBEDDED_IG] = s.useEmbeddedInstagram
       prefs[Keys.PREFER_IG_LITE] = s.preferIgLite
       prefs[Keys.MAX_TASKS_PER_HOUR] = s.maxTasksPerHour.coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP)

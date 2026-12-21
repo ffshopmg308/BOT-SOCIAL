@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.automation.AutomationPhase
 import com.example.automation.AutomationState
 import com.example.automation.SiteMode
 import com.example.ui.theme.PrAmber
@@ -86,6 +87,7 @@ fun HomeDashboardCard(
   onOpenLogs: () -> Unit,
   onResetStats: () -> Unit,
   onOpenDonation: () -> Unit,
+  onSkipBreak: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -149,6 +151,59 @@ fun HomeDashboardCard(
           color = Color(0xFFCBD5E1),
           fontSize = 12.sp,
         )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
+            Text(
+              text = if (state.followOnlyMode) "Abonnements seuls" else "Abonnements + Likes",
+              color = PrCyan,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+          }
+          if (state.cycleBreakEnabled) {
+            Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
+              Text(
+                text = "Cycle : ${state.tasksInCurrentCycle}/${state.cycleMaxTasks} • Pause ${state.cycleBreakMinutes}m",
+                color = Color(0xFFE2E8F0),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              )
+            }
+          }
+        }
+
+        if (state.phase == AutomationPhase.COOLING_DOWN && state.cooldownRemainingSec > 0) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = PrAmber.copy(alpha = 0.2f),
+            border = BorderStroke(1.dp, PrAmber),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = "Pause cycle : ${state.formattedCooldown}",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+              )
+              OutlinedButton(
+                onClick = onSkipBreak,
+                border = BorderStroke(1.dp, PrAmber),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("home_skip_break_button"),
+              ) {
+                Text("Passer", color = PrAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           Button(

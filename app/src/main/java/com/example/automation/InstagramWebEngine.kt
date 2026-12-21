@@ -8,7 +8,7 @@ package com.example.automation
  * - Follow ("S'abonner", "Suivre", "Suivre en retour", "Follow", "Follow back", "Seguir")
  * - Like ("J'aime", "Like", "Aimer", "Me gusta", "Curtir" + largest SVG heart aria-label)
  * - Auto-switches to LIKE when the loaded Instagram URL is a post/reel (/p/, /reel/, /reels/, /tv/)
- * - Strict anti-unfollow ("Suivi(e)", "Suivi", "Suivie", "Abonné(e)", "Abonné", "Following", "Requested", "Demandé", "En attente", "Siguiendo", "Seguindo")
+ * - Strict anti-unfollow ("Suivi(e)", "Suivi", "Suivie", "Abonné(e)", "Abonnée", "Abonné", "Followed", "Following", "Requested", "Demandé", "En attente", "Siguiendo", "Seguindo")
  * - Strict anti-unlike ("Je n'aime plus", "Unlike", "Retirer le j'aime", "Ya no me gusta", "Descurtir")
  * - Login wall, Action blocked (auto-pause), Page unavailable (skip), popup dismissal
  * - Explicitly ignores and never clicks "Utiliser Instagram Lite" promo banners
@@ -214,7 +214,7 @@ object InstagramWebEngine {
           // FOLLOW (default for profiles)
           var alreadyFollowWords = [
             'suivi(e)', 'suivie', 'suivi', 'abonne(e)', 'abonné(e)', 'abonnee', 'abonnée',
-            'abonné', 'abonne', 'following', 'demandé', 'demande', 'demandée', 'requested',
+            'abonné', 'abonne', 'followed', 'following', 'demandé', 'demande', 'demandée', 'requested',
             'en attente', 'se désabonner', 'unfollow', 'siguiendo', 'seguindo'
           ];
           var followWords = ['s\'abonner', 'sabonner', 'suivre en retour', 'suivre', 'follow back', 'follow', 'seguir'];
@@ -233,7 +233,7 @@ object InstagramWebEngine {
           function isFollowActionLabel(t) {
             if (!t || t.length < 4 || t.length > 22) return false;
             if (isPromoIgLite(t)) return false;
-            if (/\d/.test(t) || t.indexOf('suivi') >= 0 || t.indexOf('abonnés') >= 0 || t.indexOf('abonnes') >= 0 || t.indexOf('followers') >= 0 || t.indexOf('following') >= 0 || t.indexOf('abonné') >= 0 || t.indexOf('abonne') >= 0 || t.indexOf('unfollow') >= 0 || t.indexOf('demand') >= 0 || t.indexOf('request') >= 0) {
+            if (/\d/.test(t) || t.indexOf('suivi') >= 0 || t.indexOf('abonnés') >= 0 || t.indexOf('abonnes') >= 0 || t.indexOf('followers') >= 0 || t.indexOf('followed') >= 0 || t.indexOf('following') >= 0 || t.indexOf('abonné') >= 0 || t.indexOf('abonne') >= 0 || t.indexOf('unfollow') >= 0 || t.indexOf('demand') >= 0 || t.indexOf('request') >= 0) {
               return false;
             }
             return followWords.some(function(w) { return t === w; });

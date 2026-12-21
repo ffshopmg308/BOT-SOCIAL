@@ -19,7 +19,7 @@ enum class AutomationPhase(val label: String) {
   VERIFYING_TASK("Vérification tâche"),
   NEXT_TASK("Tâche suivante"),
   WAITING_FOR_USER("Intervention requise"),
-  COOLING_DOWN("Pause plafond horaire"),
+  COOLING_DOWN("Pause cycle"),
   PAUSED("En pause"),
   ERROR("Erreur"),
 }
@@ -73,11 +73,20 @@ data class AutomationState(
   val errorsCount: Int = 0,
   val webViewRecoveriesCount: Int = 0,
   val tasksInLastHour: Int = 0,
+  val tasksInCurrentCycle: Int = 0,
   val cooldownRemainingSec: Int = 0,
   val speedPercent: Int = PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT,
   val humanJitterEnabled: Boolean = true,
   val autoSwitchOnNoTasks: Boolean = true,
   val skipComments: Boolean = true,
+  val followOnlyMode: Boolean = true,
+  val directTurboVerify: Boolean = true,
+  val keepScreenOn: Boolean = true,
+  val cycleBreakEnabled: Boolean = true,
+  val cycleMaxTasks: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS,
+  val cycleBreakMinutes: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES,
+  val reverifyDelaySec: Int = PrTurboSpeedEngine.DEFAULT_REVERIFY_DELAY_SEC,
+  val igTimeoutSec: Int = PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
   val showOverlayWhenIdle: Boolean = true,
   val hideOverlayInsideApp: Boolean = true,
@@ -93,7 +102,20 @@ data class AutomationState(
     get() = followsDone + likesDone
 
   val timings: PrTurboTimings
-    get() = PrTurboSpeedEngine.computeTimings(speedPercent, humanJitterEnabled, maxTasksPerHour)
+    get() = PrTurboSpeedEngine.computeTimings(
+      speedPercent = speedPercent,
+      humanJitterEnabled = humanJitterEnabled,
+      customHourlyCap = maxTasksPerHour,
+      customIgTimeoutSec = igTimeoutSec,
+    )
+
+  val formattedCooldown: String
+    get() {
+      val s = cooldownRemainingSec.coerceAtLeast(0)
+      val mins = s / 60
+      val secs = s % 60
+      return String.format("%02d:%02d", mins, secs)
+    }
 
   val hasAnyInstagramApp: Boolean
     get() = isIgLiteInstalled || isIgAndroidInstalled

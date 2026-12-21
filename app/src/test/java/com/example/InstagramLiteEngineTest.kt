@@ -43,6 +43,9 @@ class InstagramLiteEngineTest {
     val res = InstagramLiteEngine.analyzeFollowScreen(already)
     assertEquals(IgScreenOutcome.ALREADY_DONE, res.outcome)
 
+    assertEquals(IgScreenOutcome.ALREADY_DONE, InstagramLiteEngine.analyzeFollowScreen(listOf(node(text = "Followed"))).outcome)
+    assertEquals(IgScreenOutcome.ALREADY_DONE, InstagramLiteEngine.analyzeFollowScreen(listOf(node(text = "Suivi(e)"))).outcome)
+
     val ready = listOf(node(text = "S'abonner"))
     val res2 = InstagramLiteEngine.analyzeFollowScreen(ready)
     assertEquals(IgScreenOutcome.READY_TO_ACT, res2.outcome)

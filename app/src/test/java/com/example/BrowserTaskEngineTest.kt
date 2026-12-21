@@ -110,6 +110,8 @@ class BrowserTaskEngineTest {
       allowCancelTask = true,
       allowClickReverify = false,
       waitingForVerifyOutcome = true,
+      followOnly = true,
+      directTurboVerify = true,
     )
     assertTrue(script.contains("findActiveModal"))
     assertTrue(script.contains("commencer"))
@@ -117,6 +119,12 @@ class BrowserTaskEngineTest {
     assertTrue(script.contains("ouvrir le profil"))
     assertTrue(script.contains("ouvrir l\\'autre tâche"))
     assertTrue(script.contains("garder la tâche"))
+    assertTrue(script.contains("en vérification"))
+    assertTrue(script.contains("vérification..."))
+    assertTrue(script.contains("tâche suivante"))
+    assertTrue(script.contains("nextClicked: true"))
+    assertTrue(script.contains("le lien ne fonctionne pas"))
+    assertTrue(script.contains("ouvrir « mes tâches »"))
     assertTrue(script.contains("countdown_wait"))
     assertTrue(script.contains("places_taken"))
     assertTrue(script.contains("modal_countdown"))
@@ -124,11 +132,29 @@ class BrowserTaskEngineTest {
     assertTrue(script.contains("verify_confirmed"))
     assertTrue(script.contains("un peu trop vite"))
     assertTrue(script.contains("isDisabledBtn"))
+    assertTrue(script.contains("isDarkGreyLoadingBg"))
+    assertTrue(script.contains("aria-busy"))
+    assertTrue(script.contains("pointerEvents === 'none'"))
+    assertTrue(script.contains("animate-spin"))
+    assertTrue(script.contains("fresh_start_modal"))
+    assertTrue(script.contains("www.instagram.com"))
+    assertTrue(script.contains("raw.indexOf('..') >= 0"))
     assertTrue(script.contains("isReverifyButton"))
     assertTrue(script.contains("isVerifyButton"))
+    assertTrue(script.contains("isForbiddenDangerBtn"))
     assertTrue(script.contains("if (true)"))
     assertTrue(script.contains("@blocked_user"))
     assertFalse(script.contains("lien apparaît"))
+
+    val turboScript = BrowserTaskEngine.buildDomActionScript(
+      site = com.example.automation.TaskSite.TURBO_ABONNES,
+      phaseName = "VERIFYING_TASK",
+      allowOpenTask = false,
+      allowClickVerify = true,
+      allowClickNext = false,
+      directTurboVerify = true,
+    )
+    assertTrue(turboScript.contains("(false || true) && reverifyBtn"))
 
     val popupHook = BrowserTaskEngine.buildInstantPopupHookScript()
     assertTrue(popupHook.contains("onInstagramUrl"))

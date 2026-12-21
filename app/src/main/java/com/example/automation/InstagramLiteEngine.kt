@@ -24,8 +24,9 @@ object InstagramLiteEngine {
   const val IG_ANDROID_PACKAGE = "com.instagram.android"
 
   private val ALREADY_FOLLOWING_WORDS = listOf(
-    "suivi(e)", "suivie", "suivi", "abonné(e)", "abonné", "abonne", "following", "requested",
-    "demandé", "demande", "en attente", "se désabonner", "unfollow", "siguiendo", "seguindo",
+    "suivi(e)", "suivie", "suivi", "abonné(e)", "abonnée", "abonnee", "abonné", "abonne",
+    "followed", "following", "requested", "demandé", "demande", "en attente",
+    "se désabonner", "unfollow", "siguiendo", "seguindo",
   )
 
   private val FOLLOW_BUTTON_WORDS = listOf(
@@ -82,8 +83,8 @@ object InstagramLiteEngine {
       val t = node.combinedText.trim().lowercase()
       if (t.length !in 3..24) return@filter false
       val matches = FOLLOW_BUTTON_WORDS.any { w -> t == w || t == "$w +" }
-      val excluded = t.contains("abonnés") || t.contains("followers") || t.contains("following") ||
-        t.contains("abonné") || t.contains("unfollow")
+      val excluded = t.contains("abonnés") || t.contains("followers") || t.contains("followed") ||
+        t.contains("following") || t.contains("abonné") || t.contains("unfollow")
       matches && !excluded
     }
 

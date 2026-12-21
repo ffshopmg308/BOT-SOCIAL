@@ -47,6 +47,8 @@ sealed class BrowserCommand {
     val allowCancelTask: Boolean = false,
     val allowClickReverify: Boolean = false,
     val waitingForVerifyOutcome: Boolean = false,
+    val followOnly: Boolean = true,
+    val directTurboVerify: Boolean = true,
   ) : BrowserCommand()
   data class InjectInstagramScan(
     val actionType: IgActionType,
@@ -156,6 +158,14 @@ object AutomationCoordinator {
             humanJitterEnabled = saved.humanJitterEnabled,
             autoSwitchOnNoTasks = saved.autoSwitchOnNoTasks,
             skipComments = saved.skipComments,
+            followOnlyMode = saved.followOnlyMode,
+            directTurboVerify = saved.directTurboVerify,
+            keepScreenOn = saved.keepScreenOn,
+            cycleBreakEnabled = saved.cycleBreakEnabled,
+            cycleMaxTasks = saved.cycleMaxTasks,
+            cycleBreakMinutes = saved.cycleBreakMinutes,
+            reverifyDelaySec = saved.reverifyDelaySec,
+            igTimeoutSec = saved.igTimeoutSec,
             useEmbeddedInstagram = saved.useEmbeddedInstagram,
             preferIgLite = saved.preferIgLite,
             maxTasksPerHour = saved.maxTasksPerHour,
@@ -475,6 +485,77 @@ object AutomationCoordinator {
     persistPreferences()
   }
 
+  fun setFollowOnlyMode(enabled: Boolean) {
+    _state.update { it.copy(followOnlyMode = enabled) }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      if (enabled) "Mode tâches : Abonnements Instagram seulement" else "Mode tâches : Abonnements + Likes",
+      category = LogCategory.SYSTEM,
+    )
+  }
+
+  fun setDirectTurboVerify(enabled: Boolean) {
+    _state.update { it.copy(directTurboVerify = enabled) }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      if (enabled) "Vérification directe B1 activée (TurboAbonnés)" else "Vérification prudente activée",
+      category = LogCategory.SPEED,
+    )
+  }
+
+  fun setKeepScreenOn(enabled: Boolean) {
+    _state.update { it.copy(keepScreenOn = enabled) }
+    persistPreferences()
+  }
+
+  fun setCycleBreakEnabled(enabled: Boolean) {
+    _state.update { it.copy(cycleBreakEnabled = enabled) }
+    persistPreferences()
+  }
+
+  fun setCycleMaxTasks(maxTasks: Int) {
+    val clamped = maxTasks.coerceIn(PrTurboSpeedEngine.MIN_CYCLE_MAX_TASKS, PrTurboSpeedEngine.MAX_CYCLE_MAX_TASKS)
+    _state.update { it.copy(cycleMaxTasks = clamped) }
+    persistPreferences()
+  }
+
+  fun setCycleBreakMinutes(minutes: Int) {
+    val clamped = minutes.coerceIn(PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES, PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES)
+    _state.update { it.copy(cycleBreakMinutes = clamped) }
+    persistPreferences()
+  }
+
+  fun setReverifyDelaySec(seconds: Int) {
+    val clamped = seconds.coerceIn(PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC)
+    _state.update { it.copy(reverifyDelaySec = clamped) }
+    persistPreferences()
+  }
+
+  fun setIgTimeoutSec(seconds: Int) {
+    val clamped = seconds.coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC)
+    _state.update { it.copy(igTimeoutSec = clamped) }
+    persistPreferences()
+  }
+
+  fun skipCycleBreak() {
+    cooldownJob?.cancel()
+    cooldownJob = null
+    _state.update {
+      it.copy(
+        cooldownRemainingSec = 0,
+        tasksInCurrentCycle = 0,
+        phase = if (it.isRunning && !it.isPaused) AutomationPhase.SCANNING_BROWSER else it.phase,
+        hudTelemetry = "Pause passée — reprise immédiate",
+      )
+    }
+    log(LogLevel.INFO, "Pause de cycle passée manuellement — compteur cycle remis à 0", category = LogCategory.SYSTEM)
+    if (_state.value.isRunning && !_state.value.isPaused) {
+      startDomLoop()
+    }
+  }
+
   fun setUseEmbeddedInstagram(enabled: Boolean) {
     _state.update { it.copy(useEmbeddedInstagram = enabled) }
     persistPreferences()
@@ -636,6 +717,10 @@ object AutomationCoordinator {
     if (!BrowserTaskEngine.isInstagramUrl(resolved)) return
     if (isTargetRecentlySkipped(resolved, "")) return
     val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, label)
+    if (s.followOnlyMode && action == IgActionType.LIKE) {
+      logDomThrottled(LogLevel.INFO, "Lien Like ignoré (mode Abonnements seuls)", category = LogCategory.ANTI_BOT)
+      return
+    }
     launchInstagramTask(resolved, action, label = label.ifBlank { "Lien IG" }, handle = extractHandleFromIgUrl(resolved))
   }
 
@@ -815,6 +900,10 @@ object AutomationCoordinator {
           }
           val actionStr = obj.optString("actionType", "FOLLOW")
           val action = runCatching { IgActionType.valueOf(actionStr) }.getOrDefault(IgActionType.FOLLOW)
+          if (_state.value.followOnlyMode && action == IgActionType.LIKE) {
+            logDomThrottled(LogLevel.INFO, "Tâche Like ignorée (mode Abonnements seuls)", category = LogCategory.ANTI_BOT)
+            return@runCatching
+          }
           if (taskUrl.isNotBlank() && BrowserTaskEngine.isInstagramUrl(taskUrl)) {
             launchInstagramTask(taskUrl, action, label = label, handle = resolvedHandle)
           }
@@ -857,8 +946,9 @@ object AutomationCoordinator {
             _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER, hudTelemetry = "Revérifier ignoré → tâche suivante") }
             return@runCatching
           }
-          val detectedSec = obj.optInt("seconds", 5).coerceIn(4, 10)
-          val waitMs = maxOf(detectedSec * 1_000L, 4_800L + (reverifyAttempts - 1) * 1_000L)
+          val detectedSec = obj.optInt("seconds", _state.value.reverifyDelaySec).coerceIn(2, 15)
+          val baseSec = maxOf(detectedSec, _state.value.reverifyDelaySec)
+          val waitMs = maxOf((baseSec * 1_000L) + (reverifyAttempts - 1) * 1_000L, 2_000L)
           lastReverifyAllowedAtMs = System.currentTimeMillis() + waitMs
           log(
             LogLevel.INFO,
@@ -892,6 +982,7 @@ object AutomationCoordinator {
         }
 
         "verify_confirmed" -> {
+          val nextClicked = obj.optBoolean("nextClicked", false)
           reverifyCooldownJob?.cancel()
           reverifyCooldownJob = null
           waitingForVerifyOutcome = false
@@ -902,11 +993,30 @@ object AutomationCoordinator {
           verifyAttemptsForCurrentTask = 0
           modalWaitingTicks = 0
           if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
-          log(LogLevel.SUCCESS, "Tâche validée (${label.ifBlank { "OK" }})", details = handle.ifBlank { null }, category = LogCategory.DOM)
+          val cur = _state.value
+          if (cur.cycleBreakEnabled && cur.tasksInCurrentCycle >= cur.cycleMaxTasks) {
+            log(
+              LogLevel.SUCCESS,
+              "Cycle terminé (${cur.tasksInCurrentCycle}/${cur.cycleMaxTasks}) — pause ${cur.cycleBreakMinutes} min",
+              category = LogCategory.SYSTEM,
+            )
+            startCooldownWait(
+              reason = "Cycle ${cur.tasksInCurrentCycle}/${cur.cycleMaxTasks} atteint — pause ${cur.cycleBreakMinutes} min",
+              durationSec = cur.cycleBreakMinutes * 60,
+              resetCycleAfter = true,
+            )
+            return@runCatching
+          }
+          log(
+            LogLevel.SUCCESS,
+            if (nextClicked) "En vérification ✓ → Tâche suivante" else "Tâche validée (${label.ifBlank { "OK" }})",
+            details = handle.ifBlank { null },
+            category = LogCategory.DOM,
+          )
           _state.update {
             it.copy(
-              phase = AutomationPhase.NEXT_TASK,
-              hudTelemetry = "Validée ✓ → tâche suivante",
+              phase = if (nextClicked) AutomationPhase.SCANNING_BROWSER else AutomationPhase.NEXT_TASK,
+              hudTelemetry = if (nextClicked) "En vérification ✓ → prochaine tâche" else "Validée ✓ → tâche suivante",
             )
           }
         }
@@ -1048,6 +1158,25 @@ object AutomationCoordinator {
           handleNoTaskTick(pageAlert == PageAlertType.NO_TASKS)
         }
 
+        "fresh_start_modal" -> {
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          verifyAttemptsForCurrentTask = 0
+          verifyConfirmWaitTicks = 0
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          shouldCancelCurrentModal = false
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.SCANNING_BROWSER,
+              hudTelemetry = "Nouvelle tâche prête → Commencer…",
+            )
+          }
+          logDomThrottled(LogLevel.INFO, "Modale Commencer détectée → bascule rapide", details = handle.ifBlank { null }, category = LogCategory.DOM)
+          emitImmediateDomScan()
+        }
+
         "scan_heartbeat" -> {
           if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
             verifyAttemptsForCurrentTask++
@@ -1139,9 +1268,21 @@ object AutomationCoordinator {
     if (!s.isRunning || s.isPaused) return
 
     val now = System.currentTimeMillis()
-    if (url == lastLaunchedUrl && (now - lastLaunchedAtMs) < 3_000L) return
+    if (url == lastLaunchedUrl && (now - lastLaunchedAtMs) < 2_400L) return
+    if (s.cycleBreakEnabled && s.tasksInCurrentCycle >= s.cycleMaxTasks) {
+      startCooldownWait(
+        reason = "Cycle ${s.tasksInCurrentCycle}/${s.cycleMaxTasks} atteint — pause ${s.cycleBreakMinutes} min",
+        durationSec = s.cycleBreakMinutes * 60,
+        resetCycleAfter = true,
+      )
+      return
+    }
     if (isHourlyCapReached(now)) {
-      startCooldownWait()
+      startCooldownWait(
+        reason = "Plafond horaire atteint — pause sécurité 60s",
+        durationSec = 60,
+        resetCycleAfter = false,
+      )
       return
     }
 
@@ -1241,7 +1382,7 @@ object AutomationCoordinator {
     _browserCommands.tryEmit(
       BrowserCommand.InjectInstagramScan(
         actionType = actionType,
-        stepCooldownMs = (s.timings.domClickDelayMs * 2L).coerceIn(220L, 700L),
+        stepCooldownMs = (s.timings.domClickDelayMs * 2L).coerceIn(160L, 580L),
         verifyOnly = verifyOnly,
       ),
     )
@@ -1407,7 +1548,7 @@ object AutomationCoordinator {
     val s = _state.value
     if (!s.isRunning || s.isPaused || s.pendingTask != null || s.isPageLoading || s.activeAlert != PageAlertType.NONE) return
     if (lastReverifyAllowedAtMs > 0L && System.currentTimeMillis() < lastReverifyAllowedAtMs) return
-    val stepCooldown = (s.timings.domClickDelayMs * 2L).coerceIn(260L, 850L)
+    val stepCooldown = (s.timings.domClickDelayMs * 2L).coerceIn(180L, 650L)
     _browserCommands.tryEmit(
       BrowserCommand.InjectDomScan(
         site = s.activeSite,
@@ -1421,6 +1562,8 @@ object AutomationCoordinator {
         allowCancelTask = shouldCancelCurrentModal,
         allowClickReverify = allowClickReverifyNow,
         waitingForVerifyOutcome = waitingForVerifyOutcome,
+        followOnly = s.followOnlyMode,
+        directTurboVerify = s.directTurboVerify,
       ),
     )
   }
@@ -1451,7 +1594,12 @@ object AutomationCoordinator {
   private fun recordTaskTimestamp(nowMs: Long) {
     completedTimestampsMs.addLast(nowMs)
     pruneHourlyWindow(nowMs)
-    _state.update { it.copy(tasksInLastHour = completedTimestampsMs.size) }
+    _state.update {
+      it.copy(
+        tasksInLastHour = completedTimestampsMs.size,
+        tasksInCurrentCycle = it.tasksInCurrentCycle + 1,
+      )
+    }
   }
 
   private fun pruneHourlyWindow(nowMs: Long) {
@@ -1466,24 +1614,45 @@ object AutomationCoordinator {
     return completedTimestampsMs.size >= _state.value.maxTasksPerHour
   }
 
-  private fun startCooldownWait() {
+  private fun startCooldownWait(
+    reason: String = "Pause de sécurité",
+    durationSec: Int = 60,
+    resetCycleAfter: Boolean = false,
+  ) {
     if (cooldownJob?.isActive == true) return
+    val totalSec = durationSec.coerceAtLeast(10)
     _state.update {
       it.copy(
         phase = AutomationPhase.COOLING_DOWN,
-        cooldownRemainingSec = 60,
-        hudTelemetry = "Plafond horaire atteint — pause sécurité 60s",
+        cooldownRemainingSec = totalSec,
+        hudTelemetry = reason,
       )
     }
+    log(LogLevel.INFO, reason, category = LogCategory.SYSTEM)
     cooldownJob = scope.launch {
-      var remaining = 60
+      var remaining = totalSec
       while (remaining > 0 && _state.value.isRunning && !_state.value.isPaused) {
-        _state.update { it.copy(cooldownRemainingSec = remaining) }
+        val mm = remaining / 60
+        val ss = remaining % 60
+        _state.update {
+          it.copy(
+            cooldownRemainingSec = remaining,
+            hudTelemetry = String.format("Pause cycle • reprise dans %02d:%02d", mm, ss),
+          )
+        }
         delay(1_000L)
         remaining--
       }
       if (_state.value.isRunning && !_state.value.isPaused) {
-        _state.update { it.copy(cooldownRemainingSec = 0, phase = AutomationPhase.SCANNING_BROWSER) }
+        _state.update {
+          it.copy(
+            cooldownRemainingSec = 0,
+            tasksInCurrentCycle = if (resetCycleAfter) 0 else it.tasksInCurrentCycle,
+            phase = AutomationPhase.SCANNING_BROWSER,
+            hudTelemetry = "Fin de pause — reprise rapide",
+          )
+        }
+        log(LogLevel.SUCCESS, "Fin de pause — reprise automatique du cycle", category = LogCategory.SYSTEM)
       }
     }
   }
@@ -1504,6 +1673,7 @@ object AutomationCoordinator {
         errorsCount = 0,
         webViewRecoveriesCount = 0,
         tasksInLastHour = 0,
+        tasksInCurrentCycle = 0,
       )
     }
     scope.launch { runCatching { repository?.resetStats() } }
@@ -1592,6 +1762,14 @@ object AutomationCoordinator {
             humanJitterEnabled = s.humanJitterEnabled,
             autoSwitchOnNoTasks = s.autoSwitchOnNoTasks,
             skipComments = s.skipComments,
+            followOnlyMode = s.followOnlyMode,
+            directTurboVerify = s.directTurboVerify,
+            keepScreenOn = s.keepScreenOn,
+            cycleBreakEnabled = s.cycleBreakEnabled,
+            cycleMaxTasks = s.cycleMaxTasks,
+            cycleBreakMinutes = s.cycleBreakMinutes,
+            reverifyDelaySec = s.reverifyDelaySec,
+            igTimeoutSec = s.igTimeoutSec,
             useEmbeddedInstagram = s.useEmbeddedInstagram,
             preferIgLite = s.preferIgLite,
             maxTasksPerHour = s.maxTasksPerHour,

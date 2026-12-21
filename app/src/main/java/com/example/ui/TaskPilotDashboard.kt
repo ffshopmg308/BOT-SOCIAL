@@ -145,6 +145,7 @@ fun TaskPilotDashboard(
             Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
           },
           onOpenDonation = { showManualDonation = true },
+          onSkipBreak = viewModel::skipCycleBreak,
           modifier = Modifier.fillMaxSize().zIndex(2f),
         )
       }
@@ -156,6 +157,15 @@ fun TaskPilotDashboard(
           onToggleJitter = viewModel::setHumanJitterEnabled,
           onToggleAutoSwitch = viewModel::setAutoSwitchOnNoTasks,
           onToggleSkipComments = viewModel::setSkipComments,
+          onToggleFollowOnly = viewModel::setFollowOnlyMode,
+          onToggleDirectTurboVerify = viewModel::setDirectTurboVerify,
+          onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+          onToggleCycleBreak = viewModel::setCycleBreakEnabled,
+          onCycleMaxTasksChange = viewModel::setCycleMaxTasks,
+          onCycleBreakMinutesChange = viewModel::setCycleBreakMinutes,
+          onReverifyDelaySecChange = viewModel::setReverifyDelaySec,
+          onIgTimeoutSecChange = viewModel::setIgTimeoutSec,
+          onSkipCycleBreak = viewModel::skipCycleBreak,
           onToggleEmbeddedInstagram = viewModel::setUseEmbeddedInstagram,
           onTogglePreferIgLite = viewModel::setPreferIgLite,
           onHourlyCapChange = viewModel::setMaxTasksPerHour,

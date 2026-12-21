@@ -332,12 +332,16 @@ object BrowserTaskEngine {
     allowCancelTask: Boolean = false,
     allowClickReverify: Boolean = false,
     waitingForVerifyOutcome: Boolean = false,
+    followOnly: Boolean = true,
+    directTurboVerify: Boolean = true,
   ): String {
     val siteKey = site.name
     val skipCommentsJs = if (skipComments) "true" else "false"
     val allowCancelJs = if (allowCancelTask) "true" else "false"
     val allowReverifyJs = if (allowClickReverify) "true" else "false"
     val waitingVerifyOutcomeJs = if (waitingForVerifyOutcome) "true" else "false"
+    val followOnlyJs = if (followOnly) "true" else "false"
+    val directTurboVerifyJs = if (directTurboVerify && site == TaskSite.TURBO_ABONNES) "true" else "false"
     return """
       (function() {
         try {
@@ -410,8 +414,15 @@ object BrowserTaskEngine {
           }
 
           function extractHandle(txt) {
-            var m = String(txt || '').match(/@[a-zA-Z0-9._]{2,32}/);
-            return m ? m[0].toLowerCase() : '';
+            var s = String(txt || '');
+            var m = s.match(/@[a-zA-Z0-9._]{2,32}/);
+            if (!m) return '';
+            var raw = m[0].toLowerCase();
+            if (raw.indexOf('..') >= 0) return '';
+            var nextCh = s.charAt(m.index + m[0].length);
+            if (nextCh === '\u2026' || nextCh === '.') return '';
+            var cleaned = raw.replace(/\.+$/, '');
+            return cleaned.length >= 3 ? cleaned : '';
           }
 
           function clickWithLock(el, lockMs) {
@@ -486,6 +497,14 @@ object BrowserTaskEngine {
                 t.indexOf('vous avez une autre tâche en cours') >= 0 ||
                 t.indexOf('ouvrir l\'autre tâche') >= 0 ||
                 t.indexOf('garder la tâche') >= 0 ||
+                t.indexOf('en vérification') >= 0 ||
+                t.indexOf('en verification') >= 0 ||
+                t.indexOf('tâche suivante') >= 0 ||
+                t.indexOf('tache suivante') >= 0 ||
+                t.indexOf('vérification...') >= 0 ||
+                t.indexOf('verification...') >= 0 ||
+                t.indexOf('vérification…') >= 0 ||
+                t.indexOf('verification…') >= 0 ||
                 t.indexOf('vérifier mon abonnement') >= 0 ||
                 t.indexOf('vérifier mon j\'aime') >= 0 ||
                 t.indexOf('revérifier') >= 0 ||
@@ -502,13 +521,21 @@ object BrowserTaskEngine {
               });
               return candidates[0];
             }
-            // Fallback: detect PR Social fixed/sticky bottom sheet by unique CTA button (including DISABLED countdown buttons!)
+            // Fallback: detect PR Social fixed/sticky bottom sheet by unique CTA button (including DISABLED countdown/loading buttons!)
             var allBtns = Array.prototype.slice.call(document.querySelectorAll('button, a, [role="button"]')).filter(isRendered);
             var startBtn = allBtns.find(function(b) {
               var t = textOf(b);
               return (t.indexOf('commencer') >= 0 && (t.indexOf('$') >= 0 || t.indexOf('€') >= 0 || t.indexOf('dans ') >= 0 || t.length <= 32)) ||
                 t.indexOf('ouvrir l\'autre tâche') >= 0 ||
+                t.indexOf('ouvrir l\'autre tache') >= 0 ||
                 t.indexOf('garder la tâche') >= 0 ||
+                t.indexOf('garder la tache') >= 0 ||
+                t.indexOf('tâche suivante') >= 0 ||
+                t.indexOf('tache suivante') >= 0 ||
+                t.indexOf('vérification...') >= 0 ||
+                t.indexOf('verification...') >= 0 ||
+                t.indexOf('vérification…') >= 0 ||
+                t.indexOf('verification…') >= 0 ||
                 t.indexOf('revérifier') >= 0 ||
                 t.indexOf('reverifier') >= 0 ||
                 t.indexOf('vérifier mon abonnement') >= 0 ||
@@ -525,7 +552,7 @@ object BrowserTaskEngine {
                 if ((st.position === 'fixed' || st.position === 'absolute') && p.getBoundingClientRect().height > 150) {
                   return p;
                 }
-                if ((pt.indexOf('récompense') >= 0 && pt.indexOf('places restantes') >= 0) || pt.indexOf('vous avez une autre tâche en cours') >= 0 || pt.indexOf('un peu trop vite') >= 0) {
+                if ((pt.indexOf('récompense') >= 0 && pt.indexOf('places restantes') >= 0) || pt.indexOf('en vérification') >= 0 || pt.indexOf('vous avez une autre tâche en cours') >= 0 || pt.indexOf('un peu trop vite') >= 0) {
                   return p;
                 }
                 p = p.parentElement;
@@ -536,12 +563,17 @@ object BrowserTaskEngine {
 
           var nonIg = ['tiktok','youtube','youtu.be','facebook','fb.com','twitter','x.com','telegram','t.me','snapchat','vk.com','twitch','discord','pinterest','spotify','soundcloud','threads.net'];
           var igWords = ['instagram','insta','ig.me','reel'];
-          var blockedNavWords = ['associer un compte','autres réseaux','autres reseaux','portefeuille','wallet','mes tâches','mes taches','les mieux payées','connexion','login','déconnexion','logout','profil','accueil','home','plus','aide','support','filtrer','type','tri','toutes les places'];
+          var forbiddenDangerWords = ['le lien ne fonctionne pas','lien ne fonctionne pas','signaler la tâche','signaler la tache','ouvrir « mes tâches »','ouvrir "mes tâches"','ouvrir « mes taches »'];
+          var blockedNavWords = ['associer un compte','autres réseaux','autres reseaux','portefeuille','wallet','mes tâches','mes taches','les mieux payées','connexion','login','déconnexion','logout','profil','accueil','home','plus','aide','support','filtrer','type','tri','toutes les places','le lien ne fonctionne pas','signaler la tâche'];
           var verifyWords = ['vérifier mon abonnement','verifier mon abonnement','vérifier mon j\'aime','vérifier le like','vérifier','verifier','verify','valider','check','confirmer mon abonnement','confirmer le like','confirmer','confirm','j\'ai suivi','j\'ai aimé','j\'ai aime','terminé','termine','effectué','effectue'];
           var reverifyWords = ['revérifier','reverifier','re-vérifier','re-verifier','réessayer','reessayer'];
           var nextWords = ['tâche suivante','tache suivante','next task','suivante','suivant','passer','ignorer','skip','next'];
           var cancelWords = ['annuler la tâche','annuler la tache','annuler','abandonner','cancel'];
           var openTaskWords = ['exécuter','executer','réaliser','realiser','commencer','continuer','reprendre','ouvrir le profil','ouvrir la publication','ouvrir le reel','ouvrir le lien','ouvrir l\'autre tâche','ouvrir','open','lancer','faire','start','go','voir','perform'];
+
+          function isForbiddenDangerBtn(t) {
+            return forbiddenDangerWords.some(function(fw) { return t.indexOf(fw) >= 0; });
+          }
 
           var activeModal = findActiveModal();
           var searchScope = activeModal || document;
@@ -554,13 +586,30 @@ object BrowserTaskEngine {
               .filter(isVisible);
           }
 
+          function isDarkGreyLoadingBg(el, st) {
+            var t = textOf(el);
+            var isPrimaryAction = t.indexOf('commencer') >= 0 || t.indexOf('vérifier') >= 0 || t.indexOf('verifier') >= 0 ||
+              t.indexOf('vérification') >= 0 || t.indexOf('verification') >= 0 || t.indexOf('revérifier') >= 0 || t.indexOf('reverifier') >= 0;
+            if (!isPrimaryAction) return false;
+            var bgImg = String(st.backgroundImage || '').toLowerCase();
+            if (bgImg && bgImg !== 'none' && bgImg.indexOf('gradient') >= 0) return false;
+            var m = String(st.backgroundColor || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+            if (!m) return false;
+            var r = parseInt(m[1], 10), g = parseInt(m[2], 10), b = parseInt(m[3], 10);
+            var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+            return (maxC - minC) <= 24 && maxC >= 18 && maxC <= 115;
+          }
+
           function isDisabledBtn(el) {
             if (!el) return false;
-            if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
+            if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true') return true;
             var st = window.getComputedStyle(el);
             var cls = String(el.className || '').toLowerCase();
-            if (cls.indexOf('disabled') >= 0 || cls.indexOf('cursor-not-allowed') >= 0) return true;
+            if (cls.indexOf('disabled') >= 0 || cls.indexOf('cursor-not-allowed') >= 0 || cls.indexOf('loading') >= 0) return true;
+            if (st.pointerEvents === 'none' || st.cursor === 'wait' || st.cursor === 'progress') return true;
             if (parseFloat(st.opacity || '1') < 0.72) return true;
+            if (el.querySelector && el.querySelector('[class*="spinner"], [class*="animate-spin"], svg[class*="spin"]')) return true;
+            if (isDarkGreyLoadingBg(el, st)) return true;
             return false;
           }
 
@@ -603,13 +652,15 @@ object BrowserTaskEngine {
 
           // 2. If a task modal is open, HANDLE IT EXCLUSIVELY (never click cards behind it!)
           if (activeModal) {
-            // 2a-0. TurboAbonnés popup "Le lien n'ouvre pas la bonne page ? -> Garder la tâche"
+            // 2a-0. Accidental cancel/report popup ("Garder la tâche" / "Ne pas annuler" / "Continuer la tâche")
             var keepBtn = clickables.find(function(el) {
               var t = textOf(el);
-              return t.indexOf('garder la tâche') >= 0 || t.indexOf('garder la tache') >= 0;
+              if (isForbiddenDangerBtn(t)) return false;
+              return t.indexOf('garder la tâche') >= 0 || t.indexOf('garder la tache') >= 0 ||
+                t.indexOf('ne pas annuler') >= 0 || t.indexOf('continuer la tâche') >= 0 || t.indexOf('continuer la tache') >= 0;
             });
             if (keepBtn) {
-              clickWithLock(keepBtn, 500);
+              clickWithLock(keepBtn, 320);
               emit('modal_cta_clicked', { label: labelOf(keepBtn), handle: modalHandle });
               return;
             }
@@ -618,10 +669,11 @@ object BrowserTaskEngine {
             if ($allowCancelJs) {
               var forcedCancel = clickables.find(function(el) {
                 var t = textOf(el);
+                if (isForbiddenDangerBtn(t)) return false;
                 return t.length <= 28 && cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; });
               });
               if (forcedCancel) {
-                clickWithLock(forcedCancel, 650);
+                clickWithLock(forcedCancel, 420);
                 emit('modal_closed_error', { handle: modalHandle, label: labelOf(forcedCancel) });
                 return;
               }
@@ -630,38 +682,77 @@ object BrowserTaskEngine {
             // 2a-2. Check if modal reports an expired / full / error task
             if (modalText.indexOf('expirée') >= 0 || modalText.indexOf('expiree') >= 0 ||
                 modalText.indexOf('plus de places') >= 0 || modalText.indexOf('places prises') >= 0 ||
+                modalText.indexOf('toutes les places sont prises') >= 0 ||
                 modalText.indexOf('indisponible') >= 0 ||
                 modalText.indexOf('déjà effectuée') >= 0 || modalText.indexOf('deja effectuee') >= 0 ||
                 modalText.indexOf('erreur de vérification') >= 0) {
+              var fullNextBtn = clickables.find(function(el) {
+                var t = textOf(el);
+                return !isForbiddenDangerBtn(t) && nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
+              });
+              if (fullNextBtn) {
+                clickWithLock(fullNextBtn, 280);
+                emit('places_taken', { label: labelOf(fullNextBtn), handle: modalHandle });
+                emit('clicked_next', { label: labelOf(fullNextBtn), handle: modalHandle });
+                return;
+              }
               var cancelBtn = clickables.find(function(el) {
                 var t = textOf(el);
+                if (isForbiddenDangerBtn(t)) return false;
                 return (cancelWords.some(function(w) { return t.indexOf(w) >= 0; }) || t === 'fermer' || t === 'close') && t.length <= 28;
               });
               if (cancelBtn) {
-                clickWithLock(cancelBtn, 600);
+                clickWithLock(cancelBtn, 360);
                 emit('modal_closed_error', { handle: modalHandle, label: labelOf(cancelBtn) });
                 return;
               }
             }
 
-            // 2a-3. Check verification SUCCESS messages inside modal
-            if ($waitingVerifyOutcomeJs &&
-                (modalText.indexOf('vérification réussie') >= 0 || modalText.indexOf('récompense ajoutée') >= 0 ||
-                 modalText.indexOf('tâche validée') >= 0 || modalText.indexOf('tache validee') >= 0 ||
-                 modalText.indexOf('abonnement confirmé') >= 0 || modalText.indexOf('crédité') >= 0 ||
-                 modalText.indexOf('merci !') >= 0)) {
-              emit('verify_confirmed', { label: 'Confirmé', handle: modalHandle });
-              return;
+            // 2a-3. Check PR Social "En vérification" SUCCESS modal & click "Tâche suivante →" INSTANTLY (never "Ouvrir « Mes tâches »")!
+            var isEnVerificationModal = modalText.indexOf('en vérification') >= 0 ||
+              modalText.indexOf('en verification') >= 0 ||
+              modalText.indexOf('vérification réussie') >= 0 ||
+              modalText.indexOf('récompense ajoutée') >= 0 ||
+              modalText.indexOf('vérification prend généralement') >= 0 ||
+              modalText.indexOf('ajoutée à votre solde') >= 0 ||
+              modalText.indexOf('tâche validée') >= 0 ||
+              modalText.indexOf('tache validee') >= 0 ||
+              modalText.indexOf('abonnement confirmé') >= 0 ||
+              modalText.indexOf('crédité') >= 0 ||
+              modalText.indexOf('merci !') >= 0;
+            if (isEnVerificationModal) {
+              var instantNextBtn = clickables.find(function(el) {
+                var t = textOf(el);
+                if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+                return nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
+              });
+              if (instantNextBtn) {
+                clickWithLock(instantNextBtn, 260);
+                emit('verify_confirmed', { label: labelOf(instantNextBtn), handle: modalHandle, nextClicked: true });
+                return;
+              }
+              if ($waitingVerifyOutcomeJs) {
+                emit('verify_confirmed', { label: 'En vérification', handle: modalHandle, nextClicked: false });
+                return;
+              }
             }
 
-            // 2a-4. Check GREY / DISABLED / COUNTDOWN buttons FIRST (e.g. "Commencer dans 4 s"!)
+            // 2a-4. Check GREY / DISABLED / COUNTDOWN / LOADING buttons FIRST (e.g. "Commencer dans 4 s", "Vérification...")
             var renderedModalBtns = Array.prototype.slice.call(activeModal.querySelectorAll('button, a, [role="button"], input[type="submit"]')).filter(isRendered);
             var countdownBtn = renderedModalBtns.find(function(el) {
               var t = textOf(el);
-              var hasCountdownText = /\bdans\s+\d+\s*s?\b/.test(t) || t.indexOf('patienter') >= 0 || t.indexOf('vérification en cours') >= 0;
+              if (isForbiddenDangerBtn(t)) return false;
+              var hasLoadingOrCountdown = /\bdans\s+\d+\s*s?\b/.test(t) ||
+                t.indexOf('patienter') >= 0 ||
+                t.indexOf('vérification en cours') >= 0 ||
+                t.indexOf('vérification...') >= 0 ||
+                t.indexOf('verification...') >= 0 ||
+                t.indexOf('vérification…') >= 0 ||
+                t.indexOf('verification…') >= 0 ||
+                t.indexOf('chargement') >= 0;
               var isActionWord = t.indexOf('commencer') >= 0 || t.indexOf('vérifier') >= 0 || t.indexOf('verifier') >= 0 ||
                 t.indexOf('revérifier') >= 0 || t.indexOf('reverifier') >= 0 || t.indexOf('confirmer') >= 0 || t.indexOf('ouvrir') >= 0;
-              return hasCountdownText || (isActionWord && isDisabledBtn(el));
+              return hasLoadingOrCountdown || (isActionWord && isDisabledBtn(el));
             });
             if (countdownBtn) {
               var cdLabel = labelOf(countdownBtn);
@@ -670,13 +761,13 @@ object BrowserTaskEngine {
               return;
             }
 
-            // 2a-5. Check "Un peu trop vite" warning / "Revérifier" button (NEVER spam click Revérifier!)
+            // 2a-5. Check "Un peu trop vite" warning / "Revérifier" button (direct on TurboAbonnés B1 when enabled, safe wait on PR Social!)
             var hasTooFastBanner = modalText.indexOf('un peu trop vite') >= 0 || modalText.indexOf('trop rapide') >= 0 ||
               modalText.indexOf('veuillez patienter') >= 0 || modalText.indexOf('patienter quelques secondes') >= 0;
             var reverifyBtn = clickables.find(isReverifyButton);
             if (hasTooFastBanner || reverifyBtn) {
-              if ($allowReverifyJs && reverifyBtn) {
-                clickWithLock(reverifyBtn, 900);
+              if (($allowReverifyJs || $directTurboVerifyJs) && reverifyBtn) {
+                clickWithLock(reverifyBtn, 550);
                 emit('clicked_verify', { label: labelOf(reverifyBtn), handle: modalHandle, isReverify: true });
                 return;
               }
@@ -702,21 +793,46 @@ object BrowserTaskEngine {
               return;
             }
 
+            // 2a-8. Fast-track fresh pre-start modal ("Commencer · $..." + "PLACES RESTANTES") if phase lagged in NEXT_TASK / VERIFYING_TASK
+            var isPreStartModal = modalText.indexOf('commencer') >= 0 &&
+              modalText.indexOf('places restantes') >= 0 &&
+              modalText.indexOf('en cours') < 0 &&
+              modalText.indexOf('en vérification') < 0 &&
+              modalText.indexOf('en verification') < 0 &&
+              modalText.indexOf('vérifier mon abonnement') < 0 &&
+              modalText.indexOf('vérifier mon j\'aime') < 0 &&
+              modalText.indexOf('vérification...') < 0 &&
+              modalText.indexOf('verification...') < 0 &&
+              modalText.indexOf('vérification…') < 0 &&
+              modalText.indexOf('verification…') < 0 &&
+              modalText.indexOf('vous avez une autre tâche') < 0 &&
+              modalText.indexOf('ouvrir l\'autre tâche') < 0 &&
+              modalText.indexOf('garder la tâche') < 0 &&
+              modalText.indexOf('un peu trop vite') < 0 &&
+              modalText.indexOf('revérifier') < 0;
+            if (isPreStartModal && !$allowOpenTask && ($allowClickVerify || $allowClickNext) && !$waitingVerifyOutcomeJs && !$allowCancelJs) {
+              emit('fresh_start_modal', { handle: modalHandle, label: 'Commencer prêt' });
+              return;
+            }
+
             // 2b. Verify / Confirm button FIRST when $allowClickVerify is true OR task is already confirmed done/skipped ("En cours" + green check!)
             if ($allowClickVerify || (modalHandle && isSkippedSig(modalHandle))) {
-              var modalVerifyBtn = clickables.find(isVerifyButton);
+              var modalVerifyBtn = clickables.find(function(el) {
+                return !isForbiddenDangerBtn(textOf(el)) && isVerifyButton(el);
+              });
               if (modalVerifyBtn && !$waitingVerifyOutcomeJs) {
-                clickWithLock(modalVerifyBtn, 900);
+                clickWithLock(modalVerifyBtn, 550);
                 emit('clicked_verify', { label: labelOf(modalVerifyBtn), handle: modalHandle, isReverify: false });
                 return;
               }
               // Next / Skip button if task already got validated
               var modalNextAfterVerify = clickables.find(function(el) {
                 var t = textOf(el);
+                if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
                 return nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
               });
               if (modalNextAfterVerify) {
-                clickWithLock(modalNextAfterVerify, 550);
+                clickWithLock(modalNextAfterVerify, 280);
                 emit('clicked_next', { label: labelOf(modalNextAfterVerify), handle: modalHandle });
                 return;
               }
@@ -745,13 +861,30 @@ object BrowserTaskEngine {
                 }
               }
 
+              // 2c-fallback. Click PR Social's "www.instagram.com... ↗" link box even if rendered without <a href> (captured via window.open hook)
+              var igLinkBox = Array.prototype.slice.call(activeModal.querySelectorAll('button, [role="button"], div')).find(function(el) {
+                if (!isVisible(el) || isDisabledBtn(el)) return false;
+                var r = el.getBoundingClientRect();
+                if (r.height < 28 || r.height > 78 || r.width < 120) return false;
+                var t = textOf(el);
+                if (t.length < 10 || t.length > 64) return false;
+                if (t.indexOf('copier') >= 0 || t.indexOf('copy') >= 0 || isForbiddenDangerBtn(t)) return false;
+                return t.indexOf('www.instagram.com') >= 0 || t.indexOf('instagram.com/') >= 0;
+              });
+              if (igLinkBox && (!modalHandle || !isSkippedSig(modalHandle))) {
+                clickWithLock(igLinkBox, 480);
+                emit('modal_cta_clicked', { label: labelOf(igLinkBox) || 'Lien Instagram', handle: modalHandle });
+                return;
+              }
+
               // 2d. "Commencer · $..." / "Ouvrir le profil" / "Ouvrir la publication" / "Continuer" inside modal
               var modalCta = clickables.find(function(el) {
                 if (isDisabledBtn(el)) return false;
                 var t = textOf(el);
-                if (t.length > 56 || t === 'x' || t === '×') return false;
-                if (/\bdans\s+\d+\s*s?\b/.test(t) || t.indexOf('patienter') >= 0) return false;
-                if (cancelWords.some(function(w) { return t === w; }) || t === 'fermer' || t === 'close') return false;
+                if (t.length > 56 || t === 'x' || t === '×' || isForbiddenDangerBtn(t)) return false;
+                if (t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+                if (/\bdans\s+\d+\s*s?\b/.test(t) || t.indexOf('patienter') >= 0 || t.indexOf('vérification') >= 0 || t.indexOf('verification') >= 0) return false;
+                if (cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; }) || t === 'fermer' || t === 'close') return false;
                 return t.indexOf('commencer') >= 0 ||
                   t.indexOf('ouvrir le profil') >= 0 ||
                   t.indexOf('ouvrir la publication') >= 0 ||
@@ -766,7 +899,7 @@ object BrowserTaskEngine {
               if (modalCta) {
                 var ctaHref = findHrefInScope(modalCta);
                 if (isIgHref(ctaHref)) {
-                  window.__prTurboClickLockUntil = now + 900;
+                  window.__prTurboClickLockUntil = now + 650;
                   emit('ig_task_found', {
                     taskUrl: ctaHref,
                     actionType: isLikeContext(modalText, ctaHref) ? 'LIKE' : 'FOLLOW',
@@ -775,20 +908,21 @@ object BrowserTaskEngine {
                   });
                   return;
                 }
-                clickWithLock(modalCta, 700);
+                clickWithLock(modalCta, 380);
                 emit('modal_cta_clicked', { label: labelOf(modalCta), handle: modalHandle });
                 return;
               }
             }
 
-            // 2e. Next / Skip inside modal
+            // 2e. Next / Skip inside modal (never "Ouvrir « Mes tâches »"!)
             if ($allowClickNext) {
               var modalNext = clickables.find(function(el) {
                 var t = textOf(el);
+                if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
                 return nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
               });
               if (modalNext) {
-                clickWithLock(modalNext, 550);
+                clickWithLock(modalNext, 280);
                 emit('clicked_next', { label: labelOf(modalNext), handle: modalHandle });
                 return;
               }
@@ -889,10 +1023,12 @@ object BrowserTaskEngine {
               var lhandle = extractHandle(lcard);
               if (lhandle && isSkippedSig(lhandle)) continue;
               if (isSkippedSig(lh.toLowerCase())) continue;
-              window.__prTurboClickLockUntil = now + 900;
+              var lAction = isLikeContext(lcard, lh) ? 'LIKE' : 'FOLLOW';
+              if ($followOnlyJs && lAction === 'LIKE') continue;
+              window.__prTurboClickLockUntil = now + 650;
               emit('ig_task_found', {
                 taskUrl: lh,
-                actionType: isLikeContext(lcard, lh) ? 'LIKE' : 'FOLLOW',
+                actionType: lAction,
                 label: labelOf(link),
                 handle: lhandle
               });
@@ -915,7 +1051,7 @@ object BrowserTaskEngine {
               var el = taskCandidates[i];
               var bt = textOf(el);
               if (bt.length < 3 || bt.length > 180) continue;
-              if (blockedNavWords.some(function(bw) { return bt === bw || bt.indexOf('associer un compte') >= 0 || bt.indexOf('autres réseaux') >= 0 || bt.indexOf('autres reseaux') >= 0 || bt.indexOf('les mieux payées') >= 0; })) {
+              if (isForbiddenDangerBtn(bt) || blockedNavWords.some(function(bw) { return bt === bw || bt.indexOf('associer un compte') >= 0 || bt.indexOf('autres réseaux') >= 0 || bt.indexOf('autres reseaux') >= 0 || bt.indexOf('les mieux payées') >= 0; })) {
                 continue;
               }
               // Skip header/nav bottom bar links
@@ -957,13 +1093,14 @@ object BrowserTaskEngine {
               if (href && isSkippedSig(href.toLowerCase())) continue;
 
               var actionType = isLikeContext(card, href) ? 'LIKE' : 'FOLLOW';
+              if ($followOnlyJs && actionType === 'LIKE') continue;
 
               if (igHref) {
-                window.__prTurboClickLockUntil = now + 900;
+                window.__prTurboClickLockUntil = now + 650;
                 emit('ig_task_found', { taskUrl: href, actionType: actionType, label: labelOf(el), handle: handle, cardSample: card.slice(0, 120) });
                 return;
               } else {
-                clickWithLock(el, 650);
+                clickWithLock(el, 380);
                 emit('opening_task', { actionType: actionType, label: labelOf(el), handle: handle, cardSample: card.slice(0, 120) });
                 return;
               }

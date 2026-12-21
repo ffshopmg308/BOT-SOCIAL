@@ -30,6 +30,8 @@ class InstagramWebEngineTest {
     assertTrue(script.contains("suivi(e)"))
     assertTrue(script.contains("suivie"))
     assertTrue(script.contains("abonné(e)"))
+    assertTrue(script.contains("abonnée"))
+    assertTrue(script.contains("followed"))
     assertTrue(script.contains("following"))
     assertTrue(script.contains("requested"))
     assertTrue(script.contains("ig_login_required"))
