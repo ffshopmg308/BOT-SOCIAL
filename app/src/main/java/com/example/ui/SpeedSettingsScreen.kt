@@ -65,10 +65,10 @@ import kotlin.math.roundToInt
 private data class SpeedPreset(val label: String, val percent: Int)
 
 private val SPEED_PRESETS = listOf(
-  SpeedPreset("Éco", 60),
+  SpeedPreset("5%", 5),
+  SpeedPreset("40%", 40),
   SpeedPreset("Humain", 100),
   SpeedPreset("B1", 200),
-  SpeedPreset("x2.5", 250),
   SpeedPreset("x3", 300),
 )
 
@@ -85,8 +85,11 @@ fun SpeedSettingsScreen(
   onToggleCycleBreak: (Boolean) -> Unit,
   onCycleMaxTasksChange: (Int) -> Unit,
   onCycleBreakMinutesChange: (Int) -> Unit,
+  onPreVerifyDelaySecChange: (Int) -> Unit,
   onReverifyDelaySecChange: (Int) -> Unit,
   onIgTimeoutSecChange: (Int) -> Unit,
+  onToggleStrictStayOnIg: (Boolean) -> Unit,
+  onToggleVisualColorCheck: (Boolean) -> Unit,
   onSkipCycleBreak: () -> Unit,
   onToggleEmbeddedInstagram: (Boolean) -> Unit,
   onTogglePreferIgLite: (Boolean) -> Unit,
@@ -123,8 +126,8 @@ fun SpeedSettingsScreen(
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Rounded.Speed, contentDescription = null, tint = PrCyan, modifier = Modifier.size(22.dp))
             Column {
-              Text("Vitesse B1 & Turbo", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PrTextPrimary)
-              Text("Rapidité B1 restaurée • jusqu'à 300 % (Hyper x3)", fontSize = 11.sp, color = PrTextSecondary)
+              Text("Vitesse & rythme", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PrTextPrimary)
+              Text("Doux dès 5 % • jusqu'à 300 % (Hyper x3)", fontSize = 11.sp, color = PrTextSecondary)
             }
           }
           Surface(shape = RoundedCornerShape(99.dp), color = PrCyanSoft) {
@@ -321,6 +324,31 @@ fun SpeedSettingsScreen(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("Pause avant « Vérifier » (PR Social)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
+          Surface(shape = RoundedCornerShape(10.dp), color = PrAmberSoft) {
+            Text(
+              text = "${state.preVerifyDelaySec} s",
+              color = PrAmber,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 12.sp,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+          }
+        }
+        Slider(
+          value = state.preVerifyDelaySec.toFloat(),
+          onValueChange = { onPreVerifyDelaySecChange(it.roundToInt()) },
+          valueRange = PrTurboSpeedEngine.MIN_PRE_VERIFY_DELAY_SEC.toFloat()..PrTurboSpeedEngine.MAX_PRE_VERIFY_DELAY_SEC.toFloat(),
+          colors = SliderDefaults.colors(thumbColor = PrAmber, activeTrackColor = PrAmber, inactiveTrackColor = PrSurfaceMuted),
+          modifier = Modifier.fillMaxWidth().testTag("pre_verify_delay_slider"),
+        )
+        Text(
+          text = "Évite « Un peu trop vite / Revérifier » juste après le suivi Instagram",
+          fontSize = 10.sp,
+          color = PrTextSecondary,
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text("Attente avant « Revérifier »", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
           Surface(shape = RoundedCornerShape(10.dp), color = PrEmeraldSoft) {
             Text(
@@ -396,6 +424,20 @@ fun SpeedSettingsScreen(
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Comportement & personnalisation", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
+        SettingToggleRow(
+          title = "Rester sur IG tant que non suivi (strict)",
+          subtitle = "Interdit tout retour vers PR Social tant que le compte n'est pas confirmé suivi",
+          checked = state.strictStayOnIg,
+          onCheckedChange = onToggleStrictStayOnIg,
+          tag = "toggle_strict_stay_on_ig",
+        )
+        SettingToggleRow(
+          title = "Détection couleur + image réelle",
+          subtitle = "Analyse les pixels réels du bouton (bleu/gris) et du cœur rouge sur Instagram",
+          checked = state.visualColorCheckEnabled,
+          onCheckedChange = onToggleVisualColorCheck,
+          tag = "toggle_visual_color_check",
+        )
         SettingToggleRow(
           title = "Vérification directe B1 (TurboAbonnés)",
           subtitle = "Valide immédiatement sans attente inutile sur TurboAbonnés",

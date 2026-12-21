@@ -77,7 +77,11 @@ class InstagramWebEngineTest {
     )
     assertTrue(verifyFollow.contains("if (true)"))
     assertTrue(verifyLike.contains("if (true)"))
-    assertTrue(verifyFollow.contains("Confirmation abonnement"))
-    assertTrue(verifyLike.contains("Vérification du like"))
+    assertTrue(verifyFollow.contains("ig_still_not_followed"))
+    assertTrue(verifyFollow.contains("BLUE_FOLLOW"))
+    assertTrue(verifyFollow.contains("hasLoadingSpinner"))
+    assertTrue(verifyFollow.contains("hasChevron"))
+    assertTrue(verifyLike.contains("RED_HEART_LIKED"))
+    assertTrue(verifyLike.contains("analyzeHeartSvg"))
   }
 }

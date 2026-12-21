@@ -9,24 +9,33 @@ import kotlin.random.Random
 class PrTurboSpeedEngineTest {
 
   @Test
-  fun `scales timings monotonically from 40 to 300 percent`() {
-    val slow = PrTurboSpeedEngine.computeTimings(40, humanJitterEnabled = true, customHourlyCap = 120)
-    val mid = PrTurboSpeedEngine.computeTimings(160, humanJitterEnabled = true, customHourlyCap = 240)
+  fun `scales timings monotonically from 5 to 300 percent`() {
+    val ultraSlow = PrTurboSpeedEngine.computeTimings(5, humanJitterEnabled = true, customHourlyCap = 120)
+    val slow40 = PrTurboSpeedEngine.computeTimings(40, humanJitterEnabled = true, customHourlyCap = 120)
+    val mid = PrTurboSpeedEngine.computeTimings(100, humanJitterEnabled = true, customHourlyCap = 240)
+    val b1 = PrTurboSpeedEngine.computeTimings(200, humanJitterEnabled = true, customHourlyCap = 240)
     val hyper = PrTurboSpeedEngine.computeTimings(300, humanJitterEnabled = true, customHourlyCap = 500)
 
-    assertEquals("Prudent", slow.modeLabel)
-    assertEquals("B1 Turbo", mid.modeLabel)
+    assertEquals("Ultra-doux", ultraSlow.modeLabel)
+    assertEquals("Très lent", slow40.modeLabel)
+    assertEquals("Humain", mid.modeLabel)
+    assertEquals("B1 Turbo", b1.modeLabel)
     assertEquals("Hyper x3", hyper.modeLabel)
-    assertTrue(slow.domScanIntervalMs > mid.domScanIntervalMs)
-    assertTrue(mid.domScanIntervalMs > hyper.domScanIntervalMs)
-    assertTrue(slow.igLoadWaitMs > hyper.igLoadWaitMs)
-    assertTrue(slow.igTimeoutMs > hyper.igTimeoutMs)
-    assertTrue(slow.jitterPercent >= hyper.jitterPercent)
-    assertTrue(hyper.domScanIntervalMs <= 80L)
+    assertTrue(ultraSlow.domScanIntervalMs > slow40.domScanIntervalMs)
+    assertTrue(slow40.domScanIntervalMs > mid.domScanIntervalMs)
+    assertTrue(mid.domScanIntervalMs > b1.domScanIntervalMs)
+    assertTrue(b1.domScanIntervalMs > hyper.domScanIntervalMs)
+    assertTrue(slow40.igLoadWaitMs >= 2_500L)
+    assertTrue(ultraSlow.igLoadWaitMs > hyper.igLoadWaitMs)
+    assertTrue(ultraSlow.igTimeoutMs > hyper.igTimeoutMs)
+    assertTrue(ultraSlow.jitterPercent >= hyper.jitterPercent)
+    assertEquals(5, PrTurboSpeedEngine.MIN_SPEED_PERCENT)
     assertEquals(50, PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS)
     assertEquals(30, PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES)
-    assertEquals(200, PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT)
+    assertEquals(100, PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT)
+    assertEquals(3, PrTurboSpeedEngine.DEFAULT_PRE_VERIFY_DELAY_SEC)
     assertEquals(12_000L, PrTurboSpeedEngine.computeTimings(200, customIgTimeoutSec = 12).igTimeoutMs)
+    assertEquals(4_000L, PrTurboSpeedEngine.computeTimings(200, customPreVerifyDelaySec = 4).returnToBrowserDelayMs)
   }
 
   @Test

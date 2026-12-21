@@ -65,6 +65,110 @@ object InstagramWebEngine {
             return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.08;
           }
 
+          function getEffectiveBgColor(el) {
+            var cur = el;
+            for (var i = 0; i < 4 && cur; i++) {
+              try {
+                var st = window.getComputedStyle(cur);
+                var bg = String(st.backgroundColor || '');
+                var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?/i);
+                if (m) {
+                  var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                  if (a >= 0.25) return bg;
+                }
+              } catch (e) {}
+              cur = cur.parentElement;
+            }
+            return '';
+          }
+
+          function classifyCssColor(cssBg) {
+            var m = String(cssBg || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?/i);
+            if (!m) return 'UNKNOWN';
+            var r = parseInt(m[1], 10), g = parseInt(m[2], 10), b = parseInt(m[3], 10);
+            var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+            if (a < 0.25) return 'UNKNOWN';
+            var maxC = Math.max(r, g, b), minC = Math.min(r, g, b), chroma = maxC - minC;
+            if (b >= 165 && chroma >= 55 && b > r + 45 && b >= g + 15) return 'BLUE_FOLLOW';
+            if (r >= 180 && chroma >= 65 && r > g + 70 && r > b + 45) return 'RED_HEART_LIKED';
+            if (chroma <= 26) return 'NEUTRAL_FOLLOWING';
+            return 'UNKNOWN';
+          }
+
+          function getVisualMeta(el) {
+            if (!el) return { visualState: 'UNKNOWN', bgColor: '', hasChevron: false, rect: null };
+            var bg = getEffectiveBgColor(el);
+            var vs = classifyCssColor(bg);
+            var txt = String(el.innerText || el.textContent || '');
+            var hasChevron = /[⌄▾▼]/.test(txt);
+            if (!hasChevron && el.querySelector) {
+              var svgsIn = el.querySelectorAll('svg');
+              if (svgsIn && svgsIn.length > 0) {
+                for (var si = 0; si < svgsIn.length; si++) {
+                  var sr = svgsIn[si].getBoundingClientRect();
+                  var al = clean(svgsIn[si].getAttribute('aria-label') || '');
+                  if (sr.width >= 6 && sr.width <= 18 && sr.height >= 6 && sr.height <= 18 &&
+                      (al.indexOf('down') >= 0 || al.indexOf('bas') >= 0 || al.indexOf('chevron') >= 0 || al === '')) {
+                    hasChevron = true;
+                    break;
+                  }
+                }
+              }
+            }
+            var r = el.getBoundingClientRect();
+            return {
+              visualState: vs,
+              bgColor: bg,
+              hasChevron: hasChevron,
+              rect: {
+                left: r.left,
+                top: r.top,
+                width: r.width,
+                height: r.height,
+                dpr: window.devicePixelRatio || 1,
+                vw: window.innerWidth || 1,
+                vh: window.innerHeight || 1
+              }
+            };
+          }
+
+          function hasLoadingSpinner(el) {
+            if (!el) return false;
+            if (el.getAttribute('aria-busy') === 'true') return true;
+            if (el.querySelector && el.querySelector('[role="progressbar"], [data-visualcompletion="loading-state"], [class*="spinner"], [class*="animate-spin"]')) return true;
+            return false;
+          }
+
+          function analyzeHeartSvg(svg) {
+            if (!svg) return { visualState: 'UNKNOWN', isFilled: false, rect: null };
+            var colorStr = '';
+            try { colorStr = String(window.getComputedStyle(svg).color || ''); } catch (e) {}
+            var path = svg.querySelector ? svg.querySelector('path') : null;
+            var fillAttr = path ? String(path.getAttribute('fill') || svg.getAttribute('fill') || '').toLowerCase() : '';
+            var fillStyle = '';
+            try { if (path) fillStyle = String(window.getComputedStyle(path).fill || ''); } catch (e) {}
+            var vs = classifyCssColor(fillStyle);
+            if (vs === 'UNKNOWN') vs = classifyCssColor(colorStr);
+            if (vs === 'UNKNOWN' && (fillAttr.indexOf('#ff3040') >= 0 || fillAttr.indexOf('#ed4956') >= 0 || fillAttr.indexOf('#ff2d55') >= 0)) {
+              vs = 'RED_HEART_LIKED';
+            }
+            var isFilled = fillAttr !== '' && fillAttr !== 'none' && fillAttr !== 'transparent';
+            var r = svg.getBoundingClientRect();
+            return {
+              visualState: vs,
+              isFilled: isFilled,
+              rect: {
+                left: r.left,
+                top: r.top,
+                width: r.width,
+                height: r.height,
+                dpr: window.devicePixelRatio || 1,
+                vw: window.innerWidth || 1,
+                vh: window.innerHeight || 1
+              }
+            };
+          }
+
           function isPromoIgLite(t) {
             return t.indexOf('utiliser instagram lite') >= 0 ||
               t.indexOf('ouvrir dans instagram') >= 0 ||
@@ -145,7 +249,7 @@ object InstagramWebEngine {
             var alreadyLikeWords = ['je n\'aime plus', 'unlike', 'retirer le j\'aime', 'ne plus aimer', 'ya no me gusta', 'descurtir', 'déjà aimé', 'liked'];
             var likeWords = ['j\'aime', 'jaime', 'like', 'aimer', 'me gusta', 'curtir'];
 
-            // Check SVG hearts first (most accurate on instagram.com mobile web!)
+            // Check SVG hearts first (label + color + fill check!)
             var svgs = Array.prototype.slice.call(document.querySelectorAll('svg[aria-label]'));
             var mainAlreadyHeart = null;
             var mainLikeCandidates = [];
@@ -155,20 +259,27 @@ object InstagramWebEngine {
               if (!al) continue;
               var rSvg = svg.getBoundingClientRect();
               if (rSvg.width < 14 || rSvg.height < 14) continue;
-              if (alreadyLikeWords.some(function(w) { return al === w || al.indexOf(w) >= 0; })) {
+              var hMeta = analyzeHeartSvg(svg);
+              if (alreadyLikeWords.some(function(w) { return al === w || al.indexOf(w) >= 0; }) ||
+                  (hMeta.visualState === 'RED_HEART_LIKED' && hMeta.isFilled && rSvg.width >= 18)) {
                 if (!mainAlreadyHeart || rSvg.width >= mainAlreadyHeart.rect.width) {
-                  mainAlreadyHeart = { svg: svg, rect: rSvg, label: al };
+                  mainAlreadyHeart = { svg: svg, rect: rSvg, label: al, meta: hMeta };
                 }
               } else if (likeWords.some(function(w) { return al === w; })) {
                 var btnWrap = svg.closest('button, [role="button"], div[tabindex]') || svg.parentElement;
                 if (btnWrap && isVisible(btnWrap)) {
-                  mainLikeCandidates.push({ btn: btnWrap, rect: rSvg, label: al });
+                  mainLikeCandidates.push({ btn: btnWrap, rect: rSvg, label: al, meta: hMeta });
                 }
               }
             }
             // Prefer the biggest post heart (24px) over mini comment hearts (12-16px)
             if (mainAlreadyHeart && mainAlreadyHeart.rect.width >= 18) {
-              emit('ig_already_done', { reason: 'Déjà liké (cœur actif)' });
+              emit('ig_already_done', {
+                reason: 'Déjà liké (cœur rouge/actif)',
+                visualState: mainAlreadyHeart.meta.visualState,
+                isFilledHeart: mainAlreadyHeart.meta.isFilled,
+                rect: mainAlreadyHeart.meta.rect
+              });
               return;
             }
             if (mainLikeCandidates.length > 0) {
@@ -177,11 +288,19 @@ object InstagramWebEngine {
               });
               var chosenLike = mainLikeCandidates[0];
               if ($verifyOnlyJs) {
-                emit('ig_loading', { reason: 'Vérification du like en cours…' });
+                emit('ig_still_not_followed', {
+                  reason: 'Cœur pas encore rouge/liké',
+                  visualState: chosenLike.meta.visualState,
+                  rect: chosenLike.meta.rect
+                });
                 return;
               }
               triggerClick(chosenLike.btn);
-              emit('ig_clicked', { label: chosenLike.label || 'J\'aime' });
+              emit('ig_clicked', {
+                label: chosenLike.label || 'J\'aime',
+                visualState: chosenLike.meta.visualState,
+                rect: chosenLike.meta.rect
+              });
               return;
             }
             // Fallback button text search
@@ -190,7 +309,8 @@ object InstagramWebEngine {
               return t.length <= 28 && !isPromoIgLite(t) && alreadyLikeWords.some(function(w) { return t === w || t.indexOf(w) >= 0; });
             });
             if (alreadyLikeBtn) {
-              emit('ig_already_done', { reason: 'Déjà liké' });
+              var albMeta = getVisualMeta(alreadyLikeBtn);
+              emit('ig_already_done', { reason: 'Déjà liké', visualState: albMeta.visualState, rect: albMeta.rect });
               return;
             }
             var likeBtn = allBtns.find(function(b) {
@@ -199,19 +319,20 @@ object InstagramWebEngine {
               return likeWords.some(function(w) { return t === w; });
             });
             if (likeBtn) {
+              var lbMeta = getVisualMeta(likeBtn);
               if ($verifyOnlyJs) {
-                emit('ig_loading', { reason: 'Attente confirmation like…' });
+                emit('ig_still_not_followed', { reason: 'Like pas encore confirmé', visualState: lbMeta.visualState, rect: lbMeta.rect });
                 return;
               }
               triggerClick(likeBtn);
-              emit('ig_clicked', { label: clean(likeBtn.innerText || likeBtn.getAttribute('aria-label')) });
+              emit('ig_clicked', { label: clean(likeBtn.innerText || likeBtn.getAttribute('aria-label')), visualState: lbMeta.visualState, rect: lbMeta.rect });
               return;
             }
             emit('ig_loading', { reason: 'Chargement du bouton J\'aime…' });
             return;
           }
 
-          // FOLLOW (default for profiles)
+          // FOLLOW (default for profiles) — STRICT text + color + chevron icon verification!
           var alreadyFollowWords = [
             'suivi(e)', 'suivie', 'suivi', 'abonne(e)', 'abonné(e)', 'abonnee', 'abonnée',
             'abonné', 'abonne', 'followed', 'following', 'demandé', 'demande', 'demandée', 'requested',
@@ -239,59 +360,81 @@ object InstagramWebEngine {
             return followWords.some(function(w) { return t === w; });
           }
 
+          function handleFollowMatch(btnList) {
+            // If any header button is currently spinning/loading after tap, wait calmly!
+            var spinningBtn = btnList.find(function(b) { return hasLoadingSpinner(b); });
+            if (spinningBtn) {
+              emit('ig_loading', { reason: 'Validation Instagram en cours…' });
+              return true;
+            }
+
+            // 3a. Strict anti-unfollow + color check FIRST!
+            var alreadyBtn = btnList.find(function(b) {
+              var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
+              var meta = getVisualMeta(b);
+              if (isAlreadyFollowingLabel(t)) {
+                // Reject false-positive if button is STILL unmistakably bright Instagram blue!
+                return meta.visualState !== 'BLUE_FOLLOW';
+              }
+              return false;
+            });
+            if (alreadyBtn) {
+              var am = getVisualMeta(alreadyBtn);
+              var aLbl = clean(alreadyBtn.innerText || alreadyBtn.textContent || alreadyBtn.getAttribute('aria-label')).slice(0, 24);
+              emit('ig_already_done', {
+                reason: 'Suivi confirmé (' + aLbl + ' • ' + am.visualState + (am.hasChevron ? ' • ⌄' : '') + ')',
+                label: aLbl,
+                visualState: am.visualState,
+                bgColor: am.bgColor,
+                hasChevron: am.hasChevron,
+                rect: am.rect
+              });
+              return true;
+            }
+
+            // 3b. Active Follow button (text match OR unmistakably BLUE button in profile header!)
+            var followBtn = btnList.find(function(b) {
+              var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
+              if (isPromoIgLite(t) || isAlreadyFollowingLabel(t)) return false;
+              var meta = getVisualMeta(b);
+              return isFollowActionLabel(t) || (meta.visualState === 'BLUE_FOLLOW' && t.indexOf('messag') < 0 && t.indexOf('partag') < 0 && t.length <= 24 && t.length >= 4);
+            });
+            if (followBtn) {
+              var fm = getVisualMeta(followBtn);
+              var fLbl = clean(followBtn.innerText || followBtn.textContent || followBtn.getAttribute('aria-label')).slice(0, 24);
+              if ($verifyOnlyJs) {
+                emit('ig_still_not_followed', {
+                  reason: 'Bouton encore actif/bleu (' + fLbl + ' • ' + fm.visualState + ')',
+                  label: fLbl,
+                  visualState: fm.visualState,
+                  bgColor: fm.bgColor,
+                  hasChevron: fm.hasChevron,
+                  rect: fm.rect
+                });
+                return true;
+              }
+              triggerClick(followBtn);
+              emit('ig_clicked', {
+                label: fLbl,
+                visualState: fm.visualState,
+                bgColor: fm.bgColor,
+                hasChevron: fm.hasChevron,
+                rect: fm.rect
+              });
+              return true;
+            }
+            return false;
+          }
+
           // Inspect profile header buttons (top 65% of viewport so suggested profiles below are never clicked!)
           var headerBtns = allBtns.filter(function(b) {
             var r = b.getBoundingClientRect();
             return r.top >= 0 && r.top <= (window.innerHeight || 800) * 0.65 && r.width >= 48;
           });
 
-          // 3a. Strict anti-unfollow check FIRST (matches "Suivi(e)", "Suivi(e) ⌄", "Abonné(e)", "Following", "Demandé"!)
-          var alreadyFollowBtn = headerBtns.find(function(b) {
-            var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
-            return isAlreadyFollowingLabel(t);
-          });
-          if (alreadyFollowBtn) {
-            emit('ig_already_done', { reason: 'Déjà suivi (' + clean(alreadyFollowBtn.innerText || alreadyFollowBtn.getAttribute('aria-label')).slice(0, 20) + ')' });
-            return;
-          }
-
-          // 3b. Click primary Follow button in profile header
-          var followBtn = headerBtns.find(function(b) {
-            var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
-            return isFollowActionLabel(t);
-          });
-          if (followBtn) {
-            if ($verifyOnlyJs) {
-              emit('ig_loading', { reason: 'Confirmation abonnement…' });
-              return;
-            }
-            triggerClick(followBtn);
-            emit('ig_clicked', { label: clean(followBtn.innerText || followBtn.textContent || followBtn.getAttribute('aria-label')) });
-            return;
-          }
-
-          // 3c. Secondary scan across all visible buttons (long bio pushing Follow slightly below 65%!)
-          var fallbackAlready = allBtns.find(function(b) {
-            var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
-            return isAlreadyFollowingLabel(t);
-          });
-          if (fallbackAlready) {
-            emit('ig_already_done', { reason: 'Déjà suivi (' + clean(fallbackAlready.innerText || fallbackAlready.getAttribute('aria-label')).slice(0, 20) + ')' });
-            return;
-          }
-          var fallbackFollow = allBtns.find(function(b) {
-            var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
-            return isFollowActionLabel(t);
-          });
-          if (fallbackFollow) {
-            if ($verifyOnlyJs) {
-              emit('ig_loading', { reason: 'Confirmation abonnement…' });
-              return;
-            }
-            triggerClick(fallbackFollow);
-            emit('ig_clicked', { label: clean(fallbackFollow.innerText || fallbackFollow.textContent || fallbackFollow.getAttribute('aria-label')) });
-            return;
-          }
+          if (handleFollowMatch(headerBtns)) return;
+          // Secondary scan across all visible buttons (long bio pushing Follow slightly below 65%!)
+          if (handleFollowMatch(allBtns)) return;
 
           emit('ig_loading', { reason: 'Recherche bouton S\'abonner / Suivre…' });
         } catch (err) {

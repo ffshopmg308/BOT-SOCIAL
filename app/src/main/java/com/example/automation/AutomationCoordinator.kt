@@ -109,6 +109,8 @@ object AutomationCoordinator {
   private var cooldownJob: Job? = null
   private var pendingTimeoutJob: Job? = null
   private var reverifyCooldownJob: Job? = null
+  private var preVerifyDelayJob: Job? = null
+  private var preVerifyBlockedUntilMs = 0L
   private var noTaskIdleTicks = 0
   private var lastLaunchedUrl: String = ""
   private var lastLaunchedAtMs: Long = 0L
@@ -126,6 +128,16 @@ object AutomationCoordinator {
   private var lastReverifyAllowedAtMs = 0L
   private var igWebClickedForCurrentTask = false
   private var igWebVerifyChecks = 0
+  private var igStillBlueChecks = 0
+  private var igFollowAttempts = 0
+  private var igConfirmedDoneForCurrentTask = false
+
+  /**
+   * Optional real-bitmap pixel probe registered by BrowserScreen on the Instagram WebView.
+   * Returns a VisualAnalysisResult from the actual rendered screen pixels of the button/heart crop.
+   */
+  @Volatile
+  var instagramPixelProbe: ((VisualRect, IgActionType, (VisualAnalysisResult) -> Unit) -> Unit)? = null
 
   fun init(context: Context) {
     val ctx = context.applicationContext
@@ -164,8 +176,11 @@ object AutomationCoordinator {
             cycleBreakEnabled = saved.cycleBreakEnabled,
             cycleMaxTasks = saved.cycleMaxTasks,
             cycleBreakMinutes = saved.cycleBreakMinutes,
+            preVerifyDelaySec = saved.preVerifyDelaySec,
             reverifyDelaySec = saved.reverifyDelaySec,
             igTimeoutSec = saved.igTimeoutSec,
+            strictStayOnIg = saved.strictStayOnIg,
+            visualColorCheckEnabled = saved.visualColorCheckEnabled,
             useEmbeddedInstagram = saved.useEmbeddedInstagram,
             preferIgLite = saved.preferIgLite,
             maxTasksPerHour = saved.maxTasksPerHour,
@@ -294,8 +309,14 @@ object AutomationCoordinator {
     lastReverifyAllowedAtMs = 0L
     reverifyCooldownJob?.cancel()
     reverifyCooldownJob = null
+    preVerifyDelayJob?.cancel()
+    preVerifyDelayJob = null
+    preVerifyBlockedUntilMs = 0L
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
+    igStillBlueChecks = 0
+    igFollowAttempts = 0
+    igConfirmedDoneForCurrentTask = false
 
     _state.update {
       it.copy(
@@ -350,6 +371,9 @@ object AutomationCoordinator {
       pendingTimeoutJob = null
       reverifyCooldownJob?.cancel()
       reverifyCooldownJob = null
+      preVerifyDelayJob?.cancel()
+      preVerifyDelayJob = null
+      preVerifyBlockedUntilMs = 0L
       _browserCommands.tryEmit(BrowserCommand.FlushCookies)
     } else {
       startDomLoop()
@@ -393,11 +417,14 @@ object AutomationCoordinator {
     cooldownJob?.cancel()
     pendingTimeoutJob?.cancel()
     reverifyCooldownJob?.cancel()
+    preVerifyDelayJob?.cancel()
     domLoopJob = null
     igWebLoopJob = null
     cooldownJob = null
     pendingTimeoutJob = null
     reverifyCooldownJob = null
+    preVerifyDelayJob = null
+    preVerifyBlockedUntilMs = 0L
     noTaskIdleTicks = 0
     verifyAttemptsForCurrentTask = 0
     modalWaitingTicks = 0
@@ -411,6 +438,9 @@ object AutomationCoordinator {
     lastReverifyAllowedAtMs = 0L
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
+    igStillBlueChecks = 0
+    igFollowAttempts = 0
+    igConfirmedDoneForCurrentTask = false
 
     _state.update {
       it.copy(
@@ -527,6 +557,12 @@ object AutomationCoordinator {
     persistPreferences()
   }
 
+  fun setPreVerifyDelaySec(seconds: Int) {
+    val clamped = seconds.coerceIn(PrTurboSpeedEngine.MIN_PRE_VERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_PRE_VERIFY_DELAY_SEC)
+    _state.update { it.copy(preVerifyDelaySec = clamped) }
+    persistPreferences()
+  }
+
   fun setReverifyDelaySec(seconds: Int) {
     val clamped = seconds.coerceIn(PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC)
     _state.update { it.copy(reverifyDelaySec = clamped) }
@@ -536,6 +572,16 @@ object AutomationCoordinator {
   fun setIgTimeoutSec(seconds: Int) {
     val clamped = seconds.coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC)
     _state.update { it.copy(igTimeoutSec = clamped) }
+    persistPreferences()
+  }
+
+  fun setStrictStayOnIg(enabled: Boolean) {
+    _state.update { it.copy(strictStayOnIg = enabled) }
+    persistPreferences()
+  }
+
+  fun setVisualColorCheckEnabled(enabled: Boolean) {
+    _state.update { it.copy(visualColorCheckEnabled = enabled) }
     persistPreferences()
   }
 
@@ -806,33 +852,129 @@ object AutomationCoordinator {
         }
 
         "ig_already_done" -> {
-          if (igWebClickedForCurrentTask) {
-            completePendingTask(IgScreenOutcome.READY_TO_ACT, "Confirmé : $reason")
+          val visualStateStr = obj.optString("visualState", "UNKNOWN")
+          val rectObj = obj.optJSONObject("rect")
+          val hasChevron = obj.optBoolean("hasChevron", false)
+          val visualCssState = runCatching { VisualButtonState.valueOf(visualStateStr) }.getOrDefault(VisualButtonState.UNKNOWN)
+
+          // Reject if CSS color itself still reports bright Instagram blue on a follow action
+          if (task.actionType != IgActionType.LIKE && visualCssState == VisualButtonState.BLUE_FOLLOW) {
+            igStillBlueChecks++
+            igWebClickedForCurrentTask = false
+            log(LogLevel.WARNING, "Bouton encore BLEU (CSS) — maintien sur Instagram", details = reason, category = LogCategory.ANTI_BOT)
+            _state.update { it.copy(hudTelemetry = "Bouton encore bleu → reste sur IG") }
+            return@runCatching
+          }
+
+          val finalizeConfirmed: (String) -> Unit = { confirmDetail ->
+            if (_state.value.pendingTask?.startedAtMs == task.startedAtMs && !igConfirmedDoneForCurrentTask) {
+              igConfirmedDoneForCurrentTask = true
+              igStillBlueChecks = 0
+              val finalOutcome = if (igWebClickedForCurrentTask) IgScreenOutcome.READY_TO_ACT else IgScreenOutcome.ALREADY_DONE
+              val chevronTag = if (hasChevron) " • ⌄" else ""
+              completePendingTask(finalOutcome, "$confirmDetail$chevronTag")
+            }
+          }
+
+          val probe = instagramPixelProbe
+          val parsedRect = rectObj?.let {
+            VisualRect(
+              left = it.optDouble("left", 0.0).toFloat(),
+              top = it.optDouble("top", 0.0).toFloat(),
+              width = it.optDouble("width", 0.0).toFloat(),
+              height = it.optDouble("height", 0.0).toFloat(),
+              dpr = it.optDouble("dpr", 1.0).toFloat().coerceAtLeast(0.5f),
+              viewportWidth = it.optDouble("vw", 1.0).toFloat().coerceAtLeast(1f),
+              viewportHeight = it.optDouble("vh", 1.0).toFloat().coerceAtLeast(1f),
+            )
+          }
+
+          if (_state.value.visualColorCheckEnabled && probe != null && parsedRect != null && parsedRect.width >= 12f && parsedRect.height >= 12f) {
+            val expectedTaskStart = task.startedAtMs
+            probe(parsedRect, task.actionType) { pixelResult ->
+              scope.launch {
+                if (_state.value.pendingTask?.startedAtMs != expectedTaskStart) return@launch
+                when {
+                  task.actionType != IgActionType.LIKE && pixelResult.state == VisualButtonState.BLUE_FOLLOW -> {
+                    igStillBlueChecks++
+                    igWebClickedForCurrentTask = false
+                    log(
+                      LogLevel.WARNING,
+                      "Couleur image réelle BLEUE (${pixelResult.summary}) — maintien strict sur Instagram",
+                      category = LogCategory.ANTI_BOT,
+                    )
+                    _state.update { it.copy(hudTelemetry = "Image BLEUE détectée → reste sur IG") }
+                  }
+                  task.actionType == IgActionType.LIKE && pixelResult.state == VisualButtonState.NEUTRAL_HEART_UNLIKED && visualCssState != VisualButtonState.RED_HEART_LIKED -> {
+                    igStillBlueChecks++
+                    igWebClickedForCurrentTask = false
+                    log(
+                      LogLevel.WARNING,
+                      "Cœur image réel non rouge (${pixelResult.summary}) — maintien strict sur Instagram",
+                      category = LogCategory.ANTI_BOT,
+                    )
+                    _state.update { it.copy(hudTelemetry = "Cœur non rouge → reste sur IG") }
+                  }
+                  else -> {
+                    finalizeConfirmed("Confirmé (${reason.ifBlank { "OK" }} • ${pixelResult.summary})")
+                  }
+                }
+              }
+            }
           } else {
-            completePendingTask(IgScreenOutcome.ALREADY_DONE, reason.ifBlank { "Déjà effectué" })
+            finalizeConfirmed("Confirmé : ${reason.ifBlank { visualCssState.name }}")
+          }
+        }
+
+        "ig_still_not_followed" -> {
+          igStillBlueChecks++
+          val bgState = obj.optString("visualState", "UNKNOWN")
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.ACTING_IN_IG_WEB,
+              hudTelemetry = if (task.actionType == IgActionType.LIKE) {
+                "Like non confirmé ($igStillBlueChecks) — maintien sur IG"
+              } else {
+                "Pas encore suivi ($bgState) — maintien sur IG"
+              },
+            )
+          }
+          if (igStillBlueChecks >= 2 && igFollowAttempts < 4) {
+            igStillBlueChecks = 0
+            igWebClickedForCurrentTask = false
+            log(
+              LogLevel.INFO,
+              "Bouton encore actif ($bgState) — nouvel essai clic (${igFollowAttempts + 1}/4)",
+              details = task.handle.ifBlank { task.url },
+              category = LogCategory.WEB,
+            )
           }
         }
 
         "ig_clicked" -> {
           igWebClickedForCurrentTask = true
           igWebVerifyChecks = 0
+          igStillBlueChecks = 0
+          igFollowAttempts++
           _state.update {
             it.copy(
               phase = AutomationPhase.ACTING_IN_IG_WEB,
-              hudTelemetry = "Clic '$label' effectué — confirmation…",
+              hudTelemetry = "Clic '$label' (#$igFollowAttempts) — confirmation couleur…",
             )
           }
-          log(LogLevel.INFO, "IG Web : clic '$label' (${task.handle.ifBlank { task.actionType.label }})", category = LogCategory.WEB)
+          log(
+            LogLevel.INFO,
+            "IG Web : clic '$label' (#$igFollowAttempts, ${obj.optString("visualState", "?")}) — attente confirmation",
+            category = LogCategory.WEB,
+          )
         }
 
         "ig_loading" -> {
-          if (igWebClickedForCurrentTask) {
-            igWebVerifyChecks++
-            if (igWebVerifyChecks >= 3) {
-              completePendingTask(IgScreenOutcome.READY_TO_ACT, "Action envoyée (${task.actionType.label})")
-            }
-          } else {
-            _state.update { it.copy(hudTelemetry = reason.ifBlank { "Chargement Instagram…" }) }
+          // STRICT RULE: NEVER return to PR Social on ig_loading!
+          // Stay on Instagram until the button is actually confirmed Followed/Liked by text+color+image.
+          igWebVerifyChecks++
+          _state.update {
+            it.copy(hudTelemetry = reason.ifBlank { "Attente confirmation Instagram…" })
           }
         }
       }
@@ -1290,8 +1432,14 @@ object AutomationCoordinator {
     lastLaunchedAtMs = now
     pendingTimeoutJob?.cancel()
     igWebLoopJob?.cancel()
+    preVerifyDelayJob?.cancel()
+    preVerifyDelayJob = null
+    preVerifyBlockedUntilMs = 0L
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
+    igStillBlueChecks = 0
+    igFollowAttempts = 0
+    igConfirmedDoneForCurrentTask = false
 
     val useWeb = s.useEmbeddedInstagram
     val task = PendingIgTask(
@@ -1347,11 +1495,29 @@ object AutomationCoordinator {
       if (!_state.value.isRunning || _state.value.isPaused) return@launch
       val currentTask = _state.value.pendingTask
       if (currentTask != null && currentTask.startedAtMs == task.startedAtMs) {
+        if (currentTask.useInBrowser && _state.value.strictStayOnIg && !igConfirmedDoneForCurrentTask) {
+          // STRICT RULE: Never return to PR Social when Follow/Like is NOT confirmed on Instagram!
+          igWebLoopJob?.cancel()
+          log(
+            LogLevel.WARNING,
+            "Délai IG (${timeoutMs / 1000}s) : non confirmé suivi — maintien strict sur Instagram (aucun retour PR Social)",
+            details = currentTask.url,
+            category = LogCategory.ANTI_BOT,
+          )
+          _state.update {
+            it.copy(
+              isPaused = true,
+              browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.INSTAGRAM,
+              phase = AutomationPhase.WAITING_FOR_USER,
+              activeAlert = PageAlertType.NONE,
+              hudTelemetry = "Non suivi/non confirmé sur IG — vérifie ici puis Play",
+            )
+          }
+          syncKeepAlive()
+          return@launch
+        }
         log(LogLevel.WARNING, "Délai Instagram dépassé (${timeoutMs / 1000}s) → retour", details = currentTask.url, category = LogCategory.WEB)
-        completePendingTask(
-          if (igWebClickedForCurrentTask) IgScreenOutcome.READY_TO_ACT else IgScreenOutcome.BLOCKED_OR_ERROR,
-          if (igWebClickedForCurrentTask) "Action envoyée avant délai" else "Timeout Instagram",
-        )
+        completePendingTask(IgScreenOutcome.BLOCKED_OR_ERROR, "Timeout Instagram (non confirmé)")
       }
     }
   }
@@ -1368,7 +1534,7 @@ object AutomationCoordinator {
           emitImmediateInstagramScan(task.actionType, verifyOnly = igWebClickedForCurrentTask)
         }
         val pollMs = PrTurboSpeedEngine.applyJitter(
-          if (igWebClickedForCurrentTask) _state.value.timings.igVerifyDelayMs else _state.value.timings.igPollIntervalMs.coerceAtLeast(180L),
+          if (igWebClickedForCurrentTask) _state.value.timings.igVerifyDelayMs else _state.value.timings.igPollIntervalMs.coerceAtLeast(240L),
           _state.value.timings.jitterPercent,
         )
         delay(pollMs)
@@ -1382,7 +1548,7 @@ object AutomationCoordinator {
     _browserCommands.tryEmit(
       BrowserCommand.InjectInstagramScan(
         actionType = actionType,
-        stepCooldownMs = (s.timings.domClickDelayMs * 2L).coerceIn(160L, 580L),
+        stepCooldownMs = (s.timings.domClickDelayMs * 2L).coerceIn(300L, 1_500L),
         verifyOnly = verifyOnly,
       ),
     )
@@ -1407,6 +1573,9 @@ object AutomationCoordinator {
     val latency = (System.currentTimeMillis() - task.startedAtMs).coerceAtLeast(0L)
     igWebClickedForCurrentTask = false
     igWebVerifyChecks = 0
+    igStillBlueChecks = 0
+    igFollowAttempts = 0
+    igConfirmedDoneForCurrentTask = false
 
     when (outcome) {
       IgScreenOutcome.READY_TO_ACT -> {
@@ -1481,10 +1650,28 @@ object AutomationCoordinator {
     }
     persistStats()
     if (task.useInBrowser) {
-      // Immediately validate the completed task in PR Social / TurboAbonnés!
-      scope.launch {
-        delay(PrTurboSpeedEngine.applyJitter(_state.value.timings.returnToBrowserDelayMs, _state.value.timings.jitterPercent))
-        emitImmediateDomScan()
+      val settleMs = if (outcome == IgScreenOutcome.READY_TO_ACT || outcome == IgScreenOutcome.ALREADY_DONE) {
+        maxOf(_state.value.preVerifyDelaySec * 1_000L, _state.value.timings.returnToBrowserDelayMs)
+      } else {
+        minOf(_state.value.timings.returnToBrowserDelayMs, 1_200L)
+      }
+      preVerifyDelayJob?.cancel()
+      preVerifyBlockedUntilMs = System.currentTimeMillis() + settleMs
+      preVerifyDelayJob = scope.launch {
+        var remainingMs = settleMs
+        while (remainingMs > 0L && _state.value.isRunning && !_state.value.isPaused) {
+          val secs = ((remainingMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
+          if (outcome == IgScreenOutcome.READY_TO_ACT || outcome == IgScreenOutcome.ALREADY_DONE) {
+            _state.update { it.copy(hudTelemetry = "Suivi confirmé ✓ — Vérifier dans ${secs}s…") }
+          }
+          val step = minOf(500L, remainingMs)
+          delay(step)
+          remainingMs -= step
+        }
+        preVerifyBlockedUntilMs = 0L
+        if (_state.value.isRunning && !_state.value.isPaused) {
+          emitImmediateDomScan()
+        }
       }
     } else {
       appContext?.let { AutomationConfig.bringPrTurboToFront(it) }
@@ -1547,8 +1734,10 @@ object AutomationCoordinator {
   private fun emitImmediateDomScan() {
     val s = _state.value
     if (!s.isRunning || s.isPaused || s.pendingTask != null || s.isPageLoading || s.activeAlert != PageAlertType.NONE) return
-    if (lastReverifyAllowedAtMs > 0L && System.currentTimeMillis() < lastReverifyAllowedAtMs) return
-    val stepCooldown = (s.timings.domClickDelayMs * 2L).coerceIn(180L, 650L)
+    val now = System.currentTimeMillis()
+    if (preVerifyBlockedUntilMs > 0L && now < preVerifyBlockedUntilMs) return
+    if (lastReverifyAllowedAtMs > 0L && now < lastReverifyAllowedAtMs) return
+    val stepCooldown = (s.timings.domClickDelayMs * 2L).coerceIn(300L, 1_800L)
     _browserCommands.tryEmit(
       BrowserCommand.InjectDomScan(
         site = s.activeSite,
@@ -1768,8 +1957,11 @@ object AutomationCoordinator {
             cycleBreakEnabled = s.cycleBreakEnabled,
             cycleMaxTasks = s.cycleMaxTasks,
             cycleBreakMinutes = s.cycleBreakMinutes,
+            preVerifyDelaySec = s.preVerifyDelaySec,
             reverifyDelaySec = s.reverifyDelaySec,
             igTimeoutSec = s.igTimeoutSec,
+            strictStayOnIg = s.strictStayOnIg,
+            visualColorCheckEnabled = s.visualColorCheckEnabled,
             useEmbeddedInstagram = s.useEmbeddedInstagram,
             preferIgLite = s.preferIgLite,
             maxTasksPerHour = s.maxTasksPerHour,

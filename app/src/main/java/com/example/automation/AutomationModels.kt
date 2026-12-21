@@ -85,8 +85,11 @@ data class AutomationState(
   val cycleBreakEnabled: Boolean = true,
   val cycleMaxTasks: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS,
   val cycleBreakMinutes: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES,
+  val preVerifyDelaySec: Int = PrTurboSpeedEngine.DEFAULT_PRE_VERIFY_DELAY_SEC,
   val reverifyDelaySec: Int = PrTurboSpeedEngine.DEFAULT_REVERIFY_DELAY_SEC,
   val igTimeoutSec: Int = PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC,
+  val strictStayOnIg: Boolean = true,
+  val visualColorCheckEnabled: Boolean = true,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
   val showOverlayWhenIdle: Boolean = true,
   val hideOverlayInsideApp: Boolean = true,
@@ -107,6 +110,7 @@ data class AutomationState(
       humanJitterEnabled = humanJitterEnabled,
       customHourlyCap = maxTasksPerHour,
       customIgTimeoutSec = igTimeoutSec,
+      customPreVerifyDelaySec = preVerifyDelaySec,
     )
 
   val formattedCooldown: String

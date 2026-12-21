@@ -1,13 +1,18 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.view.PixelCopy
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -81,12 +86,17 @@ import com.example.automation.AutomationState
 import com.example.automation.BrowserCommand
 import com.example.automation.BrowserPane
 import com.example.automation.BrowserTaskEngine
+import com.example.automation.IgActionType
+import com.example.automation.InstagramVisualDetector
 import com.example.automation.InstagramWebEngine
 import com.example.automation.LogCategory
 import com.example.automation.LogLevel
 import com.example.automation.PageAlertType
 import com.example.automation.PrTurboWebBridge
 import com.example.automation.TaskSite
+import com.example.automation.VisualAnalysisResult
+import com.example.automation.VisualButtonState
+import com.example.automation.VisualRect
 import com.example.ui.theme.PrAmber
 import com.example.ui.theme.PrAmberSoft
 import com.example.ui.theme.PrBorder
@@ -211,8 +221,26 @@ fun BrowserScreen(
     }
   }
 
+  DisposableEffect(igWebViewRef) {
+    val mainHandler = Handler(Looper.getMainLooper())
+    AutomationCoordinator.instagramPixelProbe = { cssRect, actionType, callback ->
+      mainHandler.post {
+        val wv = igWebViewRef
+        if (wv == null || !wv.isShown || wv.width <= 0 || wv.height <= 0) {
+          callback(VisualAnalysisResult(VisualButtonState.UNKNOWN, summary = "IG non visible"))
+          return@post
+        }
+        probeWebViewRegionColor(wv, cssRect, actionType, mainHandler, callback)
+      }
+    }
+    onDispose {
+      AutomationCoordinator.instagramPixelProbe = null
+    }
+  }
+
   DisposableEffect(Unit) {
     onDispose {
+      AutomationCoordinator.instagramPixelProbe = null
       runCatching { CookieManager.getInstance().flush() }
       runCatching { taskWebViewRef?.apply { stopLoading(); destroy() } }
       runCatching { igWebViewRef?.apply { stopLoading(); destroy() } }
@@ -791,4 +819,91 @@ private fun createBaseWebView(context: Context): WebView {
     cm.setAcceptThirdPartyCookies(wv, true)
   }
   return wv
+}
+
+private fun Context.findHostActivity(): Activity? {
+  var cur: Context? = this
+  while (cur is ContextWrapper) {
+    if (cur is Activity) return cur
+    cur = cur.baseContext
+  }
+  return null
+}
+
+/**
+ * Captures the actual rendered screen pixels of the Instagram Follow button or Like heart
+ * using PixelCopy (API 26+) with a Canvas crop fallback, then runs InstagramVisualDetector.
+ */
+private fun probeWebViewRegionColor(
+  webView: WebView,
+  cssRect: VisualRect,
+  actionType: IgActionType,
+  handler: Handler,
+  callback: (VisualAnalysisResult) -> Unit,
+) {
+  runCatching {
+    val scaleX = webView.width.toFloat() / cssRect.viewportWidth.coerceAtLeast(1f)
+    val scaleY = webView.height.toFloat() / cssRect.viewportHeight.coerceAtLeast(1f)
+    val viewLeft = (cssRect.left * scaleX).toInt().coerceIn(0, (webView.width - 2).coerceAtLeast(0))
+    val viewTop = (cssRect.top * scaleY).toInt().coerceIn(0, (webView.height - 2).coerceAtLeast(0))
+    val cropW = (cssRect.width * scaleX).toInt().coerceIn(8, (webView.width - viewLeft).coerceAtLeast(8))
+    val cropH = (cssRect.height * scaleY).toInt().coerceIn(8, (webView.height - viewTop).coerceAtLeast(8))
+
+    val targetW = cropW.coerceAtMost(96)
+    val targetH = cropH.coerceAtMost(48)
+    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+
+    fun analyzeAndRecycle(sourceBmp: Bitmap) {
+      val result = runCatching { InstagramVisualDetector.classifyBitmap(sourceBmp, actionType) }
+        .getOrElse { VisualAnalysisResult(VisualButtonState.UNKNOWN, summary = "Erreur analyse image") }
+      runCatching { sourceBmp.recycle() }
+      callback(result)
+    }
+
+    val canvasFallback = {
+      runCatching {
+        val c = Canvas(bmp)
+        c.scale(targetW.toFloat() / cropW.toFloat(), targetH.toFloat() / cropH.toFloat())
+        c.translate(-viewLeft.toFloat(), -viewTop.toFloat())
+        webView.draw(c)
+        analyzeAndRecycle(bmp)
+      }.onFailure {
+        runCatching { bmp.recycle() }
+        callback(VisualAnalysisResult(VisualButtonState.UNKNOWN, summary = "Capture indisponible"))
+      }
+    }
+
+    val window = webView.context.findHostActivity()?.window
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
+      val loc = IntArray(2)
+      webView.getLocationInWindow(loc)
+      val winRect = Rect(
+        loc[0] + viewLeft,
+        loc[1] + viewTop,
+        loc[0] + viewLeft + cropW,
+        loc[1] + viewTop + cropH,
+      )
+      runCatching {
+        PixelCopy.request(
+          window,
+          winRect,
+          bmp,
+          { copyResult ->
+            if (copyResult == PixelCopy.SUCCESS) {
+              analyzeAndRecycle(bmp)
+            } else {
+              canvasFallback()
+            }
+          },
+          handler,
+        )
+      }.onFailure {
+        canvasFallback()
+      }
+    } else {
+      canvasFallback()
+    }
+  }.onFailure {
+    callback(VisualAnalysisResult(VisualButtonState.UNKNOWN, summary = "Erreur sonde visuelle"))
+  }
 }

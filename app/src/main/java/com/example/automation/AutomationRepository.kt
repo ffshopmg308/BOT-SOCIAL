@@ -26,8 +26,11 @@ data class PersistedSettings(
   val cycleBreakEnabled: Boolean = true,
   val cycleMaxTasks: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_MAX_TASKS,
   val cycleBreakMinutes: Int = PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES,
+  val preVerifyDelaySec: Int = PrTurboSpeedEngine.DEFAULT_PRE_VERIFY_DELAY_SEC,
   val reverifyDelaySec: Int = PrTurboSpeedEngine.DEFAULT_REVERIFY_DELAY_SEC,
   val igTimeoutSec: Int = PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC,
+  val strictStayOnIg: Boolean = true,
+  val visualColorCheckEnabled: Boolean = true,
   val useEmbeddedInstagram: Boolean = true,
   val preferIgLite: Boolean = true,
   val maxTasksPerHour: Int = PrTurboSpeedEngine.DEFAULT_HOURLY_CAP,
@@ -56,8 +59,11 @@ class AutomationRepository(private val context: Context) {
     val CYCLE_BREAK_ENABLED = booleanPreferencesKey("cycle_break_enabled")
     val CYCLE_MAX_TASKS = intPreferencesKey("cycle_max_tasks")
     val CYCLE_BREAK_MINUTES = intPreferencesKey("cycle_break_minutes")
+    val PRE_VERIFY_DELAY_SEC = intPreferencesKey("pre_verify_delay_sec")
     val REVERIFY_DELAY_SEC = intPreferencesKey("reverify_delay_sec")
     val IG_TIMEOUT_SEC = intPreferencesKey("ig_timeout_sec")
+    val STRICT_STAY_ON_IG = booleanPreferencesKey("strict_stay_on_ig")
+    val VISUAL_COLOR_CHECK = booleanPreferencesKey("visual_color_check")
     val USE_EMBEDDED_IG = booleanPreferencesKey("use_embedded_instagram")
     val PREFER_IG_LITE = booleanPreferencesKey("prefer_ig_lite")
     val MAX_TASKS_PER_HOUR = intPreferencesKey("max_tasks_per_hour")
@@ -91,10 +97,14 @@ class AutomationRepository(private val context: Context) {
           .coerceIn(PrTurboSpeedEngine.MIN_CYCLE_MAX_TASKS, PrTurboSpeedEngine.MAX_CYCLE_MAX_TASKS),
         cycleBreakMinutes = (prefs[Keys.CYCLE_BREAK_MINUTES] ?: PrTurboSpeedEngine.DEFAULT_CYCLE_BREAK_MINUTES)
           .coerceIn(PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES, PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES),
+        preVerifyDelaySec = (prefs[Keys.PRE_VERIFY_DELAY_SEC] ?: PrTurboSpeedEngine.DEFAULT_PRE_VERIFY_DELAY_SEC)
+          .coerceIn(PrTurboSpeedEngine.MIN_PRE_VERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_PRE_VERIFY_DELAY_SEC),
         reverifyDelaySec = (prefs[Keys.REVERIFY_DELAY_SEC] ?: PrTurboSpeedEngine.DEFAULT_REVERIFY_DELAY_SEC)
           .coerceIn(PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC),
         igTimeoutSec = (prefs[Keys.IG_TIMEOUT_SEC] ?: PrTurboSpeedEngine.DEFAULT_IG_TIMEOUT_SEC)
           .coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC),
+        strictStayOnIg = prefs[Keys.STRICT_STAY_ON_IG] ?: true,
+        visualColorCheckEnabled = prefs[Keys.VISUAL_COLOR_CHECK] ?: true,
         useEmbeddedInstagram = prefs[Keys.USE_EMBEDDED_IG] ?: true,
         preferIgLite = prefs[Keys.PREFER_IG_LITE] ?: true,
         maxTasksPerHour = (prefs[Keys.MAX_TASKS_PER_HOUR] ?: PrTurboSpeedEngine.DEFAULT_HOURLY_CAP)
@@ -124,8 +134,11 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.CYCLE_BREAK_ENABLED] = s.cycleBreakEnabled
       prefs[Keys.CYCLE_MAX_TASKS] = s.cycleMaxTasks.coerceIn(PrTurboSpeedEngine.MIN_CYCLE_MAX_TASKS, PrTurboSpeedEngine.MAX_CYCLE_MAX_TASKS)
       prefs[Keys.CYCLE_BREAK_MINUTES] = s.cycleBreakMinutes.coerceIn(PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES, PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES)
+      prefs[Keys.PRE_VERIFY_DELAY_SEC] = s.preVerifyDelaySec.coerceIn(PrTurboSpeedEngine.MIN_PRE_VERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_PRE_VERIFY_DELAY_SEC)
       prefs[Keys.REVERIFY_DELAY_SEC] = s.reverifyDelaySec.coerceIn(PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC, PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC)
       prefs[Keys.IG_TIMEOUT_SEC] = s.igTimeoutSec.coerceIn(PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC, PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC)
+      prefs[Keys.STRICT_STAY_ON_IG] = s.strictStayOnIg
+      prefs[Keys.VISUAL_COLOR_CHECK] = s.visualColorCheckEnabled
       prefs[Keys.USE_EMBEDDED_IG] = s.useEmbeddedInstagram
       prefs[Keys.PREFER_IG_LITE] = s.preferIgLite
       prefs[Keys.MAX_TASKS_PER_HOUR] = s.maxTasksPerHour.coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP)
