@@ -9,6 +9,7 @@ enum class AFreeScreenType {
   UNKNOWN,
   SHORTS_FEED,
   VIDEO_LIST,
+  CHAINES_TAB,
   VIDEO_DETAIL,
   OTHER_APP,
 }
@@ -32,30 +33,30 @@ enum class SpeedPreset(
   TURBO(
     label = "Éclair",
     subtitle = "Concurrence maximale",
-    verifyDelayMs = 190L,
-    scrollSettleMs = 300L,
+    verifyDelayMs = 200L,
+    scrollSettleMs = 320L,
     loopDelayMs = 85L,
-    swipeMs = 165L,
-    tapDurationMs = 28L,
+    swipeMs = 175L,
+    tapDurationMs = 30L,
     videoOpenPollMs = 95L,
   ),
   FAST(
     label = "Rapide",
     subtitle = "Rapide & fiable (recommandé)",
-    verifyDelayMs = 270L,
-    scrollSettleMs = 420L,
+    verifyDelayMs = 280L,
+    scrollSettleMs = 430L,
     loopDelayMs = 135L,
-    swipeMs = 215L,
-    tapDurationMs = 35L,
+    swipeMs = 230L,
+    tapDurationMs = 36L,
     videoOpenPollMs = 120L,
   ),
   SAFE(
     label = "Prudent",
     subtitle = "Réseau lent / appareils anciens",
-    verifyDelayMs = 420L,
-    scrollSettleMs = 620L,
+    verifyDelayMs = 430L,
+    scrollSettleMs = 640L,
     loopDelayMs = 220L,
-    swipeMs = 290L,
+    swipeMs = 310L,
     tapDurationMs = 45L,
     videoOpenPollMs = 170L,
   ),
@@ -65,7 +66,7 @@ enum class BotPhase(val label: String) {
   IDLE("Prêt"),
   WAITING_AFREE("En attente d'AFree"),
   SWITCHING_TAB("Changement d'onglet…"),
-  SCANNING("Analyse…"),
+  SCANNING("Détection auto…"),
   LIKING("Like…"),
   VERIFYING("Vérification orange…"),
   SCROLLING("Défilement…"),
@@ -87,24 +88,6 @@ data class AFreeLogEntry(
   val kind: LogKind,
   val message: String,
 )
-
-data class AFreeCalibration(
-  val shortsHeartXRatio: Float = 0.916f,
-  val shortsHeartYRatio: Float = 0.495f,
-  val videoPillXRatio: Float = 0.275f,
-  val videoPillYRatio: Float = 0.594f,
-  val videoCloseXRatio: Float = 0.925f,
-  val videoCloseYRatio: Float = 0.088f,
-) {
-  fun clamped(): AFreeCalibration = copy(
-    shortsHeartXRatio = shortsHeartXRatio.coerceIn(0.75f, 0.98f),
-    shortsHeartYRatio = shortsHeartYRatio.coerceIn(0.30f, 0.72f),
-    videoPillXRatio = videoPillXRatio.coerceIn(0.10f, 0.48f),
-    videoPillYRatio = videoPillYRatio.coerceIn(0.40f, 0.76f),
-    videoCloseXRatio = videoCloseXRatio.coerceIn(0.82f, 0.98f),
-    videoCloseYRatio = videoCloseYRatio.coerceIn(0.04f, 0.16f),
-  )
-}
 
 data class AFreeState(
   val isRunning: Boolean = false,
@@ -130,6 +113,5 @@ data class AFreeState(
   val ambiguousSkips: Int = 0,
   val likesPerMinute: Int = 0,
   val lastActionLatencyMs: Long = 0L,
-  val calibration: AFreeCalibration = AFreeCalibration(),
   val logs: List<AFreeLogEntry> = emptyList(),
 )

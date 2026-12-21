@@ -13,17 +13,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
 
+private data class VisitedVideoRecord(
+  val baseKey: String,
+  val thumbHash: String,
+)
+
 /**
  * Central lightweight state hub for A-Free-Bot.
- * Keeps rolling visited video memory so Mode Vidéos never loops back over already-checked videos.
+ * Keeps fuzzy thumbnail-hash + metadata memory so Mode Vidéos opens every video cleanly top-to-bottom
+ * and never loops back over an already-checked video.
  */
 object AFreeCoordinator {
   private const val MAX_LOGS = 160
-  private const val MAX_VISITED_VIDEOS = 180
+  private const val MAX_VISITED_VIDEOS = 220
 
   private val logCounter = AtomicLong(1L)
   private val likeTimestampsMs = ArrayDeque<Long>()
-  private val visitedVideoKeys = LinkedHashSet<String>()
+  private val visitedVideos = ArrayDeque<VisitedVideoRecord>()
 
   private val _state = MutableStateFlow(AFreeState())
   val state: StateFlow<AFreeState> = _state.asStateFlow()
@@ -49,7 +55,6 @@ object AFreeCoordinator {
         showFloatingOverlay = store.loadShowOverlay(),
         maxLikesLimit = store.loadMaxLikes(),
         totalLikes = store.loadTotalLikes(),
-        calibration = store.loadCalibration(),
         screenshotSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
       )
     }
@@ -86,18 +91,16 @@ object AFreeCoordinator {
 
   private fun detectAfreePackage(ctx: Context): String? {
     val pm = ctx.packageManager
-    // 1. Direct exact package check
     val direct = runCatching { pm.getPackageInfo(AFreeBotEngine.DEFAULT_AFREE_PACKAGE, 0) }.getOrNull()
     if (direct != null) return AFreeBotEngine.DEFAULT_AFREE_PACKAGE
 
-    // 2. Fallback: look through launchable apps for "afree" in package or label
     return runCatching {
       val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
       val list = pm.queryIntentActivities(intent, 0)
       list.firstOrNull { ri ->
         val pkg = ri.activityInfo.packageName.lowercase()
         val lbl = ri.loadLabel(pm).toString().lowercase()
-        pkg.contains("afree") || lbl == "afree" || lbl.contains("afree")
+        !pkg.contains("afreebot") && (pkg.contains("afree") || lbl == "afree" || lbl.contains("afree"))
       }?.activityInfo?.packageName
     }.getOrNull()
   }
@@ -160,19 +163,6 @@ object AFreeCoordinator {
     _state.update { it.copy(maxLikesLimit = safe) }
   }
 
-  fun updateCalibration(cal: AFreeCalibration) {
-    val clamped = cal.clamped()
-    prefs?.saveCalibration(clamped)
-    _state.update { it.copy(calibration = clamped) }
-  }
-
-  fun resetCalibration() {
-    val defaults = AFreeCalibration()
-    prefs?.saveCalibration(defaults)
-    _state.update { it.copy(calibration = defaults) }
-    log(LogKind.INFO, "Calibration réinitialisée (valeurs captures AFree)")
-  }
-
   fun start(launchAfree: Boolean = true) {
     val s = _state.value
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -194,7 +184,7 @@ object AFreeCoordinator {
         statusText = "Démarrage ${it.mode.label}…",
       )
     }
-    log(LogKind.INFO, "Bot démarré — ${s.mode.label} • Vitesse ${s.speedPreset.label}")
+    log(LogKind.INFO, "Bot démarré (détection auto) — ${s.mode.label} • Vitesse ${s.speedPreset.label}")
     if (launchAfree) {
       openAfreeApp()
     }
@@ -304,26 +294,29 @@ object AFreeCoordinator {
     log(LogKind.WARNING, reason)
   }
 
-  fun isVideoVisited(key: String): Boolean = synchronized(visitedVideoKeys) {
-    visitedVideoKeys.contains(key)
+  fun isVideoVisited(baseKey: String, thumbHash: String): Boolean = synchronized(visitedVideos) {
+    visitedVideos.any { v ->
+      val sameThumb = !AFreePixelDetector.isDifferentHash(thumbHash, v.thumbHash)
+      if (baseKey.isNotBlank() && v.baseKey.isNotBlank()) {
+        v.baseKey == baseKey && sameThumb
+      } else {
+        sameThumb
+      }
+    }
   }
 
-  fun markVideoVisited(key: String) {
-    if (key.isBlank()) return
-    synchronized(visitedVideoKeys) {
-      visitedVideoKeys.add(key)
-      while (visitedVideoKeys.size > MAX_VISITED_VIDEOS) {
-        val it = visitedVideoKeys.iterator()
-        if (it.hasNext()) {
-          it.next()
-          it.remove()
-        }
+  fun markVideoVisited(baseKey: String, thumbHash: String) {
+    if (thumbHash.isBlank()) return
+    synchronized(visitedVideos) {
+      visitedVideos.addLast(VisitedVideoRecord(baseKey = baseKey, thumbHash = thumbHash))
+      while (visitedVideos.size > MAX_VISITED_VIDEOS) {
+        visitedVideos.removeFirst()
       }
     }
   }
 
   fun clearVisitedVideos() {
-    synchronized(visitedVideoKeys) { visitedVideoKeys.clear() }
+    synchronized(visitedVideos) { visitedVideos.clear() }
   }
 
   fun resetStats() {

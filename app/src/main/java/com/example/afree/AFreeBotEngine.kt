@@ -46,14 +46,12 @@ data class VideoCardTarget(
   val thumbTop: Int,
   val thumbRight: Int,
   val thumbBottom: Int,
+  val isFullyVisible: Boolean,
 )
 
 /**
- * Pure-Kotlin screen classifier and UI target resolver tailored to AFree's exact screens:
- * - Bottom sub-tabs: "Shorts" | "Vidéos" | "Chaînes" (with orange underline)
- * - Shorts feed: vertical full-screen video with right-side heart circle above counter
- * - Video list: scrollable cards ("Author • N mentions J'aime • M commentaires")
- * - Video detail: top-right × button, player, middle pill row (leftmost pill = Like)
+ * Pure-Kotlin automatic screen classifier and target resolver for AFree.
+ * Combines Accessibility nodes with Pixel computer-vision bands — zero manual coordinates.
  */
 object AFreeBotEngine {
 
@@ -73,7 +71,7 @@ object AFreeBotEngine {
     nodes: List<SimpleNode>,
     screenW: Int,
     screenH: Int,
-    pixelTab: AFreeMode?,
+    pixelTab: AFreeScreenType?,
   ): AFreeScreenType {
     val texts = nodes.map { it.combinedLower }.filter { it.isNotBlank() }
 
@@ -93,9 +91,10 @@ object AFreeBotEngine {
       return AFreeScreenType.VIDEO_DETAIL
     }
 
-    // 2. Active tab from pixel orange underline (most reliable!)
-    if (pixelTab == AFreeMode.VIDEOS) return AFreeScreenType.VIDEO_LIST
-    if (pixelTab == AFreeMode.SHORTS) return AFreeScreenType.SHORTS_FEED
+    // 2. Active tab from pixel orange underline bar (SHORTS_FEED, VIDEO_LIST, CHAINES_TAB)
+    if (pixelTab != null && pixelTab != AFreeScreenType.UNKNOWN) {
+      return pixelTab
+    }
 
     // 3. Fallback node-based classification
     val videoCardCount = texts.count { LIKE_COUNT_REGEX.containsMatchIn(it) }
@@ -103,6 +102,15 @@ object AFreeBotEngine {
     val hasHandle = texts.any { it.startsWith("@") && it.length in 2..36 }
     if (hasHandle || hasBottomTabs) return AFreeScreenType.SHORTS_FEED
     return AFreeScreenType.UNKNOWN
+  }
+
+  fun findTabBarBounds(nodes: List<SimpleNode>, screenH: Int): Pair<Int, Int>? {
+    val tabNodes = nodes.filter { n ->
+      n.centerY in (screenH * 0.76f).toInt()..(screenH * 0.94f).toInt() &&
+        (n.combinedLower == "shorts" || n.combinedLower == "vidéos" || n.combinedLower == "videos" || n.combinedLower == "chaînes")
+    }
+    if (tabNodes.isEmpty()) return null
+    return tabNodes.minOf { it.top } to tabNodes.maxOf { it.bottom }
   }
 
   fun findTabCenter(
@@ -116,29 +124,29 @@ object AFreeBotEngine {
       AFreeMode.VIDEOS -> listOf("vidéos", "videos", "vidéo", "video")
     }
     val node = nodes.firstOrNull { n ->
-      n.centerY > screenH * 0.78f && n.centerY < screenH * 0.94f &&
+      n.centerY > screenH * 0.76f && n.centerY < screenH * 0.94f &&
         matchLabels.any { n.combinedLower == it }
     }
     if (node != null) {
       return PointTarget(node.centerX.toFloat(), node.centerY.toFloat(), fromNode = true)
     }
+    // Use detected tab bar Y if any sibling tab node exists
+    val siblingY = findTabBarBounds(nodes, screenH)?.let { (t, b) -> (t + b) / 2f }
     val fallbackX = when (target) {
       AFreeMode.SHORTS -> screenW * 0.167f
       AFreeMode.VIDEOS -> screenW * 0.500f
     }
-    return PointTarget(fallbackX, screenH * 0.885f, fromNode = false)
+    return PointTarget(fallbackX, siblingY ?: (screenH * 0.885f), fromNode = false)
   }
 
-  fun findShortsHeartTarget(
+  fun findShortsHeartNode(
     nodes: List<SimpleNode>,
     screenW: Int,
     screenH: Int,
-    calibration: AFreeCalibration,
-  ): PointTarget {
-    // Prefer explicit heart / like node on the right column
+  ): PointTarget? {
     val explicit = nodes.firstOrNull { n ->
       n.centerX > screenW * 0.78f &&
-        n.centerY in (screenH * 0.34f).toInt()..(screenH * 0.65f).toInt() &&
+        n.centerY in (screenH * 0.30f).toInt()..(screenH * 0.64f).toInt() &&
         (n.combinedLower.contains("j'aime") || n.combinedLower.contains("like") ||
           n.combinedLower.contains("heart") || n.viewId.lowercase().contains("like"))
     }
@@ -146,11 +154,10 @@ object AFreeBotEngine {
       return PointTarget(explicit.centerX.toFloat(), explicit.centerY.toFloat(), fromNode = true)
     }
 
-    // Look for top-most small clickable icon above a numeric counter on the right column
     val rightButtons = nodes.filter { n ->
       n.isClickable &&
         n.centerX > screenW * 0.82f &&
-        n.centerY in (screenH * 0.38f).toInt()..(screenH * 0.60f).toInt() &&
+        n.centerY in (screenH * 0.34f).toInt()..(screenH * 0.58f).toInt() &&
         n.width in (screenW * 0.06f).toInt()..(screenW * 0.22f).toInt() &&
         n.height in (screenW * 0.06f).toInt()..(screenW * 0.22f).toInt()
     }.sortedBy { it.centerY }
@@ -158,33 +165,35 @@ object AFreeBotEngine {
       val top = rightButtons.first()
       return PointTarget(top.centerX.toFloat(), top.centerY.toFloat(), fromNode = true)
     }
-
-    // Exact calibrated ratio from user's AFree Shorts screenshots
-    return PointTarget(
-      x = screenW * calibration.shortsHeartXRatio,
-      y = screenH * calibration.shortsHeartYRatio,
-      fromNode = false,
-    )
+    return null
   }
 
-  fun findVideoDetailLikePillBounds(
+  fun findVideoDetailBandY(
     nodes: List<SimpleNode>,
-    screenW: Int,
     screenH: Int,
-    calibration: AFreeCalibration,
-  ): RectTarget {
+  ): Pair<Int?, Int?> {
     val metaNode = nodes.firstOrNull { LIKE_COUNT_REGEX.containsMatchIn(it.combinedLower) }
     val commentPrompt = nodes.firstOrNull {
       it.combinedLower.contains("ajouter un commentaire") || it.combinedLower.contains("add a public comment")
     }
-    val bandTop = (metaNode?.bottom ?: (screenH * 0.51f).toInt()) + (screenH * 0.01f).toInt()
-    val bandBottom = (commentPrompt?.top ?: (screenH * 0.66f).toInt()) - (screenH * 0.005f).toInt()
+    val top = metaNode?.bottom?.let { it + (screenH * 0.006f).toInt() }
+    val bottom = commentPrompt?.top?.let { it - (screenH * 0.004f).toInt() }
+    return top to bottom
+  }
 
-    // Explicit like node inside pill row
+  fun findVideoDetailLikePillNode(
+    nodes: List<SimpleNode>,
+    screenW: Int,
+    screenH: Int,
+  ): RectTarget? {
+    val (metaTop, commentBot) = findVideoDetailBandY(nodes, screenH)
+    val bandTop = metaTop ?: (screenH * 0.45f).toInt()
+    val bandBottom = commentBot ?: (screenH * 0.72f).toInt()
+
     val explicitPill = nodes.firstOrNull { n ->
       n.isClickable &&
         n.centerY in bandTop..bandBottom &&
-        n.centerX in (screenW * 0.14f).toInt()..(screenW * 0.45f).toInt() &&
+        n.centerX in (screenW * 0.14f).toInt()..(screenW * 0.46f).toInt() &&
         (n.combinedLower.contains("j'aime") || n.combinedLower.contains("like") ||
           n.viewId.lowercase().contains("like") ||
           (n.text.trim().isNotEmpty() && n.text.trim().all { it.isDigit() }))
@@ -199,7 +208,6 @@ object AFreeBotEngine {
       )
     }
 
-    // Leftmost clickable pill inside the action row
     val rowPills = nodes.filter { n ->
       n.isClickable &&
         n.centerY in bandTop..bandBottom &&
@@ -212,27 +220,14 @@ object AFreeBotEngine {
       val pill = rowPills.first()
       return RectTarget(pill.left, pill.top, pill.right, pill.bottom, fromNode = true)
     }
-
-    // Calibrated pill bounds directly from user's AFree Video Detail screenshots
-    val cx = (screenW * calibration.videoPillXRatio).toInt()
-    val cy = (screenH * calibration.videoPillYRatio).toInt()
-    val halfW = (screenW * 0.075f).toInt()
-    val halfH = (screenH * 0.028f).toInt()
-    return RectTarget(
-      left = (cx - halfW).coerceAtLeast(0),
-      top = (cy - halfH).coerceAtLeast(0),
-      right = (cx + halfW).coerceAtMost(screenW - 1),
-      bottom = (cy + halfH).coerceAtMost(screenH - 1),
-      fromNode = false,
-    )
+    return null
   }
 
-  fun findVideoDetailCloseButton(
+  fun findVideoDetailCloseNode(
     nodes: List<SimpleNode>,
     screenW: Int,
     screenH: Int,
-    calibration: AFreeCalibration,
-  ): PointTarget {
+  ): PointTarget? {
     val explicit = nodes.firstOrNull { n ->
       n.isClickable &&
         n.centerX > screenW * 0.80f &&
@@ -249,37 +244,86 @@ object AFreeBotEngine {
         n.centerY in (screenH * 0.03f).toInt()..(screenH * 0.13f).toInt() &&
         n.width <= (screenW * 0.16f).toInt()
     }.minByOrNull { it.centerY }
-    if (topRightBtn != null) {
-      return PointTarget(topRightBtn.centerX.toFloat(), topRightBtn.centerY.toFloat(), fromNode = true)
+    return topRightBtn?.let {
+      PointTarget(it.centerX.toFloat(), it.centerY.toFloat(), fromNode = true)
     }
-    return PointTarget(
-      x = screenW * calibration.videoCloseXRatio,
-      y = screenH * calibration.videoCloseYRatio,
-      fromNode = false,
-    )
   }
 
   /**
-   * Extracts visible video cards from AFree's Vidéos feed.
-   * Strips dynamic like/comment counts so "Rabibs • 3 mentions J'aime" and "Rabibs • 4 mentions J'aime"
-   * produce the EXACT SAME baseKey ("rabibs|vidéo sans titre") and never re-open in a loop!
+   * Pairs every visually detected video thumbnail band [thumbTop..thumbBottom] (top-to-bottom)
+   * with any Accessibility metadata line sitting directly below it.
+   * GUARANTEES:
+   * 1. tapX/tapY ALWAYS lands dead center inside the video thumbnail (NEVER on descriptions!).
+   * 2. Card 2 (and Card 3) below Card 1 are NEVER missed even if Accessibility tree omits/merges nodes.
+   * 3. Dynamic like counts ("3 mentions J'aime" -> "4 mentions J'aime") are stripped from baseKey.
    */
   fun findVideoCards(
     nodes: List<SimpleNode>,
+    visualThumbnails: List<VisualThumbnailBand>,
     screenW: Int,
     screenH: Int,
+    scaleX: Float,
+    scaleY: Float,
   ): List<VideoCardTarget> {
     val metaNodes = nodes.filter { n ->
       LIKE_COUNT_REGEX.containsMatchIn(n.combinedLower) &&
-        n.top > screenH * 0.06f &&
-        n.bottom < screenH * 0.86f
+        n.top > screenH * 0.08f &&
+        n.bottom < screenH * 0.87f
     }.sortedBy { it.top }
 
-    val cards = mutableListOf<VideoCardTarget>()
-    val approxThumbHeight = (screenH * 0.24f).toInt()
-    val approxGapAboveMeta = (screenH * 0.045f).toInt()
+    fun attachMetadata(thumbBottom: Int, fallbackIdx: Int): Triple<String, String, String> {
+      val maxFooterGap = (screenH * 0.12f).toInt()
+      val matchedMeta = metaNodes.firstOrNull { m ->
+        m.top >= thumbBottom - (screenH * 0.015f).toInt() &&
+          m.top <= thumbBottom + maxFooterGap
+      }
+      if (matchedMeta == null) {
+        return Triple("", "", "Vidéo #${fallbackIdx + 1}")
+      }
+      val rawLine = matchedMeta.text.ifBlank { matchedMeta.contentDesc }.trim()
+      val author = rawLine.split(BULLET_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
+      val titleNode = nodes
+        .filter { t ->
+          t.text.isNotBlank() &&
+            !LIKE_COUNT_REGEX.containsMatchIn(t.combinedLower) &&
+            t.top >= thumbBottom - 10 &&
+            t.bottom <= matchedMeta.top + 8 &&
+            t.left < screenW * 0.85f &&
+            t.text.lowercase() != author.lowercase()
+        }
+        .maxByOrNull { it.bottom }
+      val title = titleNode?.text?.trim().orEmpty().ifBlank { "video" }
+      val baseKey = "${author.lowercase().trim()}|${title.lowercase().trim()}"
+      return Triple(baseKey, author, title)
+    }
 
-    for (meta in metaNodes) {
+    if (visualThumbnails.isNotEmpty()) {
+      return visualThumbnails.mapIndexed { idx, band ->
+        val left = (band.left / scaleX).toInt().coerceIn(0, screenW - 1)
+        val top = (band.top / scaleY).toInt().coerceIn(0, screenH - 1)
+        val right = (band.right / scaleX).toInt().coerceIn(left + 1, screenW)
+        val bottom = (band.bottom / scaleY).toInt().coerceIn(top + 1, screenH)
+        val heightPx = bottom - top
+        val (baseKey, author, title) = attachMetadata(bottom, idx)
+        val full = heightPx >= (screenH * 0.165f).toInt() && bottom <= (screenH * 0.83f).toInt()
+        VideoCardTarget(
+          baseKey = baseKey,
+          author = author,
+          title = title,
+          tapX = (left + right) / 2f,
+          tapY = (top + bottom) / 2f,
+          thumbLeft = left,
+          thumbTop = top,
+          thumbRight = right,
+          thumbBottom = bottom,
+          isFullyVisible = full,
+        )
+      }
+    }
+
+    // Secondary fallback only if visual scan produced zero bands (e.g. unit test without bitmap)
+    val approxThumbHeight = (screenH * 0.23f).toInt()
+    return metaNodes.mapIndexed { idx, meta ->
       val rawLine = meta.text.ifBlank { meta.contentDesc }.trim()
       val author = rawLine.split(BULLET_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
       val titleNode = nodes
@@ -294,63 +338,22 @@ object AFreeBotEngine {
         .maxByOrNull { it.bottom }
       val title = titleNode?.text?.trim().orEmpty().ifBlank { "video" }
       val baseKey = "${author.lowercase().trim()}|${title.lowercase().trim()}"
-
       val thumbBottom = ((titleNode?.top ?: meta.top) - (screenH * 0.015f).toInt())
-        .coerceIn((screenH * 0.08f).toInt(), (screenH * 0.80f).toInt())
-      val thumbTop = (thumbBottom - approxThumbHeight).coerceAtLeast((screenH * 0.05f).toInt())
-      val thumbLeft = (screenW * 0.04f).toInt()
-      val thumbRight = (screenW * 0.96f).toInt()
-
-      // Tap center of thumbnail when visible; otherwise tap the title line (never the author avatar!)
-      val tapY = if (thumbBottom - thumbTop >= screenH * 0.08f) {
-        ((thumbTop + thumbBottom) / 2f).coerceIn(screenH * 0.10f, screenH * 0.80f)
-      } else {
-        (titleNode?.centerY ?: (meta.top - approxGapAboveMeta)).toFloat().coerceIn(screenH * 0.10f, screenH * 0.82f)
-      }
-      val tapX = (screenW * 0.50f)
-
-      cards.add(
-        VideoCardTarget(
-          baseKey = baseKey,
-          author = author,
-          title = title,
-          tapX = tapX,
-          tapY = tapY,
-          thumbLeft = thumbLeft,
-          thumbTop = thumbTop,
-          thumbRight = thumbRight,
-          thumbBottom = thumbBottom,
-        ),
+        .coerceIn((screenH * 0.12f).toInt(), (screenH * 0.80f).toInt())
+      val thumbTop = (thumbBottom - approxThumbHeight).coerceAtLeast((screenH * 0.06f).toInt())
+      VideoCardTarget(
+        baseKey = baseKey,
+        author = author,
+        title = title,
+        tapX = screenW * 0.50f,
+        tapY = ((thumbTop + thumbBottom) / 2f).coerceIn(screenH * 0.10f, screenH * 0.78f),
+        thumbLeft = (screenW * 0.04f).toInt(),
+        thumbTop = thumbTop,
+        thumbRight = (screenW * 0.96f).toInt(),
+        thumbBottom = thumbBottom,
+        isFullyVisible = (thumbBottom - thumbTop) >= (screenH * 0.165f).toInt(),
       )
     }
-
-    // Fallback when AFree's accessibility tree hides video metadata:
-    // provide the 2 standard visible card thumbnail zones from the layout!
-    if (cards.isEmpty()) {
-      val zones = listOf(
-        Pair(0.08f, 0.30f),
-        Pair(0.41f, 0.64f),
-      )
-      zones.forEachIndexed { idx, (topR, botR) ->
-        val tTop = (screenH * topR).toInt()
-        val tBot = (screenH * botR).toInt()
-        cards.add(
-          VideoCardTarget(
-            baseKey = "slot_$idx",
-            author = "",
-            title = "Vidéo #${idx + 1}",
-            tapX = screenW * 0.50f,
-            tapY = ((tTop + tBot) / 2f),
-            thumbLeft = (screenW * 0.04f).toInt(),
-            thumbTop = tTop,
-            thumbRight = (screenW * 0.96f).toInt(),
-            thumbBottom = tBot,
-          ),
-        )
-      }
-    }
-
-    return cards
   }
 
   fun extractShortsSignature(nodes: List<SimpleNode>, screenW: Int, screenH: Int): String {

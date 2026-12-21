@@ -1,7 +1,7 @@
 package com.example
 
-import com.example.afree.AFreeMode
 import com.example.afree.AFreePixelDetector
+import com.example.afree.AFreeScreenType
 import com.example.afree.LikeColorState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,9 +15,11 @@ class AFreePixelDetectorTest {
 
   private val afreeOrange = rgb(253, 104, 1) // #FD6801 sampled from AFree
   private val brightOrange = rgb(255, 136, 20)
-  private val darkCircle = rgb(36, 36, 40)
+  private val darkCircle = rgb(28, 30, 36)
   private val pureWhite = rgb(250, 250, 250)
-  private val neutralGreyPill = rgb(242, 243, 246)
+  private val sheetBg = rgb(245, 247, 251)
+  private val neutralGreyPill = rgb(242, 244, 248)
+  private val darkIcon = rgb(32, 36, 44)
   private val skinTone = rgb(208, 152, 120)
   private val backgroundBlue = rgb(32, 96, 180)
 
@@ -33,49 +35,94 @@ class AFreePixelDetectorTest {
   }
 
   @Test
-  fun `classifyShortsHeart detects solid orange liked circle`() {
-    val w = 200
-    val h = 400
-    val pixels = IntArray(w * h) { darkCircle }
-    val cx = 180
-    val cy = 200
-    val radius = 18
+  fun `detectActiveTabFromOrangeUnderline reads real underline bar and ignores bottom plus button`() {
+    val w = 360
+    val h = 800
+    // Place the orange '+' circle in middle bottom nav bar at y = 0.92..0.95 on ALL screens
+    fun basePixels(): IntArray {
+      val arr = IntArray(w * h) { sheetBg }
+      for (y in (h * 0.915f).toInt()..(h * 0.955f).toInt()) {
+        for (x in (w * 0.44f).toInt()..(w * 0.56f).toInt()) {
+          arr[y * w + x] = afreeOrange
+        }
+      }
+      return arr
+    }
+
+    // Shorts screen: thin horizontal orange bar at y ≈ 0.871 in left 1/3 -> MUST return SHORTS_FEED (NOT VIDEO_LIST!)
+    val shortsPixels = basePixels()
+    for (y in (h * 0.870f).toInt()..(h * 0.874f).toInt()) {
+      for (x in 4 until w / 3 - 4) shortsPixels[y * w + x] = afreeOrange
+    }
+    assertEquals(
+      AFreeScreenType.SHORTS_FEED,
+      AFreePixelDetector.detectActiveTabFromOrangeUnderline(shortsPixels, w, h),
+    )
+
+    // Videos screen: thin bar at y ≈ 0.871 in middle 1/3
+    val videosPixels = basePixels()
+    for (y in (h * 0.870f).toInt()..(h * 0.874f).toInt()) {
+      for (x in (w / 3 + 4) until (2 * w / 3 - 4)) videosPixels[y * w + x] = afreeOrange
+    }
+    assertEquals(
+      AFreeScreenType.VIDEO_LIST,
+      AFreePixelDetector.detectActiveTabFromOrangeUnderline(videosPixels, w, h),
+    )
+
+    // Chaines screen: thin bar at y ≈ 0.871 in right 1/3
+    val chainesPixels = basePixels()
+    for (y in (h * 0.870f).toInt()..(h * 0.874f).toInt()) {
+      for (x in (2 * w / 3 + 4) until (w - 4)) chainesPixels[y * w + x] = afreeOrange
+    }
+    assertEquals(
+      AFreeScreenType.CHAINES_TAB,
+      AFreePixelDetector.detectActiveTabFromOrangeUnderline(chainesPixels, w, h),
+    )
+
+    // Video Detail screen: NO underline bar (only bottom '+' if anything) -> MUST return null
+    val detailPixels = basePixels()
+    assertNull(AFreePixelDetector.detectActiveTabFromOrangeUnderline(detailPixels, w, h))
+  }
+
+  @Test
+  fun `findShortsHeartAuto detects unliked heart and orange heart automatically without manual coordinates`() {
+    val w = 360
+    val h = 800
+    val cx = 328
+    val cy = 370 // non-default height to prove automatic detection
+    val radius = 20
+
+    // Unliked Shorts screen: bright blue video with dark translucent circle + white heart outline
+    val unliked = IntArray(w * h) { backgroundBlue }
     for (y in (cy - radius)..(cy + radius)) {
       for (x in (cx - radius)..(cx + radius)) {
         val dx = x - cx
         val dy = y - cy
         if (dx * dx + dy * dy <= radius * radius) {
-          pixels[y * w + x] = if (dx * dx + dy * dy <= 25) pureWhite else afreeOrange
+          val distSq = dx * dx + dy * dy
+          unliked[y * w + x] = if (distSq in 20..42) pureWhite else darkCircle
         }
       }
     }
-    assertEquals(
-      LikeColorState.ORANGE_LIKED,
-      AFreePixelDetector.classifyShortsHeart(pixels, w, h, cx, cy, radius),
-    )
-  }
+    val autoUnliked = AFreePixelDetector.findShortsHeartAuto(unliked, w, h)
+    assertEquals(LikeColorState.NOT_LIKED, autoUnliked.state)
+    assertTrue(autoUnliked.fromAutoVision)
+    assertTrue(kotlin.math.abs(autoUnliked.centerX - cx) <= 6)
+    assertTrue(kotlin.math.abs(autoUnliked.centerY - cy) <= 6)
 
-  @Test
-  fun `classifyShortsHeart detects unliked white outline on dark circle`() {
-    val w = 200
-    val h = 400
-    val pixels = IntArray(w * h) { darkCircle }
-    val cx = 180
-    val cy = 200
-    val radius = 18
-    // Draw a thin white ring/outline inside the dark circle
-    for (y in (cy - 6)..(cy + 6)) {
-      for (x in (cx - 6)..(cx + 6)) {
-        val distSq = (x - cx) * (x - cx) + (y - cy) * (y - cy)
-        if (distSq in 16..28) {
-          pixels[y * w + x] = pureWhite
+    // Liked Shorts screen: solid orange circle
+    val liked = IntArray(w * h) { backgroundBlue }
+    for (y in (cy - radius)..(cy + radius)) {
+      for (x in (cx - radius)..(cx + radius)) {
+        val dx = x - cx
+        val dy = y - cy
+        if (dx * dx + dy * dy <= radius * radius) {
+          liked[y * w + x] = if (dx * dx + dy * dy <= 25) pureWhite else afreeOrange
         }
       }
     }
-    assertEquals(
-      LikeColorState.NOT_LIKED,
-      AFreePixelDetector.classifyShortsHeart(pixels, w, h, cx, cy, radius),
-    )
+    val autoLiked = AFreePixelDetector.findShortsHeartAuto(liked, w, h)
+    assertEquals(LikeColorState.ORANGE_LIKED, autoLiked.state)
   }
 
   @Test
@@ -86,7 +133,6 @@ class AFreePixelDetectorTest {
     val cx = 180
     val cy = 200
     val radius = 18
-    // Only top-left corner is orange (~16% of circle) -> ambiguous -> MUST return UNKNOWN
     for (y in (cy - radius) until cy) {
       for (x in (cx - radius) until cx) {
         val dx = x - cx
@@ -103,76 +149,69 @@ class AFreePixelDetectorTest {
   }
 
   @Test
-  fun `scanShortsRightStripForOrangeHeart finds shifted orange circle`() {
+  fun `detectVideoThumbnailsFromPixels finds stacked cards top-to-bottom ignoring description footers`() {
     val w = 360
     val h = 800
-    val pixels = IntArray(w * h) { darkCircle }
-    val cx = 330
-    val cy = 360 // slightly higher than default
-    val radius = 20
-    for (y in (cy - radius)..(cy + radius)) {
-      for (x in (cx - radius)..(cx + radius)) {
-        val dx = x - cx
-        val dy = y - cy
-        if (dx * dx + dy * dy <= radius * radius) {
-          pixels[y * w + x] = if (dx * dx + dy * dy <= 25) pureWhite else afreeOrange
-        }
-      }
+    val pixels = IntArray(w * h) { sheetBg }
+    // Card 1 thumbnail: y in [8%..31%], Card 2 thumbnail: y in [41%..64%], Card 3 partial: [73%..85%]
+    for (x in 16 until w - 16) {
+      for (y in (h * 0.08f).toInt()..(h * 0.31f).toInt()) pixels[y * w + x] = darkCircle
+      for (y in (h * 0.41f).toInt()..(h * 0.64f).toInt()) pixels[y * w + x] = backgroundBlue
+      for (y in (h * 0.73f).toInt()..(h * 0.85f).toInt()) pixels[y * w + x] = skinTone
     }
-    val result = AFreePixelDetector.scanShortsRightStripForOrangeHeart(pixels, w, h)
-    assertTrue(result.found)
-    assertTrue(result.quadrantsOrange >= 3)
+    val bands = AFreePixelDetector.detectVideoThumbnailsFromPixels(pixels, w, h)
+    assertEquals(3, bands.size)
+    assertTrue(bands[0].tapY < bands[1].tapY)
+    assertTrue(bands[1].tapY < bands[2].tapY)
+    assertTrue(bands[0].tapY in (h * 0.16f).toInt()..(h * 0.23f).toInt())
+    assertTrue(bands[1].tapY in (h * 0.48f).toInt()..(h * 0.57f).toInt())
   }
 
   @Test
-  fun `classifyVideoDetailPill distinguishes orange liked pill vs neutral grey pill vs ambiguous`() {
+  fun `detectVideoDetailPillAuto detects unliked and orange pills automatically`() {
     val w = 360
     val h = 800
-    val orangePixels = IntArray(w * h) { pureWhite }
-    val greyPixels = IntArray(w * h) { pureWhite }
-    val darkPixels = IntArray(w * h) { darkCircle }
-    for (y in 455..495) {
-      for (x in 72..128) {
-        orangePixels[y * w + x] = if (x in 92..100 && y in 470..480) pureWhite else afreeOrange
-        greyPixels[y * w + x] = neutralGreyPill
+    val unliked = IntArray(w * h) { sheetBg }
+    val liked = IntArray(w * h) { sheetBg }
+    val pillY0 = (h * 0.57f).toInt()
+    val pillY1 = (h * 0.61f).toInt()
+    for (y in pillY0..pillY1) {
+      for (x in 76..126) {
+        unliked[y * w + x] = if (x in 92..106 && y in (pillY0 + 6)..(pillY1 - 6)) darkIcon else neutralGreyPill
+        liked[y * w + x] = if (x in 92..100 && y in (pillY0 + 8)..(pillY1 - 8)) pureWhite else afreeOrange
+      }
+      // Second & third icons on the same pill row so row detector confirms action bar
+      for (x in 150..185) {
+        unliked[y * w + x] = if (x in 160..172 && y in (pillY0 + 6)..(pillY1 - 6)) darkIcon else neutralGreyPill
+      }
+      for (x in 210..240) {
+        unliked[y * w + x] = if (x in 220..228 && y in (pillY0 + 6)..(pillY1 - 6)) darkIcon else neutralGreyPill
       }
     }
-    assertEquals(
-      LikeColorState.ORANGE_LIKED,
-      AFreePixelDetector.classifyVideoDetailPill(orangePixels, w, h, 72, 455, 128, 495),
-    )
-    assertEquals(
-      LikeColorState.NOT_LIKED,
-      AFreePixelDetector.classifyVideoDetailPill(greyPixels, w, h, 72, 455, 128, 495),
-    )
-    assertEquals(
-      LikeColorState.UNKNOWN,
-      AFreePixelDetector.classifyVideoDetailPill(darkPixels, w, h, 72, 455, 128, 495),
-    )
+
+    val detUnliked = AFreePixelDetector.detectVideoDetailPillAuto(unliked, w, h)
+    assertEquals(LikeColorState.NOT_LIKED, detUnliked.state)
+    assertTrue(detUnliked.centerX in 70..135)
+
+    val detLiked = AFreePixelDetector.detectVideoDetailPillAuto(liked, w, h)
+    assertEquals(LikeColorState.ORANGE_LIKED, detLiked.state)
+    assertTrue(detLiked.centerX in 70..135)
   }
 
   @Test
-  fun `detectActiveTabFromOrangeUnderline detects Shorts, Videos, or null`() {
+  fun `detectVideoDetailCloseAuto locates top-right X button`() {
     val w = 360
     val h = 800
-    val shortsPixels = IntArray(w * h) { pureWhite }
-    val videosPixels = IntArray(w * h) { pureWhite }
-    val detailPixels = IntArray(w * h) { pureWhite }
-    for (y in 716..726) {
-      for (x in 20..100) shortsPixels[y * w + x] = afreeOrange
-      for (x in 140..220) videosPixels[y * w + x] = afreeOrange
+    val pixels = IntArray(w * h) { sheetBg }
+    for (y in (h * 0.08f).toInt()..(h * 0.095f).toInt()) {
+      for (x in (w * 0.91f).toInt()..(w * 0.94f).toInt()) {
+        pixels[y * w + x] = darkIcon
+      }
     }
-    assertEquals(
-      AFreeMode.SHORTS,
-      AFreePixelDetector.detectActiveTabFromOrangeUnderline(shortsPixels, w, h),
-    )
-    assertEquals(
-      AFreeMode.VIDEOS,
-      AFreePixelDetector.detectActiveTabFromOrangeUnderline(videosPixels, w, h),
-    )
-    assertNull(
-      AFreePixelDetector.detectActiveTabFromOrangeUnderline(detailPixels, w, h),
-    )
+    val pos = AFreePixelDetector.detectVideoDetailCloseAuto(pixels, w, h)
+    assertTrue(pos != null)
+    assertTrue(pos!!.first in (w * 0.89f).toInt()..(w * 0.96f).toInt())
+    assertTrue(pos.second in (h * 0.07f).toInt()..(h * 0.11f).toInt())
   }
 
   @Test

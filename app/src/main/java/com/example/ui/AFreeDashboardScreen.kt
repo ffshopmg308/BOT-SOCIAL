@@ -33,14 +33,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Launch
+import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Launch
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -48,7 +50,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Subject
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.Warning
@@ -84,7 +85,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.afree.AFreeCalibration
 import com.example.afree.AFreeCoordinator
 import com.example.afree.AFreeLogEntry
 import com.example.afree.AFreeMode
@@ -114,7 +114,7 @@ import kotlin.math.roundToInt
 private enum class AFreeTab(val label: String, val icon: ImageVector) {
   CONTROL("Contrôle", Icons.Rounded.Favorite),
   SPEED("Vitesse", Icons.Rounded.Speed),
-  LOGS("Journal", Icons.Rounded.Subject),
+  LOGS("Journal", Icons.AutoMirrored.Rounded.Subject),
 }
 
 @Composable
@@ -415,7 +415,7 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
           .height(48.dp)
           .testTag("open_afree_button"),
       ) {
-        Icon(Icons.Rounded.Launch, contentDescription = null, tint = AFreeTextSecondary, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Rounded.Launch, contentDescription = null, tint = AFreeTextSecondary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Ouvrir AFree", color = AFreeTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
       }
@@ -556,64 +556,45 @@ private fun SpeedTab(state: AFreeState) {
       }
     }
 
-    // Fine calibration card
-    CalibrationCard(state.calibration)
+    // Automatic visual detection summary (zero manual coordinates)
+    AutoDetectionCard()
   }
 }
 
 @Composable
-private fun CalibrationCard(cal: AFreeCalibration) {
+private fun AutoDetectionCard() {
   Surface(
     shape = RoundedCornerShape(16.dp),
     color = AFreeSurface,
     border = BorderStroke(1.dp, AFreeBorder),
     modifier = Modifier.fillMaxWidth(),
   ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text("Calibration position (repli)", color = AFreeTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        OutlinedButton(
-          onClick = { AFreeCoordinator.resetCalibration() },
-          border = BorderStroke(1.dp, AFreeBorder),
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("reset_calibration_button"),
-        ) {
-          Text("Défaut", color = AFreeOrangeLight, fontSize = 11.sp)
-        }
-      }
-      CalSlider("Shorts cœur X", cal.shortsHeartXRatio, 0.80f..0.97f) {
-        AFreeCoordinator.updateCalibration(cal.copy(shortsHeartXRatio = it))
-      }
-      CalSlider("Shorts cœur Y", cal.shortsHeartYRatio, 0.36f..0.64f) {
-        AFreeCoordinator.updateCalibration(cal.copy(shortsHeartYRatio = it))
-      }
-      CalSlider("Vidéo pilule X", cal.videoPillXRatio, 0.14f..0.44f) {
-        AFreeCoordinator.updateCalibration(cal.copy(videoPillXRatio = it))
-      }
-      CalSlider("Vidéo pilule Y", cal.videoPillYRatio, 0.45f..0.72f) {
-        AFreeCoordinator.updateCalibration(cal.copy(videoPillYRatio = it))
+    Row(
+      modifier = Modifier.padding(14.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.Top,
+    ) {
+      Icon(
+        Icons.Rounded.AutoAwesome,
+        contentDescription = null,
+        tint = AFreeOrange,
+        modifier = Modifier.size(22.dp),
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          "Détection 100 % automatique",
+          color = AFreeTextPrimary,
+          fontWeight = FontWeight.Bold,
+          fontSize = 14.sp,
+        )
+        Text(
+          "Aucun réglage manuel requis : A-Free-Bot repère seul le cœur Shorts, chaque vignette Vidéos (sans jamais cliquer sur les descriptions), la pilule J'aime orange, le bouton fermer et bloque tout swipe si AFree est en arrière-plan ou dans Applications récentes.",
+          color = AFreeTextSecondary,
+          fontSize = 12.sp,
+          lineHeight = 17.sp,
+        )
       }
     }
-  }
-}
-
-@Composable
-private fun CalSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-  Column {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      Text(label, color = AFreeTextSecondary, fontSize = 12.sp)
-      Text("${(value * 100).roundToInt()} %", color = AFreeOrangeLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    }
-    Slider(
-      value = value,
-      onValueChange = onChange,
-      valueRange = range,
-      colors = SliderDefaults.colors(thumbColor = AFreeOrange, activeTrackColor = AFreeOrange),
-    )
   }
 }
 

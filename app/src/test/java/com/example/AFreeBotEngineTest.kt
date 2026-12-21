@@ -1,12 +1,13 @@
 package com.example
 
 import com.example.afree.AFreeBotEngine
-import com.example.afree.AFreeCalibration
 import com.example.afree.AFreeMode
 import com.example.afree.AFreeScreenType
 import com.example.afree.SimpleNode
+import com.example.afree.VisualThumbnailBand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,7 +45,7 @@ class AFreeBotEngineTest {
   }
 
   @Test
-  fun `classifyScreen detects VIDEO_DETAIL, SHORTS_FEED, and VIDEO_LIST`() {
+  fun `classifyScreen detects VIDEO_DETAIL, SHORTS_FEED, VIDEO_LIST, and CHAINES_TAB`() {
     val detailNodes = listOf(
       node(text = "Rabibs", left = 40, top = 80, right = 300, bottom = 140),
       node(text = "4 mentions J'aime • 0 commentaires", left = 40, top = 1150, right = 700, bottom = 1210),
@@ -61,38 +62,54 @@ class AFreeBotEngineTest {
     )
     assertEquals(
       AFreeScreenType.SHORTS_FEED,
-      AFreeBotEngine.classifyScreen(tabNodes, 1080, 2400, pixelTab = AFreeMode.SHORTS),
+      AFreeBotEngine.classifyScreen(tabNodes, 1080, 2400, pixelTab = AFreeScreenType.SHORTS_FEED),
     )
     assertEquals(
       AFreeScreenType.VIDEO_LIST,
-      AFreeBotEngine.classifyScreen(tabNodes, 1080, 2400, pixelTab = AFreeMode.VIDEOS),
+      AFreeBotEngine.classifyScreen(tabNodes, 1080, 2400, pixelTab = AFreeScreenType.VIDEO_LIST),
+    )
+    assertEquals(
+      AFreeScreenType.CHAINES_TAB,
+      AFreeBotEngine.classifyScreen(tabNodes, 1080, 2400, pixelTab = AFreeScreenType.CHAINES_TAB),
     )
   }
 
   @Test
-  fun `findVideoCards strips dynamic like counts for stable deduplication`() {
-    val listBeforeLike = listOf(
-      node(text = "Vidéo sans titre", left = 40, top = 840, right = 600, bottom = 900),
-      node(text = "Rabibs • 3 mentions J'aime • 0 commentaires", left = 40, top = 920, right = 880, bottom = 980),
+  fun `findVideoCards pairs visual thumbnails top-to-bottom and taps thumbnails never descriptions`() {
+    val scaleX = 0.5f
+    val scaleY = 0.5f
+    val screenW = 1080
+    val screenH = 2400
+    val visualBands = listOf(
+      VisualThumbnailBand(left = 20, top = 96, right = 520, bottom = 384),   // 192..768 in screen px
+      VisualThumbnailBand(left = 20, top = 480, right = 520, bottom = 768),  // 960..1536 in screen px
+      VisualThumbnailBand(left = 20, top = 876, right = 520, bottom = 1020), // 1752..2040 partial bottom
     )
-    val listAfterLike = listOf(
-      node(text = "Vidéo sans titre", left = 40, top = 840, right = 600, bottom = 900),
-      node(text = "Rabibs • 4 mentions J'aime • 0 commentaires", left = 40, top = 920, right = 880, bottom = 980),
+    val nodes = listOf(
+      node(text = "Vidéo sans titre", left = 180, top = 790, right = 700, bottom = 840),
+      node(text = "Rabibs • 3 mentions J'aime • 0 commentaires", left = 180, top = 845, right = 950, bottom = 900),
+      // Card 2 has NO accessibility nodes (simulating partial tree) — MUST STILL BE DETECTED!
     )
-    val cardBefore = AFreeBotEngine.findVideoCards(listBeforeLike, 1080, 2400).first()
-    val cardAfter = AFreeBotEngine.findVideoCards(listAfterLike, 1080, 2400).first()
-    assertEquals("rabibs|vidéo sans titre", cardBefore.baseKey)
-    assertEquals(cardBefore.baseKey, cardAfter.baseKey)
+
+    val cards = AFreeBotEngine.findVideoCards(nodes, visualBands, screenW, screenH, scaleX, scaleY)
+    assertEquals(3, cards.size)
+
+    // Card 1: metadata matched, tap inside thumbnail [192..768], NEVER on description [790..900]
+    assertEquals("rabibs|vidéo sans titre", cards[0].baseKey)
+    assertEquals(480f, cards[0].tapY, 2f)
+    assertTrue(cards[0].tapY < 768f)
+    assertTrue(cards[0].isFullyVisible)
+
+    // Card 2: below Card 1, tap inside thumbnail [960..1536] even without nodes!
+    assertEquals(1248f, cards[1].tapY, 2f)
+    assertTrue(cards[1].isFullyVisible)
+
+    // Card 3: partial bottom card flagged not fully visible until scrolled cleanly into view
+    assertFalse(cards[2].isFullyVisible)
   }
 
   @Test
-  fun `findShortsHeartTarget, pill bounds, and close button use nodes or calibration fallback`() {
-    val cal = AFreeCalibration()
-    val heart = AFreeBotEngine.findShortsHeartTarget(emptyList(), 1080, 2400, cal)
-    assertFalse(heart.fromNode)
-    assertEquals(1080 * cal.shortsHeartXRatio, heart.x, 1f)
-    assertEquals(2400 * cal.shortsHeartYRatio, heart.y, 1f)
-
+  fun `findVideoDetailLikePillNode and CloseNode resolve explicit nodes when available`() {
     val pillNode = node(
       text = "4",
       left = 220,
@@ -103,14 +120,14 @@ class AFreeBotEngineTest {
     )
     val metaNode = node(text = "4 mentions J'aime • 0 commentaires", left = 40, top = 1220, right = 700, bottom = 1280)
     val commentNode = node(text = "Ajouter un commentaire public", left = 80, top = 1520, right = 900, bottom = 1600)
-    val pill = AFreeBotEngine.findVideoDetailLikePillBounds(listOf(metaNode, pillNode, commentNode), 1080, 2400, cal)
-    assertTrue(pill.fromNode)
-    assertEquals(220, pill.left)
+    val pill = AFreeBotEngine.findVideoDetailLikePillNode(listOf(metaNode, pillNode, commentNode), 1080, 2400)
+    assertNotNull(pill)
+    assertEquals(220, pill!!.left)
 
     val closeNode = node(text = "×", left = 940, top = 150, right = 1040, bottom = 250, clickable = true)
-    val closeBtn = AFreeBotEngine.findVideoDetailCloseButton(listOf(closeNode), 1080, 2400, cal)
-    assertTrue(closeBtn.fromNode)
-    assertEquals(990f, closeBtn.x, 1f)
+    val closeBtn = AFreeBotEngine.findVideoDetailCloseNode(listOf(closeNode), 1080, 2400)
+    assertNotNull(closeBtn)
+    assertEquals(990f, closeBtn!!.x, 1f)
   }
 
   @Test
