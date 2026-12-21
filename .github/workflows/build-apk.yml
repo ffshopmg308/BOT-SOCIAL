@@ -1,20 +1,20 @@
-name: Backup PR BOT / Turbautom / A-Easy-Bot + Release PR-Turbo (Pre-release)
+name: Backup All Apps + Release A-Free-Bot (Pre-release)
 
 on:
   push:
     branches:
-      - pr-turbo
+      - afree-bot
       - main
       - master
   workflow_dispatch:
     inputs:
       force_refresh_backups:
-        description: "Forcer la mise à jour des sauvegardes PR BOT / Turbautom / A-Easy-Bot si elles existent déjà"
+        description: "Forcer la mise à jour des sauvegardes existantes si elles existent déjà"
         required: false
         default: false
         type: boolean
       run_tests:
-        description: "Exécuter les tests unitaires avant de compiler PR-Turbo"
+        description: "Exécuter les tests unitaires avant de compiler A-Free-Bot"
         required: false
         default: true
         type: boolean
@@ -23,7 +23,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: backup-and-release-pr-turbo
+  group: backup-and-release-afree-bot
   cancel-in-progress: false
 
 jobs:
@@ -68,8 +68,8 @@ jobs:
       force_refresh_release: ${{ inputs.force_refresh_backups == true }}
     secrets: inherit
 
-  build_prturbo_prerelease:
-    name: "6. Build & Pré-release PR-Turbo (Hybrid Browser + IG Lite)"
+  build_afreebot_prerelease:
+    name: "6. Build & Pré-release A-Free-Bot (Shorts & Vidéos)"
     needs: [backup_prbot, backup_b4, backup_turbautom, backup_aeasybot, backup_prturbo]
     runs-on: ubuntu-latest
     permissions:
@@ -88,7 +88,7 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next PR-Turbo beta version (0.0.1-beta01+)
+      - name: Compute next A-Free-Bot beta version (0.0.1-beta01+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -107,7 +107,7 @@ jobs:
           for r in releases:
               tname = (r.get("tagName") or "").strip().lower()
               rname = (r.get("name") or "").strip().lower()
-              if not (tname.startswith("pr-turbo-") or "pr-turbo" in rname):
+              if not (tname.startswith("afree-bot-") or "a-free-bot" in rname):
                   continue
               for field in (tname, rname):
                   m = re.search(r"0\.0\.1-beta(\d+)", field)
@@ -123,30 +123,28 @@ jobs:
           echo "BETA_NUM=${NEXT_NUM}" >> "$GITHUB_ENV"
           echo "BETA_TAG=${BETA_TAG}" >> "$GITHUB_ENV"
           echo "VERSION_FULL=${VERSION_FULL}" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=pr-turbo-${VERSION_FULL}" >> "$GITHUB_ENV"
-          echo "APK_NAME=PR-Turbo_${VERSION_FULL}.apk" >> "$GITHUB_ENV"
-          echo "RELEASE_TITLE=PR-Turbo ${VERSION_FULL} — Pré-release (Navigateur PR Social & TurboAbonnés + IG Lite)" >> "$GITHUB_ENV"
-          echo "Version pré-release PR-Turbo calculée : ${VERSION_FULL} -> PR-Turbo_${VERSION_FULL}.apk"
+          echo "RELEASE_TAG=afree-bot-${VERSION_FULL}" >> "$GITHUB_ENV"
+          echo "APK_NAME=A-Free-Bot_${VERSION_FULL}.apk" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=A-Free-Bot ${VERSION_FULL} — Pré-release (AFree Shorts & Vidéos)" >> "$GITHUB_ENV"
+          echo "Version pré-release A-Free-Bot calculée : ${VERSION_FULL} -> A-Free-Bot_${VERSION_FULL}.apk"
 
       - name: Generate release keystore
         env:
-          KEY_PASS: prturbo_release_key_2026
+          KEY_PASS: afreebot_release_key_2026
         run: |
           rm -f my-upload-key.jks
           keytool -genkey -v -keystore my-upload-key.jks \
             -storepass "$KEY_PASS" -alias upload -keypass "$KEY_PASS" \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=PR-Turbo,O=PR-Turbo,C=FR"
+            -dname "CN=A-Free-Bot,O=A-Free-Bot,C=FR"
 
       - name: Run unit tests
         if: ${{ github.event_name == 'push' || inputs.run_tests != false }}
         run: |
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest \
-            --tests "com.example.BrowserTaskEngineTest" \
-            --tests "com.example.PrTurboSpeedEngineTest" \
-            --tests "com.example.InstagramLiteEngineTest" \
-            --tests "com.example.CrashLogStoreTest" \
+            --tests "com.example.AFreePixelDetectorTest" \
+            --tests "com.example.AFreeBotEngineTest" \
             --tests "com.example.ExampleUnitTest" \
             --no-daemon \
             --no-configuration-cache \
@@ -157,24 +155,15 @@ jobs:
       - name: Build Release APK (${{ env.APK_NAME }})
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: prturbo_release_key_2026
-          KEY_PASSWORD: prturbo_release_key_2026
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          STORE_PASSWORD: afreebot_release_key_2026
+          KEY_PASSWORD: afreebot_release_key_2026
         run: |
-          echo "Check secrets -> SUPABASE_URL len=${#SUPABASE_URL}, SUPABASE_ANON_KEY len=${#SUPABASE_ANON_KEY}"
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "::error::SUPABASE_URL ou SUPABASE_ANON_KEY est vide dans GitHub Secrets (Settings -> Secrets and variables -> Actions) !"
-            exit 1
-          fi
           chmod +x gradlew
           ./gradlew assembleRelease \
             -PAPP_VERSION_NAME="0.0.1" \
             -PBETA_SUFFIX="${BETA_TAG}" \
             -PAPP_VERSION_CODE="${BETA_NUM}" \
             -PBETA_DISCLAIMER_ENABLED=true \
-            -PSUPABASE_URL="${SUPABASE_URL}" \
-            -PSUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
@@ -190,12 +179,12 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PR-Turbo_${{ env.VERSION_FULL }}
+          name: A-Free-Bot_${{ env.VERSION_FULL }}
           path: |
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
 
-      - name: Publish PR-Turbo pre-release
+      - name: Publish A-Free-Bot pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -203,30 +192,29 @@ jobs:
           COMMIT_MSG=$(git log -1 --pretty=%s)
           APK_SHA256=$(cut -d' ' -f1 "${APK_NAME}.sha256")
 
-          cat > /tmp/prturbo_release_notes.md << EOF
+          cat > /tmp/afreebot_release_notes.md << EOF
           ## ${RELEASE_TITLE}
 
-          Version **Pré-release (${VERSION_FULL})** de **PR-Turbo**, le navigateur intégré dédié à **PR Social** et **TurboAbonnés** avec pont externe rapide vers **Instagram Lite**.
-          Les sauvegardes immuables de **PR BOT** (\`backup-pr-bot-latest\`), **PR BOT b4** (\`backup-b4-sans-multifenetre\`), **Turbautom** (\`backup-turbautom-latest\`), **A-Easy-Bot** (\`backup-aeasybot-latest\`) et **PR-Turbo** (\`backup-prturbo-latest\`) sont vérifiées et préservées avant la publication.
+          Version **Pré-release (${VERSION_FULL})** de **A-Free-Bot**, le bot ultra-léger et rapide dédié à **AFree** (\`com.arround.afree\`).
+          Toutes les sauvegardes immuables (**PR BOT**, **PR BOT b4**, **Turbautom**, **A-Easy-Bot** et **PR-Turbo**) restent intactes et vérifiées avant la publication.
 
           ### Informations du build
           - **Fichier APK** : \`${APK_NAME}\`
-          - **Version** : \`${VERSION_FULL}\` (\`com.aistudio.prturbo.w7k3nx\`, s'installe à côté de PR BOT, Turbautom et A-Easy-Bot)
+          - **Version** : \`${VERSION_FULL}\` (\`com.aistudio.afreebot.k8n3px\`, s'installe à côté de toutes vos autres apps)
           - **SHA-256** : \`${APK_SHA256}\`
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
-          ### Points forts de PR-Turbo
-          - **Navigateur dédié persistant** (cookies locaux, aucun mot de passe stocké, User-Agent Chrome nettoyé).
-          - **Pont externe strict Instagram Lite** : bloque TikTok, YouTube, etc. et intercepte les popups \`target="_blank"\`.
-          - **Protections anti-erreurs** : anti-délike / anti-désabonnement, pause auto sur Captcha / Cloudflare / Login, récupération auto en cas de crash WebView (\`onRenderProcessGone\`).
-          - **Vitesse réglable de 40 % à 200 % (Ultra x2)** avec jitter humain, plafond horaire et bascule auto PR Social ↔ TurboAbonnés.
-          - **Journal détaillé & Crash Logger persistant** : capture JVM, Coroutines, Renderer WebView, pont JS et Accessibilité avec fil d'ariane, copie et partage direct.
+          ### Points forts de A-Free-Bot
+          - **Mode Shorts** : détecte le cœur orange (\`#FD6801\`), clique uniquement s'il n'est pas liké, vérifie le passage à l'orange puis défile instantanément.
+          - **Mode Vidéos** : parcourt les vidéos une par une sans doublon (clé auteur/titre + empreinte miniature), clique la pilule J'aime uniquement si elle est grise/blanche, vérifie l'orange, puis ferme (\`×\`) et passe à la suivante.
+          - **Règle stricte ZÉRO DÉLIKE** : si la couleur est orange ou incertaine, le bot ne clique jamais.
+          - **3 vitesses** : Éclair, Rapide (recommandé) et Prudent + bulle flottante discrète + calibration manuelle.
           EOF
 
           git tag -d "${RELEASE_TAG}" >/dev/null 2>&1 || true
           gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
             --target "${GITHUB_SHA}" \
             --title "${RELEASE_TITLE}" \
-            --notes-file /tmp/prturbo_release_notes.md \
+            --notes-file /tmp/afreebot_release_notes.md \
             --prerelease \
             --latest=false
