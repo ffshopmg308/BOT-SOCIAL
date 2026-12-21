@@ -49,6 +49,15 @@ data class VideoCardTarget(
   val isFullyVisible: Boolean,
 )
 
+data class NextVideoScrollPlan(
+  val detectedNextTopY: Int?,
+  val startY: Float,
+  val endY: Float,
+  val fromPartialCard: Boolean,
+) {
+  val distancePx: Float get() = (startY - endY).coerceAtLeast(0f)
+}
+
 /**
  * Pure-Kotlin automatic screen classifier and target resolver for AFree.
  * Combines Accessibility nodes with Pixel computer-vision bands — zero manual coordinates.
@@ -193,7 +202,9 @@ object AFreeBotEngine {
     val explicitPill = nodes.firstOrNull { n ->
       n.isClickable &&
         n.centerY in bandTop..bandBottom &&
-        n.centerX in (screenW * 0.14f).toInt()..(screenW * 0.46f).toInt() &&
+        n.left > screenW * 0.10f &&
+        n.right < screenW * 0.48f &&
+        n.centerX in (screenW * 0.14f).toInt()..(screenW * 0.44f).toInt() &&
         (n.combinedLower.contains("j'aime") || n.combinedLower.contains("like") ||
           n.viewId.lowercase().contains("like") ||
           (n.text.trim().isNotEmpty() && n.text.trim().all { it.isDigit() }))
@@ -305,7 +316,11 @@ object AFreeBotEngine {
         val bottom = (band.bottom / scaleY).toInt().coerceIn(top + 1, screenH)
         val heightPx = bottom - top
         val (baseKey, author, title) = attachMetadata(bottom, idx)
-        val full = heightPx >= (screenH * 0.165f).toInt() && bottom <= (screenH * 0.83f).toInt()
+        val isBoundedMidScreen = top >= (screenH * 0.085f).toInt() &&
+          bottom <= (screenH * 0.825f).toInt() &&
+          heightPx >= (screenH * 0.105f).toInt()
+        val full = isBoundedMidScreen ||
+          (heightPx >= (screenH * 0.160f).toInt() && bottom <= (screenH * 0.835f).toInt())
         VideoCardTarget(
           baseKey = baseKey,
           author = author,
@@ -354,6 +369,46 @@ object AFreeBotEngine {
         isFullyVisible = (thumbBottom - thumbTop) >= (screenH * 0.165f).toInt(),
       )
     }
+  }
+
+  /**
+   * Computes a targeted, non-random scroll plan anchored on the next unvisited video below:
+   * - If a partial unvisited card is already visible near the bottom (e.g. Card 3 peeking in),
+   *   calculates the exact pixel distance to lift its top edge cleanly into the main viewport.
+   * - Otherwise anchors right below the bottom-most visible card + its footer so the unseen
+   *   next card below slides cleanly into view without overshooting.
+   */
+  fun computeNextVideoScrollPlan(
+    cards: List<VideoCardTarget>,
+    unvisitedPartial: VideoCardTarget?,
+    screenH: Int,
+  ): NextVideoScrollPlan {
+    val startY = screenH * 0.76f
+    val minDrag = screenH * 0.20f
+    val maxDrag = screenH * 0.56f
+
+    if (unvisitedPartial != null) {
+      val targetTopY = screenH * 0.12f
+      val rawDelta = (unvisitedPartial.thumbTop - targetTopY).coerceAtLeast(minDrag)
+      val dragPx = (rawDelta * 0.90f).coerceIn(minDrag, maxDrag)
+      return NextVideoScrollPlan(
+        detectedNextTopY = unvisitedPartial.thumbTop,
+        startY = startY,
+        endY = (startY - dragPx).coerceAtLeast(screenH * 0.15f),
+        fromPartialCard = true,
+      )
+    }
+
+    val lastBottom = cards.maxOfOrNull { it.thumbBottom } ?: (screenH * 0.64f).toInt()
+    val estimatedNextTop = lastBottom + (screenH * 0.095f)
+    val rawDelta = (estimatedNextTop - screenH * 0.14f).coerceAtLeast(minDrag)
+    val dragPx = (rawDelta * 0.88f).coerceIn(screenH * 0.24f, maxDrag)
+    return NextVideoScrollPlan(
+      detectedNextTopY = null,
+      startY = startY,
+      endY = (startY - dragPx).coerceAtLeast(screenH * 0.15f),
+      fromPartialCard = false,
+    )
   }
 
   fun extractShortsSignature(nodes: List<SimpleNode>, screenW: Int, screenH: Int): String {

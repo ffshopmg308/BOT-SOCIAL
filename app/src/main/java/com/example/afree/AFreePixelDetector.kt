@@ -111,6 +111,16 @@ object AFreePixelDetector {
   }
 
   /**
+   * Translucent dark button backdrop (`rgba(15,18,28,~0.55)`) over bright sky, grass, or skin tones
+   * can be tinted and lighter than pure black while remaining clearly darker than white icons & not orange.
+   */
+  fun isTranslucentDarkButtonPixel(argb: Int): Boolean {
+    if (isAfreeOrange(argb) || isNeutralLightPixel(argb)) return false
+    val lum = (red(argb) * 3 + green(argb) * 4 + blue(argb)) / 8
+    return lum <= 178
+  }
+
+  /**
    * Detects which AFree bottom sub-tab has the horizontal orange underline bar:
    * SHORTS (left 1/3), VIDEOS (middle 1/3), CHAINES (right 1/3), or null if absent.
    *
@@ -208,54 +218,36 @@ object AFreePixelDetector {
       }
     }
 
-    // 3. Automatic visual cluster search: find top-most dark circle + white heart outline in right stack!
+    // 3. Automatic visual cluster search across the entire right action column [0.32h..0.67h]:
+    //    collects white glyph clusters and scores Heart candidates using BOTH translucent circle backdrop
+    //    AND vertical alignment with the Comment icon below it, so colorful/bright videos are NEVER skipped!
     val minX = (width * 0.84f).toInt().coerceIn(0, width - 1)
-    val maxX = (width * 0.98f).toInt().coerceIn(minX, width - 1)
-    val minY = (height * 0.30f).toInt().coerceIn(0, height - 1)
-    val maxY = (height * 0.57f).toInt().coerceIn(minY, height - 1)
+    val maxX = (width * 0.97f).toInt().coerceIn(minX, width - 1)
+    val minY = (height * 0.32f).toInt().coerceIn(0, height - 1)
+    val maxY = (height * 0.67f).toInt().coerceIn(minY, height - 1)
     val minClusterRows = (height * 0.007f).toInt().coerceAtLeast(4)
-    val minDarkRatio = 0.34f
+
+    data class WhiteCluster(val cy: Int, val cx: Int, val rows: Int)
+    val clusters = ArrayList<WhiteCluster>(12)
 
     var curStart = -1
     var curEnd = -1
     var curSumX = 0L
     var curCntX = 0L
 
-    fun evaluateCluster(y0: Int, y1: Int, cx: Int): ShortsHeartDetection? {
-      if (y1 - y0 + 1 < minClusterRows) return null
-      val cy = (y0 + y1) / 2
-      // Verify dark circle around the white glyph (rejects random white clouds/sky!)
-      var tot = 0
-      var dark = 0
-      var orange = 0
-      var y = (cy - radiusPx).coerceAtLeast(0)
-      val yEnd = (cy + radiusPx).coerceAtMost(height - 1)
-      val step = (radiusPx / 9).coerceAtLeast(1)
-      while (y <= yEnd) {
-        val dy = y - cy
-        var x = (cx - radiusPx).coerceAtLeast(0)
-        val xEnd = (cx + radiusPx).coerceAtMost(width - 1)
-        while (x <= xEnd) {
-          val dx = x - cx
-          if (dx * dx + dy * dy <= radiusPx * radiusPx) {
-            val p = pixels[y * width + x]
-            tot++
-            if (isAfreeOrange(p)) orange++
-            else if (isNeutralDarkPixel(p)) dark++
+    fun flushCluster() {
+      if (curStart != -1) {
+        val rows = curEnd - curStart + 1
+        if (rows >= minClusterRows && curCntX > 0L) {
+          val avgWhiteWidth = curCntX.toFloat() / rows.toFloat()
+          if (avgWhiteWidth <= width * 0.085f) {
+            clusters.add(WhiteCluster(cy = (curStart + curEnd) / 2, cx = (curSumX / curCntX).toInt(), rows = rows))
           }
-          x += step
         }
-        y += step
-      }
-      if (tot < 12) return null
-      val darkRatio = dark.toFloat() / tot.toFloat()
-      val orangeRatio = orange.toFloat() / tot.toFloat()
-      if (orangeRatio >= 0.05f || darkRatio < minDarkRatio) return null
-      val classified = classifyShortsHeart(pixels, width, height, cx, cy, radiusPx, nodeFound = false)
-      return if (classified == LikeColorState.NOT_LIKED) {
-        ShortsHeartDetection(LikeColorState.NOT_LIKED, cx, cy, fromAutoVision = true)
-      } else {
-        null
+        curStart = -1
+        curEnd = -1
+        curSumX = 0L
+        curCntX = 0L
       }
     }
 
@@ -281,19 +273,79 @@ object AFreePixelDetector {
           curCntX += whiteCols.toLong()
         }
         curEnd = y
-      } else if (curStart != -1) {
-        val avgX = (curSumX / curCntX.coerceAtLeast(1L)).toInt()
-        evaluateCluster(curStart, curEnd, avgX)?.let { return it }
-        curStart = -1
-        curEnd = -1
-        curSumX = 0L
-        curCntX = 0L
+      } else {
+        flushCluster()
       }
       y++
     }
-    if (curStart != -1) {
-      val avgX = (curSumX / curCntX.coerceAtLeast(1L)).toInt()
-      evaluateCluster(curStart, curEnd, avgX)?.let { return it }
+    flushCluster()
+
+    val heartMinY = (height * 0.34f).toInt()
+    val heartMaxY = (height * 0.56f).toInt()
+    val alignToleranceX = (width * 0.042f).toInt().coerceAtLeast(8)
+    val minSiblingDy = (height * 0.055f).toInt()
+    val maxSiblingDy = (height * 0.135f).toInt()
+
+    var bestDetection: ShortsHeartDetection? = null
+    var bestScore = -1
+
+    for (c in clusters) {
+      if (c.cy !in heartMinY..heartMaxY) continue
+
+      var tot = 0
+      var dark = 0
+      var orange = 0
+      var white = 0
+      var sy = (c.cy - radiusPx).coerceAtLeast(0)
+      val yEnd = (c.cy + radiusPx).coerceAtMost(height - 1)
+      val step = (radiusPx / 9).coerceAtLeast(1)
+      while (sy <= yEnd) {
+        val dy = sy - c.cy
+        var sx = (c.cx - radiusPx).coerceAtLeast(0)
+        val xEnd = (c.cx + radiusPx).coerceAtMost(width - 1)
+        while (sx <= xEnd) {
+          val dx = sx - c.cx
+          if (dx * dx + dy * dy <= radiusPx * radiusPx) {
+            val p = pixels[sy * width + sx]
+            tot++
+            if (isAfreeOrange(p)) orange++
+            else if (isNeutralLightPixel(p)) white++
+            else if (isTranslucentDarkButtonPixel(p)) dark++
+          }
+          sx += step
+        }
+        sy += step
+      }
+      if (tot < 12) continue
+
+      val darkRatio = dark.toFloat() / tot.toFloat()
+      val orangeRatio = orange.toFloat() / tot.toFloat()
+      val whiteRatio = white.toFloat() / tot.toFloat()
+      if (orangeRatio >= 0.045f || whiteRatio < 0.015f || darkRatio < 0.28f) continue
+
+      val classified = classifyShortsHeart(pixels, width, height, c.cx, c.cy, radiusPx, nodeFound = false)
+      if (classified != LikeColorState.NOT_LIKED) continue
+
+      val hasAlignedSibling = clusters.any { other ->
+        other !== c &&
+          abs(other.cx - c.cx) <= alignToleranceX &&
+          (other.cy - c.cy) in minSiblingDy..maxSiblingDy
+      }
+
+      var score = (darkRatio * 20f).toInt()
+      if (hasAlignedSibling) score += 45
+      if (c.cx in (width * 0.875f).toInt()..(width * 0.955f).toInt()) score += 15
+      if (c.cy in (height * 0.42f).toInt()..(height * 0.55f).toInt()) score += 15
+      if (c.rows >= minClusterRows + 2) score += 10
+
+      if (score > bestScore && (hasAlignedSibling || darkRatio >= 0.34f)) {
+        bestScore = score
+        bestDetection = ShortsHeartDetection(LikeColorState.NOT_LIKED, c.cx, c.cy, fromAutoVision = true)
+      }
+    }
+
+    if (bestDetection != null) {
+      return bestDetection
     }
 
     return ShortsHeartDetection(
@@ -326,7 +378,7 @@ object AFreePixelDetector {
     var total = 0
     var orange = 0
     var brightWhite = 0
-    var darkNeutral = 0
+    var darkBackdrop = 0
     var varianceCheckFirst = -1
     var nonUniformCount = 0
     val quadTotal = IntArray(4)
@@ -348,8 +400,8 @@ object AFreePixelDetector {
             quadOrange[q]++
           } else if (isNeutralLightPixel(p)) {
             brightWhite++
-          } else if (isNeutralDarkPixel(p)) {
-            darkNeutral++
+          } else if (isTranslucentDarkButtonPixel(p)) {
+            darkBackdrop++
           }
           if (varianceCheckFirst == -1) {
             varianceCheckFirst = p
@@ -383,9 +435,9 @@ object AFreePixelDetector {
     }
 
     val whiteRatio = brightWhite.toFloat() / total.toFloat()
-    val darkRatio = darkNeutral.toFloat() / total.toFloat()
-    val hasVisibleHeartOutline = whiteRatio >= 0.022f && (darkRatio >= 0.25f || nonUniformCount >= 4)
-    if (orangeRatio < 0.04f && (nodeFound || hasVisibleHeartOutline)) {
+    val darkRatio = darkBackdrop.toFloat() / total.toFloat()
+    val hasVisibleHeartOutline = whiteRatio >= 0.016f && (darkRatio >= 0.28f || nonUniformCount >= 4)
+    if (orangeRatio < 0.045f && (nodeFound || hasVisibleHeartOutline)) {
       return LikeColorState.NOT_LIKED
     }
     return LikeColorState.UNKNOWN
@@ -534,9 +586,12 @@ object AFreePixelDetector {
 
   /**
    * Automatically detects & classifies the Video Detail Like pill without manual sliders:
-   * 1. Scans for an orange pill anywhere in the action band (x ∈ [0.12w..0.46w], y ∈ [bandTop..bandBottom]).
-   * 2. Otherwise finds the isolated pill row (dark icons on neutral light pill bounded by blank space)
-   *    and returns its leftmost pill (Like pill).
+   * 1. ALWAYS scans the full left-half action zone (y ∈ [0.38h..0.78h], x ∈ [0.08w..0.48w]) for an
+   *    ORANGE Like pill FIRST (strict zero-unlike — works even if accessibility bounds were off).
+   * 2. Otherwise checks verified Accessibility node bounds if present.
+   * 3. Otherwise locates the isolated 4-pill row on the light sheet using strict outer margins
+   *    (leftMargin <= 1, rightMargin <= 1) and horizontal pill gaps (g12 <= 1, g23 <= 1) so
+   *    text lines ("3 mentions J'aime", "Ajouter un commentaire") NEVER false-match.
    */
   fun detectVideoDetailPillAuto(
     pixels: IntArray,
@@ -550,8 +605,42 @@ object AFreePixelDetector {
       return VisualPillDetection(LikeColorState.UNKNOWN, 0, 0, 0, 0)
     }
 
-    // 1. If Accessibility gave exact pill bounds, verify it directly first
-    if (nodeBounds != null && nodeBounds.fromNode) {
+    // 1. UNCONDITIONAL full-sheet left-half ORANGE pill scan FIRST (strict zero-unlike!)
+    val fullScanTop = min(bandTopPx ?: (height * 0.38f).toInt(), (height * 0.38f).toInt()).coerceIn(0, height - 1)
+    val fullScanBot = max(bandBottomPx ?: (height * 0.78f).toInt(), (height * 0.78f).toInt()).coerceIn(fullScanTop, height - 1)
+    val oMinX = (width * 0.08f).toInt()
+    val oMaxX = (width * 0.48f).toInt()
+    var oCount = 0L
+    var oLeft = width
+    var oRight = 0
+    var oTop = height
+    var oBot = 0
+    var oy = fullScanTop
+    while (oy <= fullScanBot) {
+      var ox = oMinX
+      while (ox <= oMaxX) {
+        if (isAfreeOrange(pixels[oy * width + ox])) {
+          oCount++
+          if (ox < oLeft) oLeft = ox
+          if (ox > oRight) oRight = ox
+          if (oy < oTop) oTop = oy
+          if (oy > oBot) oBot = oy
+        }
+        ox += 2
+      }
+      oy += 2
+    }
+    if (oCount >= 24 && oRight - oLeft >= (width * 0.06f).toInt() && oBot - oTop >= (height * 0.014f).toInt()) {
+      val pillState = classifyVideoDetailPill(pixels, width, height, oLeft, oTop, oRight, oBot)
+      if (pillState == LikeColorState.ORANGE_LIKED) {
+        return VisualPillDetection(LikeColorState.ORANGE_LIKED, oLeft, oTop, oRight, oBot)
+      }
+    }
+
+    // 2. If Accessibility gave exact pill bounds inside the left-half Like column, classify it directly
+    if (nodeBounds != null && nodeBounds.fromNode &&
+      nodeBounds.left >= width * 0.08f && nodeBounds.right <= width * 0.48f
+    ) {
       val st = classifyVideoDetailPill(
         pixels, width, height,
         nodeBounds.left, nodeBounds.top, nodeBounds.right, nodeBounds.bottom,
@@ -561,57 +650,21 @@ object AFreePixelDetector {
       }
     }
 
-    val yMin = (bandTopPx ?: (height * 0.45f).toInt()).coerceIn(0, height - 1)
-    val yMax = (bandBottomPx ?: (height * 0.72f).toInt()).coerceIn(yMin, height - 1)
-
-    // 2. Scan for solid ORANGE Like pill in the left half of the action row (strict zero-unlike!)
-    val oMinX = (width * 0.12f).toInt()
-    val oMaxX = (width * 0.46f).toInt()
-    var oSumX = 0L
-    var oSumY = 0L
-    var oCount = 0L
-    var oLeft = width
-    var oRight = 0
-    var oTop = height
-    var oBot = 0
-    var y = yMin
-    while (y <= yMax) {
-      var x = oMinX
-      while (x <= oMaxX) {
-        if (isAfreeOrange(pixels[y * width + x])) {
-          oCount++
-          oSumX += x
-          oSumY += y
-          if (x < oLeft) oLeft = x
-          if (x > oRight) oRight = x
-          if (y < oTop) oTop = y
-          if (y > oBot) oBot = y
-        }
-        x += 2
-      }
-      y += 2
-    }
-    if (oCount >= 24 && oRight - oLeft >= (width * 0.06f).toInt() && oBot - oTop >= (height * 0.015f).toInt()) {
-      val pillState = classifyVideoDetailPill(pixels, width, height, oLeft, oTop, oRight, oBot)
-      if (pillState == LikeColorState.ORANGE_LIKED) {
-        return VisualPillDetection(LikeColorState.ORANGE_LIKED, oLeft, oTop, oRight, oBot)
-      }
-    }
-
-    // 3. Scan for isolated dark-icon pill row on light sheet (#F5F7FB / #FFFFFF)
-    //    Look for narrow horizontal icon clusters with blank rows above and below, then pick the leftmost pill!
-    val halfW = (width * 0.070f).toInt().coerceAtLeast(16)
-    val halfH = (height * 0.025f).toInt().coerceAtLeast(10)
+    // 3. Scan for isolated 4-pill row on light sheet (#F5F7FB / #FFFFFF)
+    val yMin = (bandTopPx ?: (height * 0.38f).toInt()).coerceIn(0, height - 1)
+    val yMax = (bandBottomPx ?: (height * 0.76f).toInt()).coerceIn(yMin, height - 1)
+    val halfW = (width * 0.072f).toInt().coerceAtLeast(16)
+    val halfH = (height * 0.024f).toInt().coerceAtLeast(10)
     val rowStep = (height / 580).coerceAtLeast(1)
     var bestBandCenterY = -1
-    var bestGapScore = -1
-    val bandStartScan = (yMin + (height * 0.02f).toInt()).coerceAtMost(yMax)
-    val bandEndScan = (yMax - (height * 0.02f).toInt()).coerceAtLeast(bandStartScan)
+    var bestPillScore = -1
+    val bandStartScan = (yMin + (height * 0.012f).toInt()).coerceAtMost(yMax)
+    val bandEndScan = (yMax - (height * 0.012f).toInt()).coerceAtLeast(bandStartScan)
 
-    fun rowDarkCount(ry: Int, x0: Int, x1: Int): Int {
+    fun rowDarkCount(ry: Int, x0f: Float, x1f: Float): Int {
       var cnt = 0
-      var x = x0.coerceIn(0, width - 1)
-      val end = x1.coerceIn(x, width - 1)
+      var x = (width * x0f).toInt().coerceIn(0, width - 1)
+      val end = (width * x1f).toInt().coerceIn(x, width - 1)
       while (x <= end) {
         val p = pixels[ry * width + x]
         if (max(red(p), max(green(p), blue(p))) < 165) cnt++
@@ -620,23 +673,27 @@ object AFreePixelDetector {
       return cnt
     }
 
+    val marginDelta = (height * 0.026f).toInt().coerceAtLeast(8)
     var cy = bandStartScan
     while (cy <= bandEndScan) {
-      val iconDark = rowDarkCount(cy, (width * 0.20f).toInt(), (width * 0.78f).toInt())
-      if (iconDark in 3..26) {
-        val marginDelta = (height * 0.028f).toInt().coerceAtLeast(8)
-        val aboveDark = rowDarkCount((cy - marginDelta).coerceAtLeast(0), (width * 0.16f).toInt(), (width * 0.84f).toInt())
-        val belowDark = rowDarkCount((cy + marginDelta).coerceAtMost(height - 1), (width * 0.16f).toInt(), (width * 0.84f).toInt())
-        if (aboveDark <= 1 && belowDark <= 1) {
-          // Verify multiple pill icons horizontally (Like + Comment/Share) rather than single text line
-          val leftDark = rowDarkCount(cy, (width * 0.20f).toInt(), (width * 0.36f).toInt())
-          val midDark = rowDarkCount(cy, (width * 0.38f).toInt(), (width * 0.56f).toInt())
-          val rightDark = rowDarkCount(cy, (width * 0.56f).toInt(), (width * 0.78f).toInt())
-          if (leftDark >= 1 && (midDark >= 1 || rightDark >= 1)) {
-            val score = iconDark + (if (midDark >= 1) 10 else 0) + (if (rightDark >= 1) 10 else 0)
-            if (score > bestGapScore) {
-              bestGapScore = score
-              bestBandCenterY = cy
+      val leftMargin = rowDarkCount(cy, 0.03f, 0.16f)
+      val rightMargin = rowDarkCount(cy, 0.82f, 0.96f)
+      if (leftMargin <= 1 && rightMargin <= 1) {
+        val g12 = rowDarkCount(cy, 0.36f, 0.40f)
+        val g23 = rowDarkCount(cy, 0.53f, 0.58f)
+        if (g12 <= 1 && g23 <= 1) {
+          val p1 = rowDarkCount(cy, 0.21f, 0.34f)
+          val p2 = rowDarkCount(cy, 0.41f, 0.51f)
+          val p34 = rowDarkCount(cy, 0.59f, 0.78f)
+          if (p1 >= 2 && p2 >= 2 && p34 >= 2) {
+            val aboveDark = rowDarkCount((cy - marginDelta).coerceAtLeast(0), 0.16f, 0.84f)
+            val belowDark = rowDarkCount((cy + marginDelta).coerceAtMost(height - 1), 0.16f, 0.84f)
+            if (aboveDark <= 1 && belowDark <= 1) {
+              val score = p1 + p2 + p34
+              if (score > bestPillScore) {
+                bestPillScore = score
+                bestBandCenterY = cy
+              }
             }
           }
         }
@@ -645,13 +702,13 @@ object AFreePixelDetector {
     }
 
     if (bestBandCenterY != -1) {
-      // Find leftmost dark icon cluster inside [0.18w..0.38w] on bestBandCenterY ± halfH
+      // Find leftmost Like icon/count cluster inside [0.19w..0.36w] on bestBandCenterY ± halfH
       var sumX = 0L
       var cnt = 0L
       val sy0 = (bestBandCenterY - halfH / 2).coerceAtLeast(0)
       val sy1 = (bestBandCenterY + halfH / 2).coerceAtMost(height - 1)
-      val sx0 = (width * 0.18f).toInt()
-      val sx1 = (width * 0.38f).toInt()
+      val sx0 = (width * 0.19f).toInt()
+      val sx1 = (width * 0.36f).toInt()
       for (ry in sy0..sy1) {
         for (rx in sx0..sx1 step 2) {
           val p = pixels[ry * width + rx]

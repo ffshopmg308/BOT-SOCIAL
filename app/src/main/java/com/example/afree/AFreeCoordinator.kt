@@ -51,7 +51,7 @@ object AFreeCoordinator {
     _state.update {
       it.copy(
         mode = store.loadMode(),
-        speedPreset = store.loadSpeedPreset(),
+        speedPercent = store.loadSpeedPercent(),
         showFloatingOverlay = store.loadShowOverlay(),
         maxLikesLimit = store.loadMaxLikes(),
         totalLikes = store.loadTotalLikes(),
@@ -145,10 +145,15 @@ object AFreeCoordinator {
     log(LogKind.INFO, "Mode changé : ${mode.label}")
   }
 
+  fun setSpeedPercent(percent: Int) {
+    val safe = percent.coerceIn(SpeedProfile.MIN_SPEED_PERCENT, SpeedProfile.MAX_SPEED_PERCENT)
+    prefs?.saveSpeedPercent(safe)
+    _state.update { it.copy(speedPercent = safe) }
+  }
+
   fun setSpeedPreset(preset: SpeedPreset) {
-    prefs?.saveSpeedPreset(preset)
-    _state.update { it.copy(speedPreset = preset) }
-    log(LogKind.INFO, "Vitesse : ${preset.label} (vérif ${preset.verifyDelayMs}ms)")
+    setSpeedPercent(preset.percent)
+    log(LogKind.INFO, "Vitesse : ${preset.label} (${preset.percent}%)")
   }
 
   fun setShowFloatingOverlay(show: Boolean) {
@@ -184,7 +189,7 @@ object AFreeCoordinator {
         statusText = "Démarrage ${it.mode.label}…",
       )
     }
-    log(LogKind.INFO, "Bot démarré (détection auto) — ${s.mode.label} • Vitesse ${s.speedPreset.label}")
+    log(LogKind.INFO, "Bot démarré (détection auto) — ${s.mode.label} • Vitesse ${s.speedPercent}%")
     if (launchAfree) {
       openAfreeApp()
     }

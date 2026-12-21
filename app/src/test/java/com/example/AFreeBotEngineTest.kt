@@ -110,6 +110,14 @@ class AFreeBotEngineTest {
 
   @Test
   fun `findVideoDetailLikePillNode and CloseNode resolve explicit nodes when available`() {
+    val wideRowDecoy = node(
+      text = "4",
+      left = 120,
+      top = 1360,
+      right = 920, // too wide (> 0.48w), must be ignored!
+      bottom = 1480,
+      clickable = true,
+    )
     val pillNode = node(
       text = "4",
       left = 220,
@@ -120,7 +128,7 @@ class AFreeBotEngineTest {
     )
     val metaNode = node(text = "4 mentions J'aime • 0 commentaires", left = 40, top = 1220, right = 700, bottom = 1280)
     val commentNode = node(text = "Ajouter un commentaire public", left = 80, top = 1520, right = 900, bottom = 1600)
-    val pill = AFreeBotEngine.findVideoDetailLikePillNode(listOf(metaNode, pillNode, commentNode), 1080, 2400)
+    val pill = AFreeBotEngine.findVideoDetailLikePillNode(listOf(metaNode, wideRowDecoy, pillNode, commentNode), 1080, 2400)
     assertNotNull(pill)
     assertEquals(220, pill!!.left)
 
@@ -142,5 +150,30 @@ class AFreeBotEngineTest {
     assertEquals(170f, shorts.x, 1f)
     assertTrue(videos.fromNode)
     assertEquals(540f, videos.x, 1f)
+  }
+
+  @Test
+  fun `computeNextVideoScrollPlan targets detected partial card and bounded bright cards count as full`() {
+    val screenW = 1080
+    val screenH = 2400
+    val visualBands = listOf(
+      // Light-wall card bounded mid-screen (height 0.13h, NOT clipped top or bottom -> MUST be full!)
+      VisualThumbnailBand(left = 40, top = 1100, right = 1040, bottom = 1412),
+      // Partial peeking next card at bottom -> MUST be detected as scroll target!
+      VisualThumbnailBand(left = 40, top = 1770, right = 1040, bottom = 2045),
+    )
+    val cards = AFreeBotEngine.findVideoCards(emptyList(), visualBands, screenW, screenH, 1f, 1f)
+    assertEquals(2, cards.size)
+    assertTrue(cards[0].isFullyVisible)
+    assertFalse(cards[1].isFullyVisible)
+
+    val partialPlan = AFreeBotEngine.computeNextVideoScrollPlan(cards, unvisitedPartial = cards[1], screenH = screenH)
+    assertTrue(partialPlan.fromPartialCard)
+    assertEquals(1770, partialPlan.detectedNextTopY)
+    assertTrue(partialPlan.distancePx > 1000f)
+
+    val fallbackPlan = AFreeBotEngine.computeNextVideoScrollPlan(listOf(cards[0]), unvisitedPartial = null, screenH = screenH)
+    assertFalse(fallbackPlan.fromPartialCard)
+    assertTrue(fallbackPlan.distancePx in (screenH * 0.24f)..(screenH * 0.56f))
   }
 }

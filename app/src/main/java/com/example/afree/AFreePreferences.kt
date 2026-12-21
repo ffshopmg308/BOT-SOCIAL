@@ -18,12 +18,24 @@ class AFreePreferences(context: Context) {
     prefs.edit().putString(KEY_MODE, mode.name).apply()
   }
 
-  fun loadSpeedPreset(): SpeedPreset =
-    runCatching { SpeedPreset.valueOf(prefs.getString(KEY_SPEED, SpeedPreset.FAST.name).orEmpty()) }
-      .getOrDefault(SpeedPreset.FAST)
+  fun loadSpeedPercent(): Int {
+    if (prefs.contains(KEY_SPEED_PERCENT)) {
+      return prefs.getInt(KEY_SPEED_PERCENT, SpeedProfile.DEFAULT_SPEED_PERCENT)
+        .coerceIn(SpeedProfile.MIN_SPEED_PERCENT, SpeedProfile.MAX_SPEED_PERCENT)
+    }
+    // Migrate legacy enum value if present
+    val legacy = prefs.getString(KEY_SPEED, null)
+    return when (legacy) {
+      "SAFE" -> SpeedPreset.SAFE.percent
+      "TURBO" -> SpeedPreset.TURBO.percent
+      "FAST" -> SpeedPreset.FAST.percent
+      else -> SpeedProfile.DEFAULT_SPEED_PERCENT
+    }
+  }
 
-  fun saveSpeedPreset(preset: SpeedPreset) {
-    prefs.edit().putString(KEY_SPEED, preset.name).apply()
+  fun saveSpeedPercent(percent: Int) {
+    val safe = percent.coerceIn(SpeedProfile.MIN_SPEED_PERCENT, SpeedProfile.MAX_SPEED_PERCENT)
+    prefs.edit().putInt(KEY_SPEED_PERCENT, safe).apply()
   }
 
   fun loadShowOverlay(): Boolean = prefs.getBoolean(KEY_SHOW_OVERLAY, true)
@@ -44,6 +56,7 @@ class AFreePreferences(context: Context) {
   private companion object {
     const val KEY_MODE = "mode"
     const val KEY_SPEED = "speed"
+    const val KEY_SPEED_PERCENT = "speed_percent"
     const val KEY_SHOW_OVERLAY = "show_overlay"
     const val KEY_MAX_LIKES = "max_likes"
     const val KEY_TOTAL_LIKES = "total_likes"

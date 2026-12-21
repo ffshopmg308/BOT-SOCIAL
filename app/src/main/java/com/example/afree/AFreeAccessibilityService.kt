@@ -135,7 +135,7 @@ class AFreeAccessibilityService : AccessibilityService() {
           AFreeCoordinator.log(LogKind.ERROR, "Erreur boucle : ${err.message ?: err.javaClass.simpleName}")
           delay(450L)
         }
-        delay(AFreeCoordinator.state.value.speedPreset.loopDelayMs)
+        delay(AFreeCoordinator.state.value.speedProfile.loopDelayMs)
       }
     }
   }
@@ -195,10 +195,10 @@ class AFreeAccessibilityService : AccessibilityService() {
   // MODE SHORTS — Auto Heart Detection -> Orange -> Fast Swipe UP
   // =====================================================================
   private suspend fun runShortsStep(s: AFreeState, w: Int, h: Int) {
-    val speed = s.speedPreset
+    val speed = s.speedProfile
     val snap = captureScreenPixels() ?: run {
       AFreeCoordinator.updatePhase(BotPhase.SCANNING, "Attente capture écran…")
-      delay(220L)
+      delay(160L)
       return
     }
     if (!isAfreeForegroundFullScreen(w, h)) return
@@ -256,9 +256,9 @@ class AFreeAccessibilityService : AccessibilityService() {
 
       LikeColorState.UNKNOWN -> {
         shortsUnknownStreak++
-        if (shortsUnknownStreak < 3) {
+        if (shortsUnknownStreak < 2) {
           AFreeCoordinator.updatePhase(BotPhase.SCANNING, "Détection cœur Shorts…")
-          delay(150L)
+          delay(speed.verifyPollMs * 2L)
           return
         }
         shortsUnknownStreak = 0
@@ -274,17 +274,9 @@ class AFreeAccessibilityService : AccessibilityService() {
         AFreeCoordinator.updatePhase(BotPhase.LIKING, "Like Short…")
         if (!dispatchSafeTap(tapX, tapY, speed.tapDurationMs, w, h)) return
 
+        // Single-tap + fast orange polling (NEVER double-tap Like so we NEVER unlike!)
         AFreeCoordinator.updatePhase(BotPhase.VERIFYING, "Vérification orange…")
-        delay(speed.verifyDelayMs)
-        var verified = verifyShortsOrangeAfterTap(detected.centerX, detected.centerY, radiusPx)
-
-        // Safe single retry ONLY if pixel detector STILL strictly reads NOT_LIKED
-        if (verified == LikeColorState.NOT_LIKED && stillRunningOnAfree(w, h)) {
-          AFreeCoordinator.updatePhase(BotPhase.LIKING, "Nouvel essai like (non orange)…")
-          if (!dispatchSafeTap(tapX, tapY, speed.tapDurationMs, w, h)) return
-          delay(speed.verifyDelayMs)
-          verified = verifyShortsOrangeAfterTap(detected.centerX, detected.centerY, radiusPx)
-        }
+        val verified = pollShortsOrangeAfterTap(detected.centerX, detected.centerY, radiusPx, w, h, speed)
 
         val elapsed = System.currentTimeMillis() - startMs
         if (verified == LikeColorState.ORANGE_LIKED) {
@@ -310,23 +302,43 @@ class AFreeAccessibilityService : AccessibilityService() {
     }
   }
 
-  private suspend fun verifyShortsOrangeAfterTap(hcx: Int, hcy: Int, radiusPx: Int): LikeColorState {
-    val after = captureScreenPixels() ?: return LikeColorState.UNKNOWN
-    if (AFreePixelDetector.scanShortsRightStripForOrangeHeart(after.pixels, after.width, after.height).found) {
-      return LikeColorState.ORANGE_LIKED
+  private suspend fun pollShortsOrangeAfterTap(
+    hcx: Int,
+    hcy: Int,
+    radiusPx: Int,
+    w: Int,
+    h: Int,
+    speed: SpeedProfile,
+  ): LikeColorState {
+    delay(speed.initialVerifyDelayMs)
+    val deadline = System.currentTimeMillis() + speed.verifyMaxWaitMs
+    var lastState = LikeColorState.UNKNOWN
+    while (stillRunningOnAfree(w, h)) {
+      val after = captureScreenPixels()
+      if (after != null) {
+        if (AFreePixelDetector.scanShortsRightStripForOrangeHeart(after.pixels, after.width, after.height).found) {
+          return LikeColorState.ORANGE_LIKED
+        }
+        lastState = AFreePixelDetector.classifyShortsHeart(
+          pixels = after.pixels,
+          width = after.width,
+          height = after.height,
+          centerX = hcx,
+          centerY = hcy,
+          radiusPx = radiusPx,
+          nodeFound = true,
+        )
+        if (lastState == LikeColorState.ORANGE_LIKED) {
+          return LikeColorState.ORANGE_LIKED
+        }
+      }
+      if (System.currentTimeMillis() >= deadline) break
+      delay(speed.verifyPollMs)
     }
-    return AFreePixelDetector.classifyShortsHeart(
-      pixels = after.pixels,
-      width = after.width,
-      height = after.height,
-      centerX = hcx,
-      centerY = hcy,
-      radiusPx = radiusPx,
-      nodeFound = true,
-    )
+    return lastState
   }
 
-  private suspend fun scrollNextShort(w: Int, h: Int, speed: SpeedPreset, stronger: Boolean = false) {
+  private suspend fun scrollNextShort(w: Int, h: Int, speed: SpeedProfile, stronger: Boolean = false) {
     if (!stillRunningOnAfree(w, h)) return
     AFreeCoordinator.updatePhase(BotPhase.SCROLLING, "Short suivant…")
     val startY = if (stronger) h * 0.80f else h * 0.74f
@@ -340,10 +352,10 @@ class AFreeAccessibilityService : AccessibilityService() {
   // MODE VIDÉOS — Top-to-Bottom Video Cards -> Tap Thumbnail -> Pill -> Close -> Next Card Below
   // =====================================================================
   private suspend fun runVideosStep(s: AFreeState, w: Int, h: Int) {
-    val speed = s.speedPreset
+    val speed = s.speedProfile
     val snap = captureScreenPixels() ?: run {
       AFreeCoordinator.updatePhase(BotPhase.SCANNING, "Attente capture écran…")
-      delay(220L)
+      delay(160L)
       return
     }
     if (!isAfreeForegroundFullScreen(w, h)) return
@@ -387,6 +399,7 @@ class AFreeAccessibilityService : AccessibilityService() {
 
     // Choose top-most UNVISITED FULL video card first (so Card 1 -> Card 2 -> Card 3 in strict downward order!)
     var chosen: Pair<VideoCardTarget, String>? = null
+    var unvisitedPartial: VideoCardTarget? = null
     for (card in cards) {
       val thumbHash = AFreePixelDetector.computeRegionHash(
         snap.pixels, snap.width, snap.height,
@@ -395,19 +408,21 @@ class AFreeAccessibilityService : AccessibilityService() {
         (card.thumbRight * scaleX).toInt(),
         (card.thumbBottom * scaleY).toInt(),
       )
-      if (card.isFullyVisible && !AFreeCoordinator.isVideoVisited(card.baseKey, thumbHash)) {
-        chosen = card to thumbHash
-        break
+      if (!AFreeCoordinator.isVideoVisited(card.baseKey, thumbHash)) {
+        if (card.isFullyVisible) {
+          chosen = card to thumbHash
+          break
+        } else if (unvisitedPartial == null && card.thumbTop > h * 0.45f) {
+          unvisitedPartial = card
+        }
       }
     }
 
     if (chosen == null) {
-      // Every fully visible video card on screen is ALREADY visited -> gently scroll down to bring the next ones into view!
       if (!AFreePixelDetector.isDifferentHash(screenHash, lastScreenHash)) {
         emptyScrollStreak++
         if (emptyScrollStreak >= 4) {
           emptyScrollStreak = 0
-          // Fallback: if stuck at the very bottom of feed, open any partial unvisited bottom card
           for (card in cards) {
             val thumbHash = AFreePixelDetector.computeRegionHash(
               snap.pixels, snap.width, snap.height,
@@ -423,7 +438,7 @@ class AFreeAccessibilityService : AccessibilityService() {
           }
           if (chosen == null) {
             AFreeCoordinator.updatePhase(BotPhase.SCANNING, "Bas de liste — attente nouvelles vidéos…")
-            delay(650L)
+            delay(500L)
             return
           }
         }
@@ -434,11 +449,27 @@ class AFreeAccessibilityService : AccessibilityService() {
 
       if (chosen == null) {
         if (!stillRunningOnAfree(w, h)) return
-        AFreeCoordinator.updatePhase(BotPhase.SCROLLING, "Vidéos suivantes…")
-        // Controlled ~42% screen swipe so the next video below moves neatly into view without skipping any card!
-        dispatchSafeSwipe(w * 0.50f, h * 0.70f, w * 0.50f, h * 0.28f, speed.swipeMs + 85L, w, h)
+        val plan = AFreeBotEngine.computeNextVideoScrollPlan(cards, unvisitedPartial, h)
+        val statusMsg = if (plan.fromPartialCard) {
+          "Prochaine vidéo détectée → ajustement ciblé…"
+        } else {
+          "Défilement ciblé vers vidéo suivante…"
+        }
+        AFreeCoordinator.updatePhase(BotPhase.SCROLLING, statusMsg)
+        val dragDur = (speed.swipeMs * 1.45f).toLong().coerceIn(135L, 380L)
+        val settleDur = (speed.scrollSettleMs * 1.05f).toLong().coerceAtLeast(115L)
+        dispatchSafeSwipe(
+          x1 = w * 0.50f,
+          y1 = plan.startY,
+          x2 = w * 0.50f,
+          y2 = plan.endY,
+          durationMs = dragDur,
+          screenW = w,
+          screenH = h,
+          holdAtEndMs = 55L, // Zero-fling stop so RecyclerView lands cleanly on detected next video!
+        )
         AFreeCoordinator.recordScroll()
-        delay(speed.scrollSettleMs + 90L)
+        delay(settleDur)
         return
       }
     }
@@ -454,11 +485,11 @@ class AFreeAccessibilityService : AccessibilityService() {
     // Tap DEAD CENTER on the video thumbnail (NEVER on descriptions!)
     if (!dispatchSafeTap(card.tapX, card.tapY, speed.tapDurationMs, w, h)) return
 
-    // Poll until VIDEO_DETAIL opens cleanly (max 2.6s)
+    // Poll until VIDEO_DETAIL opens cleanly (max 2.4s)
     var opened = false
     var detailNodes: List<SimpleNode> = emptyList()
     var detailSnap: PixelSnapshot? = null
-    val deadline = System.currentTimeMillis() + 2_600L
+    val deadline = System.currentTimeMillis() + 2_400L
     while (System.currentTimeMillis() < deadline && stillRunningOnAfree(w, h)) {
       delay(speed.videoOpenPollMs)
       val dNodes = snapshotNodes()
@@ -492,7 +523,7 @@ class AFreeAccessibilityService : AccessibilityService() {
     h: Int,
     startedAtMs: Long = System.currentTimeMillis(),
   ) {
-    val speed = s.speedPreset
+    val speed = s.speedProfile
     val scaleX = snap.width.toFloat() / w.coerceAtLeast(1).toFloat()
     val scaleY = snap.height.toFloat() / h.coerceAtLeast(1).toFloat()
 
@@ -522,7 +553,7 @@ class AFreeAccessibilityService : AccessibilityService() {
     var pill = detectPill(snap, nodes)
     var retries = 0
     while (pill.state == LikeColorState.UNKNOWN && retries < 4 && stillRunningOnAfree(w, h)) {
-      delay(140L)
+      delay(speed.videoOpenPollMs)
       val freshSnap = captureScreenPixels() ?: break
       val freshNodes = snapshotNodes()
       pill = detectPill(freshSnap, freshNodes)
@@ -544,25 +575,9 @@ class AFreeAccessibilityService : AccessibilityService() {
           val tapY = pill.centerY / scaleY
           AFreeCoordinator.updatePhase(BotPhase.LIKING, "Like vidéo…")
           if (dispatchSafeTap(tapX, tapY, speed.tapDurationMs, w, h)) {
+            // Single-tap + fast orange polling (NEVER double-tap pill so we NEVER unlike!)
             AFreeCoordinator.updatePhase(BotPhase.VERIFYING, "Vérification pilule orange…")
-            delay(speed.verifyDelayMs)
-
-            var afterState = captureScreenPixels()?.let { after ->
-              AFreePixelDetector.classifyVideoDetailPill(
-                after.pixels, after.width, after.height, pill.left, pill.top, pill.right, pill.bottom,
-              )
-            } ?: LikeColorState.UNKNOWN
-
-            if (afterState == LikeColorState.NOT_LIKED && stillRunningOnAfree(w, h)) {
-              dispatchSafeTap(tapX, tapY, speed.tapDurationMs, w, h)
-              delay(speed.verifyDelayMs)
-              afterState = captureScreenPixels()?.let { after ->
-                AFreePixelDetector.classifyVideoDetailPill(
-                  after.pixels, after.width, after.height, pill.left, pill.top, pill.right, pill.bottom,
-                )
-              } ?: LikeColorState.UNKNOWN
-            }
-
+            val afterState = pollVideoPillOrangeAfterTap(pill, nodes, w, h, speed)
             val elapsed = System.currentTimeMillis() - startedAtMs
             if (afterState == LikeColorState.ORANGE_LIKED) {
               AFreeCoordinator.recordLikeSuccess(elapsed, "Vidéo likée (orange confirmé ♥)")
@@ -574,11 +589,49 @@ class AFreeAccessibilityService : AccessibilityService() {
       }
     }
 
-    // Close VIDEO_DETAIL back to VIDEO_LIST and WAIT until the video list is cleanly settled!
     if (stillRunningOnAfree(w, h)) {
       AFreeCoordinator.updatePhase(BotPhase.CLOSING_VIDEO, "Retour à la liste…")
       closeVideoDetailScreen(nodes, snap, w, h, speed)
     }
+  }
+
+  private suspend fun pollVideoPillOrangeAfterTap(
+    pill: VisualPillDetection,
+    nodes: List<SimpleNode>,
+    w: Int,
+    h: Int,
+    speed: SpeedProfile,
+  ): LikeColorState {
+    delay(speed.initialVerifyDelayMs)
+    val (bandTop, bandBot) = AFreeBotEngine.findVideoDetailBandY(nodes, h)
+    val deadline = System.currentTimeMillis() + speed.verifyMaxWaitMs
+    var lastState = LikeColorState.UNKNOWN
+    while (stillRunningOnAfree(w, h)) {
+      val after = captureScreenPixels()
+      if (after != null) {
+        val sY = after.height.toFloat() / h.coerceAtLeast(1).toFloat()
+        val autoPill = AFreePixelDetector.detectVideoDetailPillAuto(
+          pixels = after.pixels,
+          width = after.width,
+          height = after.height,
+          nodeBounds = null,
+          bandTopPx = bandTop?.let { (it * sY).toInt() },
+          bandBottomPx = bandBot?.let { (it * sY).toInt() },
+        )
+        if (autoPill.state == LikeColorState.ORANGE_LIKED) {
+          return LikeColorState.ORANGE_LIKED
+        }
+        lastState = AFreePixelDetector.classifyVideoDetailPill(
+          after.pixels, after.width, after.height, pill.left, pill.top, pill.right, pill.bottom,
+        )
+        if (lastState == LikeColorState.ORANGE_LIKED) {
+          return LikeColorState.ORANGE_LIKED
+        }
+      }
+      if (System.currentTimeMillis() >= deadline) break
+      delay(speed.verifyPollMs)
+    }
+    return lastState
   }
 
   private suspend fun closeVideoDetailScreen(
@@ -586,7 +639,7 @@ class AFreeAccessibilityService : AccessibilityService() {
     snap: PixelSnapshot,
     w: Int,
     h: Int,
-    speed: SpeedPreset,
+    speed: SpeedProfile,
   ) {
     val nodeClose = AFreeBotEngine.findVideoDetailCloseNode(nodes, w, h)
     val autoClose = AFreePixelDetector.detectVideoDetailCloseAuto(snap.pixels, snap.width, snap.height)
@@ -594,7 +647,6 @@ class AFreeAccessibilityService : AccessibilityService() {
     val closeY = nodeClose?.y ?: autoClose?.let { it.second * (h.toFloat() / snap.height.coerceAtLeast(1)) } ?: (h * 0.088f)
     dispatchSafeTap(closeX, closeY, speed.tapDurationMs, w, h)
 
-    // Wait cleanly up to ~1.6s until VIDEO_LIST / bottom tabs are visibly back on screen!
     val returnDeadline = System.currentTimeMillis() + 1_600L
     var backFallbackUsed = false
     while (System.currentTimeMillis() < returnDeadline && stillRunningOnAfree(w, h)) {
@@ -609,7 +661,7 @@ class AFreeAccessibilityService : AccessibilityService() {
       )
       val curType = AFreeBotEngine.classifyScreen(curNodes, w, h, tab)
       if (curType != AFreeScreenType.VIDEO_DETAIL) {
-        delay(80L)
+        delay(speed.videoReturnSettleMs)
         return
       }
       if (!backFallbackUsed && System.currentTimeMillis() > returnDeadline - 950L) {
@@ -684,7 +736,7 @@ class AFreeAccessibilityService : AccessibilityService() {
     return suspendCancellableCoroutine { cont ->
       val path = Path().apply { moveTo(x, y) }
       val gesture = GestureDescription.Builder()
-        .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(20L)))
+        .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(15L)))
         .build()
       val dispatched = dispatchGesture(
         gesture,
@@ -711,19 +763,34 @@ class AFreeAccessibilityService : AccessibilityService() {
     durationMs: Long,
     screenW: Int,
     screenH: Int,
+    holdAtEndMs: Long = 0L,
   ): Boolean {
     if (externalWindowActive || !isAfreeForegroundFullScreen(screenW, screenH)) {
       AFreeCoordinator.updatePhase(BotPhase.WAITING_AFREE, "Swipe bloqué (Applications récentes / arrière-plan)")
       return false
     }
     return suspendCancellableCoroutine { cont ->
-      val path = Path().apply {
+      val dragMs = durationMs.coerceAtLeast(90L)
+      val dragPath = Path().apply {
         moveTo(x1, y1)
         lineTo(x2, y2)
       }
-      val gesture = GestureDescription.Builder()
-        .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(120L)))
-        .build()
+      val gesture = if (holdAtEndMs > 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val stroke1 = GestureDescription.StrokeDescription(dragPath, 0L, dragMs, true)
+        val holdPath = Path().apply {
+          moveTo(x2, y2)
+          lineTo(x2, y2)
+        }
+        val stroke2 = stroke1.continueStroke(holdPath, dragMs, holdAtEndMs, false)
+        GestureDescription.Builder()
+          .addStroke(stroke1)
+          .addStroke(stroke2)
+          .build()
+      } else {
+        GestureDescription.Builder()
+          .addStroke(GestureDescription.StrokeDescription(dragPath, 0L, dragMs))
+          .build()
+      }
       val dispatched = dispatchGesture(
         gesture,
         object : GestureResultCallback() {

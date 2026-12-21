@@ -1,4 +1,4 @@
-name: Backup All Apps + Release A-Free-Bot (Pre-release)
+name: Backup All Apps + Stable Release A-Free-Bot
 
 on:
   push:
@@ -68,8 +68,8 @@ jobs:
       force_refresh_release: ${{ inputs.force_refresh_backups == true }}
     secrets: inherit
 
-  build_afreebot_prerelease:
-    name: "6. Build & Pré-release A-Free-Bot (Shorts & Vidéos)"
+  build_afreebot_release:
+    name: "6. Build & Release Stable A-Free-Bot (Shorts & Vidéos)"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,12 +87,12 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next A-Free-Bot beta version (0.0.1-beta01+)
+      - name: Compute next A-Free-Bot stable version (v1.0.0+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git fetch --tags --force || true
-          NEXT_NUM=$(python3 - << 'PY'
+          META=$(python3 - << 'PY'
           import json, re, subprocess
           try:
               raw = subprocess.check_output(
@@ -102,31 +102,34 @@ jobs:
               releases = json.loads(raw)
           except Exception:
               releases = []
-          max_b = 0
+          max_patch = -1
           for r in releases:
+              if r.get("isPrerelease"):
+                  continue
               tname = (r.get("tagName") or "").strip().lower()
               rname = (r.get("name") or "").strip().lower()
-              if not (tname.startswith("afree-bot-") or "a-free-bot" in rname):
+              if not (tname.startswith("afree-bot-v") or tname.startswith("v1.") or "a-free-bot" in rname):
                   continue
               for field in (tname, rname):
-                  m = re.search(r"0\.0\.1-beta(\d+)", field)
+                  m = re.search(r"\bv?1\.0\.(\d+)\b", field)
                   if m:
-                      num = int(m.group(1))
-                      max_b = max(max_b, num)
-          print(max(1, max_b + 1))
+                      max_patch = max(max_patch, int(m.group(1)))
+          next_patch = max(0, max_patch + 1)
+          ver = f"1.0.{next_patch}"
+          code = 100 + next_patch
+          print(f"{ver}|{code}")
           PY
           )
-          NEXT_NUM="${NEXT_NUM:-1}"
-          BETA_PAD=$(printf "%02d" "${NEXT_NUM}")
-          BETA_TAG="beta${BETA_PAD}"
-          VERSION_FULL="0.0.1-${BETA_TAG}"
-          echo "BETA_NUM=${NEXT_NUM}" >> "$GITHUB_ENV"
-          echo "BETA_TAG=${BETA_TAG}" >> "$GITHUB_ENV"
+          VERSION_FULL="${META%%|*}"
+          VERSION_CODE="${META##*|}"
+          VERSION_FULL="${VERSION_FULL:-1.0.0}"
+          VERSION_CODE="${VERSION_CODE:-100}"
           echo "VERSION_FULL=${VERSION_FULL}" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=afree-bot-${VERSION_FULL}" >> "$GITHUB_ENV"
-          echo "APK_NAME=A-Free-Bot_${VERSION_FULL}.apk" >> "$GITHUB_ENV"
-          echo "RELEASE_TITLE=A-Free-Bot ${VERSION_FULL} — Pré-release (AFree Shorts & Vidéos)" >> "$GITHUB_ENV"
-          echo "Version pré-release A-Free-Bot calculée : ${VERSION_FULL} -> A-Free-Bot_${VERSION_FULL}.apk"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=afree-bot-v${VERSION_FULL}" >> "$GITHUB_ENV"
+          echo "APK_NAME=A-Free-Bot_v${VERSION_FULL}.apk" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=A-Free-Bot v${VERSION_FULL} — Version Stable (Shorts & Vidéos)" >> "$GITHUB_ENV"
+          echo "Version stable A-Free-Bot calculée : v${VERSION_FULL} (code ${VERSION_CODE}) -> A-Free-Bot_v${VERSION_FULL}.apk"
 
       - name: Generate release keystore
         env:
@@ -152,7 +155,7 @@ jobs:
             --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
-      - name: Build Release APK (${{ env.APK_NAME }})
+      - name: Build Stable Release APK (${{ env.APK_NAME }})
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: afreebot_release_key_2026
@@ -160,10 +163,10 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
-            -PAPP_VERSION_NAME="0.0.1" \
-            -PBETA_SUFFIX="${BETA_TAG}" \
-            -PAPP_VERSION_CODE="${BETA_NUM}" \
-            -PBETA_DISCLAIMER_ENABLED=true \
+            -PAPP_VERSION_NAME="${VERSION_FULL}" \
+            -PBETA_SUFFIX="" \
+            -PAPP_VERSION_CODE="${VERSION_CODE}" \
+            -PBETA_DISCLAIMER_ENABLED=false \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
@@ -179,12 +182,12 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: A-Free-Bot_${{ env.VERSION_FULL }}
+          name: A-Free-Bot_v${{ env.VERSION_FULL }}
           path: |
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
 
-      - name: Publish A-Free-Bot pre-release
+      - name: Publish A-Free-Bot Stable Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -195,20 +198,20 @@ jobs:
           cat > /tmp/afreebot_release_notes.md << EOF
           ## ${RELEASE_TITLE}
 
-          Version **Pré-release (${VERSION_FULL})** de **A-Free-Bot**, le bot ultra-léger et rapide dédié à **AFree** (\`com.arround.afree\`).
-          Toutes les sauvegardes immuables (**PR BOT**, **PR BOT b4**, **Turbautom**, **A-Easy-Bot** et **PR-Turbo**) restent intactes et vérifiées avant la publication.
+          Version **Stable (v${VERSION_FULL})** de **A-Free-Bot**, le bot 100 % automatique dédié à **AFree** (\`com.arround.afree\`).
+          Toutes les sauvegardes immuables (**PR BOT**, **PR BOT b4**, **Turbautom**, **A-Easy-Bot** et **PR-Turbo**) restent intactes.
 
           ### Informations du build
           - **Fichier APK** : \`${APK_NAME}\`
-          - **Version** : \`${VERSION_FULL}\` (\`com.aistudio.afreebot.k8n3px\`, s'installe à côté de toutes vos autres apps)
+          - **Version** : \`v${VERSION_FULL}\` (\`com.aistudio.afreebot.k8n3px\`)
           - **SHA-256** : \`${APK_SHA256}\`
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
-          ### Points forts de A-Free-Bot
-          - **Mode Shorts** : détecte le cœur orange (\`#FD6801\`), clique uniquement s'il n'est pas liké, vérifie le passage à l'orange puis défile instantanément.
-          - **Mode Vidéos** : parcourt les vidéos une par une sans doublon (clé auteur/titre + empreinte miniature), clique la pilule J'aime uniquement si elle est grise/blanche, vérifie l'orange, puis ferme (\`×\`) et passe à la suivante.
-          - **Règle stricte ZÉRO DÉLIKE** : si la couleur est orange ou incertaine, le bot ne clique jamais.
-          - **3 vitesses** : Éclair, Rapide (recommandé) et Prudent + bulle flottante discrète + calibration manuelle.
+          ### Améliorations clés (v${VERSION_FULL})
+          - **Mode Shorts sans raté** : détection automatique du cœur translucide même sur vidéos très colorées ou lumineuses (alignement cœur + commentaire) et vérification orange rapide sans double-clic.
+          - **Mode Vidéos précis (zéro délike)** : scan complet prioritaire de la pilule orange et détection stricte de la rangée des 4 boutons d'action (ne confond jamais la ligne "mentions J'aime" avec la pilule).
+          - **Vitesse manuelle Ultra Max** : curseur continu de **50 % à 300 %** (+ paliers Prudent, Rapide, Éclair, Ultra Max) avec polling orange réactif.
+          - **Protection Applications récentes** : bloque instantanément tout tap ou swipe dès qu'AFree quitte le plein écran.
           EOF
 
           git tag -d "${RELEASE_TAG}" >/dev/null 2>&1 || true
@@ -217,13 +220,13 @@ jobs:
             gh release edit "${RELEASE_TAG}" \
               --title "${RELEASE_TITLE}" \
               --notes-file /tmp/afreebot_release_notes.md \
-              --prerelease \
-              --latest=false
+              --prerelease=false \
+              --latest
           else
             gh release create "${RELEASE_TAG}" "${APK_NAME}" "${APK_NAME}.sha256" \
               --target "${GITHUB_SHA}" \
               --title "${RELEASE_TITLE}" \
               --notes-file /tmp/afreebot_release_notes.md \
-              --prerelease \
-              --latest=false
+              --prerelease=false \
+              --latest
           fi

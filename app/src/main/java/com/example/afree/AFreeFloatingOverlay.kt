@@ -213,7 +213,7 @@ class AFreeFloatingOverlay(
       }
       (dotView?.background as? GradientDrawable)?.setColor(Color.parseColor(dotColor))
       modeChip?.text = state.mode.shortLabel
-      statsText?.text = "♥ ${state.sessionLikes}  ⏭ ${state.alreadyLikedSkipped}"
+      statsText?.text = "♥ ${state.sessionLikes}  ⚡${state.speedPercent}%"
       toggleBtn?.text = if (state.isRunning && !state.isPaused) "⏸" else "▶"
     }
   }

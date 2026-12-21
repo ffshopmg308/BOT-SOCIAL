@@ -91,6 +91,7 @@ import com.example.afree.AFreeMode
 import com.example.afree.AFreeState
 import com.example.afree.LogKind
 import com.example.afree.SpeedPreset
+import com.example.afree.SpeedProfile
 import com.example.ui.theme.AFreeAmber
 import com.example.ui.theme.AFreeAmberSoft
 import com.example.ui.theme.AFreeBg
@@ -196,7 +197,7 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
         Column {
           Text("A-Free-Bot", color = AFreeTextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
           Text(
-            text = "Zéro délike • Vérification pixel orange",
+            text = "Zéro délike • Vitesse ${state.speedPercent}%",
             color = AFreeOrangeLight,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -455,6 +456,14 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
 @Composable
 private fun SpeedTab(state: AFreeState) {
   val scroll = rememberScrollState()
+  val profile = state.speedProfile
+  val speedTierLabel = when {
+    state.speedPercent >= 260 -> "Ultra Max"
+    state.speedPercent >= 185 -> "Éclair"
+    state.speedPercent >= 115 -> "Rapide"
+    else -> "Prudent"
+  }
+
   Column(
     modifier = Modifier
       .fillMaxSize()
@@ -463,15 +472,81 @@ private fun SpeedTab(state: AFreeState) {
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     Text("Vitesse & Précision", color = AFreeTextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+
+    // Continuous Manual Speed Slider (50% .. 300% Ultra Max)
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = AFreeSurface,
+      border = BorderStroke(1.2.dp, if (state.speedPercent >= 240) AFreeOrange else AFreeBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column {
+            Text("Vitesse manuelle", color = AFreeTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+              "Ajustable jusqu'au mode très très rapide (300%)",
+              color = AFreeTextMuted,
+              fontSize = 11.sp,
+            )
+          }
+          StatusPill(
+            text = "${state.speedPercent}% • $speedTierLabel",
+            color = if (state.speedPercent >= 240) AFreeOrange else AFreeEmerald,
+          )
+        }
+
+        Slider(
+          value = state.speedPercent.toFloat(),
+          onValueChange = { raw ->
+            val stepped = ((raw / 10f).roundToInt() * 10)
+              .coerceIn(SpeedProfile.MIN_SPEED_PERCENT, SpeedProfile.MAX_SPEED_PERCENT)
+            AFreeCoordinator.setSpeedPercent(stepped)
+          },
+          valueRange = SpeedProfile.MIN_SPEED_PERCENT.toFloat()..SpeedProfile.MAX_SPEED_PERCENT.toFloat(),
+          steps = ((SpeedProfile.MAX_SPEED_PERCENT - SpeedProfile.MIN_SPEED_PERCENT) / 10) - 1,
+          colors = SliderDefaults.colors(
+            thumbColor = AFreeOrange,
+            activeTrackColor = AFreeOrange,
+            inactiveTrackColor = AFreeSurfaceHigh,
+          ),
+          modifier = Modifier.testTag("speed_manual_slider"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text("50% Lent", color = AFreeTextMuted, fontSize = 10.sp)
+          Text("150% Rapide", color = AFreeTextMuted, fontSize = 10.sp)
+          Text("300% Ultra Max", color = AFreeOrangeLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+
+        Text(
+          "Tap ${profile.tapDurationMs}ms • Poll orange ${profile.verifyPollMs}ms • Swipe ${profile.swipeMs}ms • Settle ${profile.scrollSettleMs}ms",
+          color = AFreeTextSecondary,
+          fontSize = 11.sp,
+        )
+      }
+    }
+
+    // Quick preset chips
+    Text("Paliers rapides", color = AFreeTextSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       SpeedPreset.entries.forEach { preset ->
-        val selected = state.speedPreset == preset
+        val selected = kotlin.math.abs(state.speedPercent - preset.percent) <= 5
+        val presetProfile = SpeedProfile.fromPercent(preset.percent)
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = if (selected) AFreeOrangeSoft else AFreeSurface,
           border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) AFreeOrange else AFreeBorder),
           modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
             .clickable { AFreeCoordinator.setSpeedPreset(preset) }
             .testTag("speed_${preset.name.lowercase()}"),
@@ -482,15 +557,20 @@ private fun SpeedTab(state: AFreeState) {
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text(preset.label, color = if (selected) AFreeOrangeLight else AFreeTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
               Text(
-                "${preset.subtitle} • vérif ${preset.verifyDelayMs}ms • scroll ${preset.scrollSettleMs}ms",
+                "${preset.label} (${preset.percent}%)",
+                color = if (selected) AFreeOrangeLight else AFreeTextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+              )
+              Text(
+                "${preset.subtitle} • poll ${presetProfile.verifyPollMs}ms • scroll ${presetProfile.scrollSettleMs}ms",
                 color = AFreeTextMuted,
                 fontSize = 11.sp,
               )
             }
             if (selected) {
-              Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = AFreeOrange)
+              Icon(Icons.Rounded.CheckCircle, contentDescription = "Vitesse active", tint = AFreeOrange)
             }
           }
         }

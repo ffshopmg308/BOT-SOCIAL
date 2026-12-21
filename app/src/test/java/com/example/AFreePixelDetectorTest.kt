@@ -126,6 +126,56 @@ class AFreePixelDetectorTest {
   }
 
   @Test
+  fun `findShortsHeartAuto detects translucent heart over bright colorful video with heart-comment stack`() {
+    val w = 360
+    val h = 800
+    val cx = 329 // ~0.914w
+    val heartY = 395 // ~0.494h
+    val commentY = 470 // ~0.588h
+    val radius = 19
+    val translucentOverGreen = rgb(72, 108, 44) // lum ~ 105, chromatic green-tinted translucent circle!
+    val translucentOverSky = rgb(118, 138, 152) // lum ~ 138, tinted bright backdrop!
+
+    // Bright green/sky colorful video backdrop + stray white sparkle higher up at y=0.35 (must be ignored!)
+    val pixels = IntArray(w * h) { idx ->
+      val y = idx / w
+      if (y < h / 2) rgb(155, 200, 245) else rgb(95, 165, 68)
+    }
+    for (y in (h * 0.35f).toInt()..(h * 0.36f).toInt()) {
+      for (x in (cx - 4)..(cx + 4)) pixels[y * w + x] = pureWhite
+    }
+
+    // Draw Heart circle (translucent over bright sky) + white glyph
+    for (y in (heartY - radius)..(heartY + radius)) {
+      for (x in (cx - radius)..(cx + radius)) {
+        val dx = x - cx
+        val dy = y - heartY
+        val d2 = dx * dx + dy * dy
+        if (d2 <= radius * radius) {
+          pixels[y * w + x] = if (d2 in 16..38) pureWhite else translucentOverSky
+        }
+      }
+    }
+    // Draw Comment circle directly below Heart (translucent over bright green) + white glyph
+    for (y in (commentY - radius)..(commentY + radius)) {
+      for (x in (cx - radius)..(cx + radius)) {
+        val dx = x - cx
+        val dy = y - commentY
+        val d2 = dx * dx + dy * dy
+        if (d2 <= radius * radius) {
+          pixels[y * w + x] = if (d2 in 16..38) pureWhite else translucentOverGreen
+        }
+      }
+    }
+
+    val detected = AFreePixelDetector.findShortsHeartAuto(pixels, w, h)
+    assertEquals(LikeColorState.NOT_LIKED, detected.state)
+    assertTrue(detected.fromAutoVision)
+    assertTrue(kotlin.math.abs(detected.centerX - cx) <= 6)
+    assertTrue(kotlin.math.abs(detected.centerY - heartY) <= 6)
+  }
+
+  @Test
   fun `classifyShortsHeart returns UNKNOWN on partial orange to enforce zero unlike`() {
     val w = 200
     val h = 400
@@ -196,6 +246,59 @@ class AFreePixelDetectorTest {
     val detLiked = AFreePixelDetector.detectVideoDetailPillAuto(liked, w, h)
     assertEquals(LikeColorState.ORANGE_LIKED, detLiked.state)
     assertTrue(detLiked.centerX in 70..135)
+  }
+
+  @Test
+  fun `detectVideoDetailPillAuto ignores mentions J aime and comment rows and always catches orange pill first`() {
+    val w = 360
+    val h = 800
+    val pixels = IntArray(w * h) { sheetBg }
+
+    // Decoy 1: "3 mentions J'aime • 0 commentaires" spanning left margin y = 0.49..0.51
+    for (y in (h * 0.495f).toInt()..(h * 0.508f).toInt()) {
+      for (x in (w * 0.04f).toInt()..(w * 0.58f).toInt() step 4) {
+        pixels[y * w + x] = darkIcon
+      }
+    }
+    // Decoy 2: "Ajouter un commentaire public" spanning left margin y = 0.66..0.68
+    for (y in (h * 0.662f).toInt()..(h * 0.678f).toInt()) {
+      for (x in (w * 0.04f).toInt()..(w * 0.64f).toInt() step 4) {
+        pixels[y * w + x] = darkIcon
+      }
+    }
+    // Real 4-pill row at y = 0.575..0.605 (with clean left/right margins and gaps!)
+    val pillY0 = (h * 0.575f).toInt()
+    val pillY1 = (h * 0.605f).toInt()
+    for (y in pillY0..pillY1) {
+      for (x in (w * 0.21f).toInt()..(w * 0.34f).toInt()) {
+        pixels[y * w + x] = if (x in (w * 0.24f).toInt()..(w * 0.30f).toInt() && y in (pillY0 + 5)..(pillY1 - 5)) darkIcon else neutralGreyPill
+      }
+      for (x in (w * 0.41f).toInt()..(w * 0.51f).toInt()) {
+        pixels[y * w + x] = if (x in (w * 0.43f).toInt()..(w * 0.49f).toInt() && y in (pillY0 + 5)..(pillY1 - 5)) darkIcon else neutralGreyPill
+      }
+      for (x in (w * 0.59f).toInt()..(w * 0.77f).toInt()) {
+        pixels[y * w + x] = if (x in (w * 0.61f).toInt()..(w * 0.74f).toInt() && y in (pillY0 + 5)..(pillY1 - 5)) darkIcon else neutralGreyPill
+      }
+    }
+
+    val det = AFreePixelDetector.detectVideoDetailPillAuto(pixels, w, h)
+    assertEquals(LikeColorState.NOT_LIKED, det.state)
+    assertTrue("Expected pill Y near 0.59h (${(h * 0.59f).toInt()}), got ${det.centerY}", det.centerY in (h * 0.56f).toInt()..(h * 0.62f).toInt())
+    assertTrue(det.centerX in (w * 0.20f).toInt()..(w * 0.35f).toInt())
+
+    // Now paint the Like pill ORANGE and pass skewed bandTopPx/nodeBounds -> MUST STILL detect ORANGE_LIKED!
+    for (y in pillY0..pillY1) {
+      for (x in (w * 0.20f).toInt()..(w * 0.35f).toInt()) {
+        pixels[y * w + x] = if (x in (w * 0.25f).toInt()..(w * 0.28f).toInt() && y in (pillY0 + 6)..(pillY1 - 6)) pureWhite else afreeOrange
+      }
+    }
+    val orangeDet = AFreePixelDetector.detectVideoDetailPillAuto(
+      pixels, w, h,
+      nodeBounds = null,
+      bandTopPx = (h * 0.64f).toInt(),
+      bandBottomPx = (h * 0.70f).toInt(),
+    )
+    assertEquals(LikeColorState.ORANGE_LIKED, orangeDet.state)
   }
 
   @Test
