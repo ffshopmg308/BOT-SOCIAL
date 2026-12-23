@@ -85,10 +85,18 @@ class SupportViewModel(
         throw e
       } catch (e: Exception) {
         Log.e(TAG, "Support AI generation failed", e)
-        _uiState.value = SupportUiState.Error(
-          e.localizedMessage?.takeIf { it.isNotBlank() }
-            ?: "Impossible de contacter l'assistant Support IA (vérifie App Check et la connexion).",
-        )
+        val rawMsg = e.localizedMessage.orEmpty()
+        val userFriendlyError = when {
+          rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
+            com.example.licensing.AppCheckInitStatus.diagnosticError
+              ?: "Firebase n'est pas initialisé dans cet APK (app/google-services.json manquant lors du build). Recompile la dernière version via GitHub Actions."
+          !com.example.licensing.AppCheckInitStatus.isAppCheckConfigured &&
+            com.example.licensing.AppCheckInitStatus.diagnosticError != null ->
+            com.example.licensing.AppCheckInitStatus.diagnosticError!!
+          rawMsg.isNotBlank() -> rawMsg
+          else -> "Impossible de contacter l'assistant Support IA (vérifie App Check et la connexion)."
+        }
+        _uiState.value = SupportUiState.Error(userFriendlyError)
       }
     }
   }

@@ -49,13 +49,47 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Verify PR-Turbo sources are present
+      - name: Verify PR-Turbo sources and Firebase config are present
+        env:
+          SECRET_GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
           if [ ! -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt" ]; then
             echo "::error::Fichiers PR-Turbo introuvables dans cette branche (BrowserTaskEngine.kt manquant)."
             exit 1
           fi
-          echo "Sources PR-Turbo vérifiées."
+
+          if [ ! -f "app/google-services.json" ] && [ -n "${SECRET_GOOGLE_SERVICES_B64}" ]; then
+            echo "Restauration de app/google-services.json depuis le secret GitHub GOOGLE_SERVICES_JSON_B64."
+            echo "${SECRET_GOOGLE_SERVICES_B64}" | base64 --decode > app/google-services.json
+          fi
+
+          if [ ! -f "app/google-services.json" ]; then
+            echo "::error::app/google-services.json manquant ! Sans ce fichier, Firebase AI (Support IA) échouera avec 'Default FirebaseApp is not initialized'. Pousse app/google-services.json ou ajoute le secret GOOGLE_SERVICES_JSON_B64."
+            exit 1
+          fi
+
+          python3 - << 'PY'
+          import json, sys, xml.etree.ElementTree as ET
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if "com.aistudio.prturbo.w7k3nx" not in pkgs:
+              print(f"::error::app/google-services.json ne contient pas com.aistudio.prturbo.w7k3nx (trouvés: {pkgs}).")
+              sys.exit(1)
+          tree = ET.parse("app/src/main/res/values/firebase_applet_config.xml")
+          keys = [
+              el.text.strip()
+              for el in tree.getroot().findall("string")
+              if el.attrib.get("name") == "recaptcha_site_key" and el.text and el.text.strip()
+          ]
+          if not keys:
+              print("::error::recaptcha_site_key manquant ou vide dans app/src/main/res/values/firebase_applet_config.xml.")
+              sys.exit(1)
+          print("Sources PR-Turbo, app/google-services.json et recaptcha_site_key vérifiés.")
+          PY
 
       - name: Resolve release version and APK metadata
         env:
@@ -175,6 +209,20 @@ jobs:
         run: |
           test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          python3 - << 'PY'
+          import os, sys, zipfile
+          apk = os.environ["APK_NAME"]
+          with zipfile.ZipFile(apk) as z:
+              arsc = z.read("resources.arsc")
+          missing = [
+              k for k in (b"google_app_id", b"google_api_key", b"project_id", b"recaptcha_site_key")
+              if k not in arsc
+          ]
+          if missing:
+              print(f"::error::Ressources Firebase/App Check manquantes dans l'APK final : {[m.decode() for m in missing]}")
+              sys.exit(1)
+          print("Ressources Firebase & App Check vérifiées dans resources.arsc.")
+          PY
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
           APK_SIZE_MB=$(python3 -c 'import os; s = os.path.getsize(os.environ["APK_NAME"]); print(f"{s / (1024 * 1024):.2f} Mo")')
           APK_SHA256=$(cut -d' ' -f1 "${APK_NAME}.sha256")

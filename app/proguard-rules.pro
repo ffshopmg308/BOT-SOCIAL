@@ -31,10 +31,14 @@
 -keep class com.example.automation.AutomationState { *; }
 -keep class com.example.automation.ScreenDecision** { *; }
 
-# Keep ML Kit OCR registrars, discovery services, and bundled models intact under R8
--keep class com.google.mlkit.** { *; }
+# Keep Firebase initialization, App Check, and component registrars intact under R8
+-keep class com.google.firebase.provider.FirebaseInitProvider { *; }
+-keep class com.google.firebase.FirebaseApp { *; }
+-keep class com.google.firebase.FirebaseOptions { *; }
+-keep class com.google.firebase.appcheck.** { *; }
 -keep class com.google.firebase.components.** { *; }
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class com.google.mlkit.** { *; }
 -keepnames class com.google.mlkit.**
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
