@@ -1,12 +1,15 @@
 name: Restore PR-Turbo from Pre-release
 
 on:
+  push:
+    paths:
+      - '.github/workflows/restore-prturbo-from-prerelease.yml'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag exact de la pre-release PR-Turbo (vide = recherche auto de la dernière sauvegarde source)"
+        description: "Tag de la release/pre-release PR-Turbo (vide = recherche auto)"
         required: false
-        default: ''
+        default: 'pr-turbo-0.0.1-beta14'
         type: string
       target_branch:
         description: "Branche cible à remplacer par PR-Turbo (vide = branche du déclenchement)"
@@ -48,12 +51,25 @@ jobs:
           ref: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
           fetch-depth: 0
 
-      - name: Search latest PR-Turbo source backup in pre-releases
+      - name: Check if restoration should run
+        id: guard
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            if [ ! -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt" ]; then
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "A-Free-Bot n'est plus actif sur cette branche — restauration automatique ignorée."
+              exit 0
+            fi
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Search latest PR-Turbo source backup in releases/pre-releases
         id: find_release
+        if: steps.guard.outputs.should_run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_TAG: ${{ github.event_name == 'push' && 'pr-turbo-0.0.1-beta14' || inputs.release_tag }}
         run: |
           python3 - << 'PY'
           import json
@@ -92,15 +108,17 @@ jobs:
               return low.endswith(".zip") or low.endswith(".tar.gz") or low.endswith(".tgz")
 
           def is_prturbo_release(rel: dict) -> bool:
-              if not rel.get("prerelease") and not manual_tag:
-                  return False
               if rel.get("draft"):
                   return False
               tag = (rel.get("tag_name") or "").lower()
               name = (rel.get("name") or "").lower()
               asset_names = " ".join((a.get("name") or "").lower() for a in (rel.get("assets") or []))
               haystack = f"{tag} {name} {asset_names}"
-              return any(k in haystack for k in ("pr-turbo", "prturbo", "pr_turbo", "pr turbo"))
+              if not any(k in haystack for k in ("pr-turbo", "prturbo", "pr_turbo", "pr turbo")):
+                  return False
+              if manual_tag:
+                  return True
+              return bool(rel.get("prerelease")) or tag.startswith("pr-turbo-")
 
           candidates = []
           for rel in releases:
@@ -118,20 +136,19 @@ jobs:
               tag = rel.get("tag_name") or ""
               timestamp = rel.get("published_at") or rel.get("created_at") or ""
 
-              # Priorité :
-              # 1) pre-release contenant une archive source explicite (ex: PR-Turbo-latest-source.zip)
-              # 2) tag exact backup-prturbo-latest
-              # 3) date de publication la plus récente
+              # Priorité en mode auto :
+              # 1) tags explicites pr-turbo-* (ex: pr-turbo-0.0.1-beta14)
+              # 2) date de publication la plus récente
+              # 3) asset source explicite si présent
               score = (
-                  1 if chosen_asset is not None else 0,
-                  1 if chosen_asset and "source" in (chosen_asset.get("name") or "").lower() else 0,
-                  1 if tag == "backup-prturbo-latest" else 0,
+                  1 if tag.lower().startswith("pr-turbo-") else 0,
                   timestamp,
+                  1 if chosen_asset is not None else 0,
               )
               candidates.append((score, rel, chosen_asset))
 
           if not candidates:
-              print("::error::Aucune pre-release PR-Turbo trouvée dans ce dépôt.", file=sys.stderr)
+              print("::error::Aucune release/pre-release PR-Turbo trouvée dans ce dépôt.", file=sys.stderr)
               raise SystemExit(1)
 
           candidates.sort(key=lambda item: item[0], reverse=True)
@@ -140,6 +157,7 @@ jobs:
           best_tag = best_rel["tag_name"].replace("\n", " ").strip()
           best_name = (best_rel.get("name") or best_tag).replace("\n", " ").strip()
           asset_name = (best_asset["name"] if best_asset else "").replace("\n", " ").strip()
+          zipball_url = (best_rel.get("zipball_url") or "").replace("\n", " ").strip()
           sha_asset_name = ""
           if asset_name:
               expected_sha = f"{asset_name}.sha256"
@@ -148,23 +166,26 @@ jobs:
                       sha_asset_name = expected_sha
                       break
 
-          print(f"Pre-release sélectionnée : {best_tag} ({best_name})")
-          print(f"Archive source détectée  : {asset_name or '[GitHub release source zip]'}")
+          print(f"Release sélectionnée    : {best_tag} ({best_name})")
+          print(f"Archive source détectée : {asset_name or '[Source code (zip) GitHub]'}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"release_tag={best_tag}\n")
               fh.write(f"release_name={best_name}\n")
               fh.write(f"asset_name={asset_name}\n")
               fh.write(f"sha_asset_name={sha_asset_name}\n")
+              fh.write(f"zipball_url={zipball_url}\n")
           PY
 
       - name: Download and unpack PR-Turbo source archive
         id: unpack
+        if: steps.guard.outputs.should_run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.find_release.outputs.release_tag }}
           ASSET_NAME: ${{ steps.find_release.outputs.asset_name }}
           SHA_ASSET_NAME: ${{ steps.find_release.outputs.sha_asset_name }}
+          ZIPBALL_URL: ${{ steps.find_release.outputs.zipball_url }}
         run: |
           rm -rf /tmp/prturbo_dl /tmp/prturbo_extract
           mkdir -p /tmp/prturbo_dl /tmp/prturbo_extract
@@ -191,11 +212,14 @@ jobs:
               echo "Vérification SHA-256 OK : ${ACTUAL_SHA}"
             fi
           else
-            echo "Aucun asset ZIP dédié — téléchargement de l'archive source GitHub de ${RELEASE_TAG}..."
-            gh release download "${RELEASE_TAG}" \
+            echo "Téléchargement du Source code (zip) de ${RELEASE_TAG}..."
+            if ! gh release download "${RELEASE_TAG}" \
               --archive=zip \
               --dir /tmp/prturbo_dl \
-              --clobber
+              --clobber; then
+              echo "Repli via zipball_url..."
+              curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -L "${ZIPBALL_URL}" -o "/tmp/prturbo_dl/${RELEASE_TAG}.zip"
+            fi
             ARCHIVE_PATH=$(find /tmp/prturbo_dl -maxdepth 1 -type f -name '*.zip' | head -n 1)
           fi
 
@@ -258,15 +282,8 @@ jobs:
           echo "Racine PR-Turbo extraite : ${SOURCE_ROOT}"
           ls -la "${SOURCE_ROOT}"
 
-          # Vérification indicative de la présence de fichiers PR-Turbo
-          if find "${SOURCE_ROOT}" -type f \( -iname '*BrowserTask*' -o -iname '*prturbo*' -o -iname '*PrSocial*' \) | grep -q .; then
-            echo "Composants PR-Turbo détectés dans l'archive."
-          else
-            echo "::warning::Aucun fichier nommé BrowserTask/PR-Turbo détecté explicitement — vérification manuelle conseillée."
-          fi
-
       - name: Create safety backup branch of current repository state
-        if: inputs.create_backup_branch == true && inputs.dry_run != true
+        if: steps.guard.outputs.should_run == 'true' && (github.event_name == 'push' || inputs.create_backup_branch == true) && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -278,8 +295,9 @@ jobs:
 
       - name: Replace current workspace with unpacked PR-Turbo project
         id: apply_restore
+        if: steps.guard.outputs.should_run == 'true'
         env:
-          PRESERVE_WORKFLOWS: ${{ inputs.preserve_current_workflows }}
+          PRESERVE_WORKFLOWS: ${{ github.event_name == 'push' && 'true' || inputs.preserve_current_workflows }}
           SOURCE_ROOT: ${{ steps.unpack.outputs.source_root }}
           TARGET_BRANCH: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
         run: |
@@ -315,7 +333,7 @@ jobs:
 
       - name: Commit and push restored PR-Turbo project (with PR fallback if protected)
         id: push_changes
-        if: steps.apply_restore.outputs.has_changes == 'true' && inputs.dry_run != true
+        if: steps.guard.outputs.should_run == 'true' && steps.apply_restore.outputs.has_changes == 'true' && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.find_release.outputs.release_tag }}
@@ -326,7 +344,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add -A
-          git commit -m "chore: restore PR-Turbo project from pre-release (${RELEASE_TAG})"
+          git commit -m "chore: restore PR-Turbo project from ${RELEASE_TAG}"
 
           if git push origin "HEAD:refs/heads/${TARGET_BRANCH}"; then
             echo "result=pushed_direct" >> "$GITHUB_OUTPUT"
@@ -339,7 +357,7 @@ jobs:
               --base "${TARGET_BRANCH}" \
               --head "${PR_BRANCH}" \
               --title "Restauration complète du projet PR-Turbo (${RELEASE_TAG})" \
-              --body "Restauration automatique du code source **PR-Turbo** depuis la pre-release \`${RELEASE_TAG}\` (\`${ASSET_NAME:-archive GitHub}\`).")
+              --body "Restauration automatique du code source **PR-Turbo** depuis \`${RELEASE_TAG}\` (\`${ASSET_NAME:-Source code (zip)}\`).")
             echo "result=pull_request" >> "$GITHUB_OUTPUT"
             echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
             echo "Pull Request créée : ${PR_URL}"
@@ -347,32 +365,37 @@ jobs:
 
       - name: Write workflow summary
         env:
+          SHOULD_RUN: ${{ steps.guard.outputs.should_run }}
           SUMMARY_TAG: ${{ steps.find_release.outputs.release_tag }}
           SUMMARY_NAME: ${{ steps.find_release.outputs.release_name }}
           SUMMARY_ASSET: ${{ steps.find_release.outputs.asset_name }}
           SUMMARY_BRANCH: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
-          SUMMARY_PRESERVE_WF: ${{ inputs.preserve_current_workflows }}
+          SUMMARY_PRESERVE_WF: ${{ github.event_name == 'push' && 'true' || inputs.preserve_current_workflows }}
           SUMMARY_DRY_RUN: ${{ inputs.dry_run }}
           SUMMARY_PUSH_RESULT: ${{ steps.push_changes.outputs.result }}
           SUMMARY_PR_URL: ${{ steps.push_changes.outputs.pr_url }}
         run: |
           {
-            echo "### Restauration PR-Turbo depuis pre-release"
-            echo "- **Pre-release utilisée** : \`${SUMMARY_TAG}\` (${SUMMARY_NAME})"
-            echo "- **Archive source** : \`${SUMMARY_ASSET:-GitHub source zip}\`"
-            echo "- **Branche cible** : \`${SUMMARY_BRANCH}\`"
-            echo "- **Workflows actuels préservés** : \`${SUMMARY_PRESERVE_WF}\`"
-            echo "- **Mode dry-run** : \`${SUMMARY_DRY_RUN}\`"
-            if [ -n "${BACKUP_BRANCH:-}" ]; then
-              echo "- **Branche de sauvegarde créée** : \`${BACKUP_BRANCH}\`"
-            fi
-            if [ "${SUMMARY_PUSH_RESULT}" = "pushed_direct" ]; then
-              echo "- **Statut** : Projet PR-Turbo décompressé et appliqué directement sur la branche cible."
-            elif [ "${SUMMARY_PUSH_RESULT}" = "pull_request" ]; then
-              echo "- **Statut** : Pull Request ouverte : ${SUMMARY_PR_URL}"
-            elif [ "${SUMMARY_DRY_RUN}" = "true" ]; then
-              echo "- **Statut** : Dry-run réussi (aucun commit poussé)."
+            echo "### Restauration PR-Turbo depuis release/pre-release"
+            if [ "${SHOULD_RUN}" != "true" ]; then
+              echo "- **Statut** : Ignoré automatiquement (PR-Turbo est déjà en place sur \`${SUMMARY_BRANCH}\`)."
             else
-              echo "- **Statut** : Aucun changement à pousser (le dépôt est déjà aligné)."
+              echo "- **Release utilisée** : \`${SUMMARY_TAG}\` (${SUMMARY_NAME})"
+              echo "- **Archive source** : \`${SUMMARY_ASSET:-Source code (zip)}\`"
+              echo "- **Branche cible** : \`${SUMMARY_BRANCH}\`"
+              echo "- **Workflows actuels préservés** : \`${SUMMARY_PRESERVE_WF}\`"
+              echo "- **Mode dry-run** : \`${SUMMARY_DRY_RUN}\`"
+              if [ -n "${BACKUP_BRANCH:-}" ]; then
+                echo "- **Branche de sauvegarde créée** : \`${BACKUP_BRANCH}\`"
+              fi
+              if [ "${SUMMARY_PUSH_RESULT}" = "pushed_direct" ]; then
+                echo "- **Statut** : Projet PR-Turbo décompressé et appliqué directement sur la branche cible."
+              elif [ "${SUMMARY_PUSH_RESULT}" = "pull_request" ]; then
+                echo "- **Statut** : Pull Request ouverte : ${SUMMARY_PR_URL}"
+              elif [ "${SUMMARY_DRY_RUN}" = "true" ]; then
+                echo "- **Statut** : Dry-run réussi (aucun commit poussé)."
+              else
+                echo "- **Statut** : Aucun changement à pousser (le dépôt est déjà aligné)."
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

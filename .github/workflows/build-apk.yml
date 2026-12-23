@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - afree-bot
-      - main
-      - master
   workflow_dispatch:
     inputs:
       force_refresh_backups:
