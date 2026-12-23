@@ -51,6 +51,7 @@ jobs:
 
       - name: Verify PR-Turbo sources and Firebase config are present
         env:
+          SECRET_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           SECRET_GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
           if [ ! -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt" ]; then
@@ -58,13 +59,16 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "app/google-services.json" ] && [ -n "${SECRET_GOOGLE_SERVICES_B64}" ]; then
+          if [ ! -f "app/google-services.json" ] && [ -n "${SECRET_GOOGLE_SERVICES_JSON}" ]; then
+            echo "Restauration de app/google-services.json depuis le secret GitHub GOOGLE_SERVICES_JSON."
+            printf '%s\n' "${SECRET_GOOGLE_SERVICES_JSON}" > app/google-services.json
+          elif [ ! -f "app/google-services.json" ] && [ -n "${SECRET_GOOGLE_SERVICES_B64}" ]; then
             echo "Restauration de app/google-services.json depuis le secret GitHub GOOGLE_SERVICES_JSON_B64."
             echo "${SECRET_GOOGLE_SERVICES_B64}" | base64 --decode > app/google-services.json
           fi
 
           if [ ! -f "app/google-services.json" ]; then
-            echo "::error::app/google-services.json manquant ! Sans ce fichier, Firebase AI (Support IA) échouera avec 'Default FirebaseApp is not initialized'. Pousse app/google-services.json ou ajoute le secret GOOGLE_SERVICES_JSON_B64."
+            echo "::error::app/google-services.json manquant ! Ajoute le secret GitHub GOOGLE_SERVICES_JSON (contenu JSON brut de app/google-services.json), GOOGLE_SERVICES_JSON_B64 (base64), ou place le fichier directement dans app/google-services.json."
             exit 1
           fi
 
