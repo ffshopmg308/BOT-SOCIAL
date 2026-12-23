@@ -6,10 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.CustomizationSettings
+import com.example.ui.theme.DisplayStyle
+import com.example.ui.theme.PrTurboThemes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -18,6 +22,10 @@ private val Context.prTurboDataStore: DataStore<Preferences> by preferencesDataS
 data class PersistedSettings(
   val siteMode: SiteMode = SiteMode.PR_SOCIAL_ONLY,
   val speedPercent: Int = PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT,
+  val fastRecognitionEnabled: Boolean = true,
+  val useCustomTimingsMs: Boolean = false,
+  val customTimingsMs: CustomTimingsMs = CustomTimingsMs(),
+  val customization: CustomizationSettings = CustomizationSettings(),
   val humanJitterEnabled: Boolean = true,
   val autoSwitchOnNoTasks: Boolean = true,
   val skipComments: Boolean = true,
@@ -83,16 +91,53 @@ class AutomationRepository(private val context: Context) {
     val LAST_DONATION_MS = longPreferencesKey("last_donation_popup_ms")
     val LIVE_BALANCE_USD = doublePreferencesKey("live_balance_usd")
     val VERIFIED_REWARDS_USD = doublePreferencesKey("verified_rewards_usd")
+    val FAST_RECOGNITION = booleanPreferencesKey("fast_recognition_enabled")
+    val USE_CUSTOM_MS = booleanPreferencesKey("use_custom_timings_ms")
+    val MS_DOM_SCAN = longPreferencesKey("ms_dom_scan")
+    val MS_DOM_CLICK = longPreferencesKey("ms_dom_click")
+    val MS_IG_LOAD = longPreferencesKey("ms_ig_load")
+    val MS_IG_POLL = longPreferencesKey("ms_ig_poll")
+    val MS_IG_VERIFY = longPreferencesKey("ms_ig_verify")
+    val MS_IG_TIMEOUT = longPreferencesKey("ms_ig_timeout")
+    val MS_RETURN_DELAY = longPreferencesKey("ms_return_delay")
+    val MS_PRE_VERIFY = longPreferencesKey("ms_pre_verify")
+    val MS_REVERIFY = longPreferencesKey("ms_reverify")
+    val THEME_ID = stringPreferencesKey("theme_id")
+    val DISPLAY_STYLE = stringPreferencesKey("display_style")
+    val FONT_SCALE = floatPreferencesKey("font_scale")
+    val AVATAR_EMOJI = stringPreferencesKey("avatar_emoji")
+    val PROFILE_BIO = stringPreferencesKey("profile_bio")
   }
 
   val settingsFlow: Flow<PersistedSettings> =
     context.prTurboDataStore.data.map { prefs ->
+      val defMs = CustomTimingsMs()
       PersistedSettings(
         siteMode = runCatching {
           SiteMode.valueOf(prefs[Keys.SITE_MODE] ?: SiteMode.PR_SOCIAL_ONLY.name)
         }.getOrDefault(SiteMode.PR_SOCIAL_ONLY),
         speedPercent = (prefs[Keys.SPEED_PERCENT] ?: PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT)
           .coerceIn(PrTurboSpeedEngine.MIN_SPEED_PERCENT, PrTurboSpeedEngine.MAX_SPEED_PERCENT),
+        fastRecognitionEnabled = prefs[Keys.FAST_RECOGNITION] ?: true,
+        useCustomTimingsMs = prefs[Keys.USE_CUSTOM_MS] ?: false,
+        customTimingsMs = CustomTimingsMs(
+          domScanIntervalMs = (prefs[Keys.MS_DOM_SCAN] ?: defMs.domScanIntervalMs).coerceAtLeast(0L),
+          domClickDelayMs = (prefs[Keys.MS_DOM_CLICK] ?: defMs.domClickDelayMs).coerceAtLeast(0L),
+          igLoadWaitMs = (prefs[Keys.MS_IG_LOAD] ?: defMs.igLoadWaitMs).coerceAtLeast(0L),
+          igPollIntervalMs = (prefs[Keys.MS_IG_POLL] ?: defMs.igPollIntervalMs).coerceAtLeast(0L),
+          igVerifyDelayMs = (prefs[Keys.MS_IG_VERIFY] ?: defMs.igVerifyDelayMs).coerceAtLeast(0L),
+          igTimeoutMs = (prefs[Keys.MS_IG_TIMEOUT] ?: defMs.igTimeoutMs).coerceAtLeast(0L),
+          returnToBrowserDelayMs = (prefs[Keys.MS_RETURN_DELAY] ?: defMs.returnToBrowserDelayMs).coerceAtLeast(0L),
+          preVerifyDelayMs = (prefs[Keys.MS_PRE_VERIFY] ?: defMs.preVerifyDelayMs).coerceAtLeast(0L),
+          reverifyDelayMs = (prefs[Keys.MS_REVERIFY] ?: defMs.reverifyDelayMs).coerceAtLeast(0L),
+        ),
+        customization = CustomizationSettings(
+          themeId = prefs[Keys.THEME_ID] ?: PrTurboThemes.DEFAULT_ID,
+          displayStyle = DisplayStyle.fromId(prefs[Keys.DISPLAY_STYLE]),
+          fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f),
+          avatarEmoji = prefs[Keys.AVATAR_EMOJI]?.takeIf { it.isNotBlank() } ?: "⚡",
+          bio = prefs[Keys.PROFILE_BIO].orEmpty().take(160),
+        ),
         humanJitterEnabled = prefs[Keys.HUMAN_JITTER] ?: true,
         autoSwitchOnNoTasks = prefs[Keys.AUTO_SWITCH_NO_TASKS] ?: true,
         skipComments = prefs[Keys.SKIP_COMMENTS] ?: true,
@@ -135,6 +180,22 @@ class AutomationRepository(private val context: Context) {
     context.prTurboDataStore.edit { prefs ->
       prefs[Keys.SITE_MODE] = s.siteMode.name
       prefs[Keys.SPEED_PERCENT] = s.speedPercent.coerceIn(PrTurboSpeedEngine.MIN_SPEED_PERCENT, PrTurboSpeedEngine.MAX_SPEED_PERCENT)
+      prefs[Keys.FAST_RECOGNITION] = s.fastRecognitionEnabled
+      prefs[Keys.USE_CUSTOM_MS] = s.useCustomTimingsMs
+      prefs[Keys.MS_DOM_SCAN] = s.customTimingsMs.domScanIntervalMs.coerceAtLeast(0L)
+      prefs[Keys.MS_DOM_CLICK] = s.customTimingsMs.domClickDelayMs.coerceAtLeast(0L)
+      prefs[Keys.MS_IG_LOAD] = s.customTimingsMs.igLoadWaitMs.coerceAtLeast(0L)
+      prefs[Keys.MS_IG_POLL] = s.customTimingsMs.igPollIntervalMs.coerceAtLeast(0L)
+      prefs[Keys.MS_IG_VERIFY] = s.customTimingsMs.igVerifyDelayMs.coerceAtLeast(0L)
+      prefs[Keys.MS_IG_TIMEOUT] = s.customTimingsMs.igTimeoutMs.coerceAtLeast(0L)
+      prefs[Keys.MS_RETURN_DELAY] = s.customTimingsMs.returnToBrowserDelayMs.coerceAtLeast(0L)
+      prefs[Keys.MS_PRE_VERIFY] = s.customTimingsMs.preVerifyDelayMs.coerceAtLeast(0L)
+      prefs[Keys.MS_REVERIFY] = s.customTimingsMs.reverifyDelayMs.coerceAtLeast(0L)
+      prefs[Keys.THEME_ID] = s.customization.themeId
+      prefs[Keys.DISPLAY_STYLE] = s.customization.displayStyle.id
+      prefs[Keys.FONT_SCALE] = s.customization.fontScale.coerceIn(0.85f, 1.25f)
+      prefs[Keys.AVATAR_EMOJI] = s.customization.avatarEmoji.ifBlank { "⚡" }
+      prefs[Keys.PROFILE_BIO] = s.customization.bio.take(160)
       prefs[Keys.HUMAN_JITTER] = s.humanJitterEnabled
       prefs[Keys.AUTO_SWITCH_NO_TASKS] = s.autoSwitchOnNoTasks
       prefs[Keys.SKIP_COMMENTS] = s.skipComments

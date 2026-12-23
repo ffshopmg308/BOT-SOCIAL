@@ -76,6 +76,10 @@ data class AutomationState(
   val tasksInCurrentCycle: Int = 0,
   val cooldownRemainingSec: Int = 0,
   val speedPercent: Int = PrTurboSpeedEngine.DEFAULT_SPEED_PERCENT,
+  val fastRecognitionEnabled: Boolean = true,
+  val useCustomTimingsMs: Boolean = false,
+  val customTimingsMs: CustomTimingsMs = CustomTimingsMs(),
+  val customization: com.example.ui.theme.CustomizationSettings = com.example.ui.theme.CustomizationSettings(),
   val humanJitterEnabled: Boolean = true,
   val autoSwitchOnNoTasks: Boolean = true,
   val skipComments: Boolean = true,
@@ -115,13 +119,30 @@ data class AutomationState(
     )
 
   val timings: PrTurboTimings
-    get() = PrTurboSpeedEngine.computeTimings(
-      speedPercent = speedPercent,
-      humanJitterEnabled = humanJitterEnabled,
-      customHourlyCap = maxTasksPerHour,
-      customIgTimeoutSec = igTimeoutSec,
-      customPreVerifyDelaySec = preVerifyDelaySec,
-    )
+    get() = if (useCustomTimingsMs) {
+      customTimingsMs.toPrTurboTimings(
+        speedPercent = speedPercent,
+        humanJitterEnabled = humanJitterEnabled,
+        maxTasksPerHour = maxTasksPerHour,
+      )
+    } else {
+      PrTurboSpeedEngine.computeTimings(
+        speedPercent = speedPercent,
+        humanJitterEnabled = humanJitterEnabled,
+        customHourlyCap = maxTasksPerHour,
+        customIgTimeoutSec = igTimeoutSec,
+        customPreVerifyDelaySec = preVerifyDelaySec,
+        fastRecognitionEnabled = fastRecognitionEnabled,
+      )
+    }
+
+  val effectivePreVerifyDelayMs: Long
+    get() = if (useCustomTimingsMs) customTimingsMs.preVerifyDelayMs.coerceAtLeast(0L)
+    else preVerifyDelaySec * 1_000L
+
+  val effectiveReverifyDelayMs: Long
+    get() = if (useCustomTimingsMs) customTimingsMs.reverifyDelayMs.coerceAtLeast(0L)
+    else reverifyDelaySec * 1_000L
 
   val formattedCooldown: String
     get() {

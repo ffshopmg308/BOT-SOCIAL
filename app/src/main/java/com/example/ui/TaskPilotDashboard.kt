@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,12 +18,19 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
@@ -51,43 +59,59 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.BrowserPane
-import com.example.ui.theme.PrAmber
-import com.example.ui.theme.PrBg
-import com.example.ui.theme.PrBorder
-import com.example.ui.theme.PrCyan
-import com.example.ui.theme.PrNavy
-import com.example.ui.theme.PrRed
-import com.example.ui.theme.PrSurface
-import com.example.ui.theme.PrTextSecondary
+import com.example.licensing.LicenseState
+import com.example.support.SupportViewModel
+import com.example.ui.theme.LocalPrTurboTheme
 
 private enum class PrTurboTab(val label: String, val icon: ImageVector) {
   NAV("Nav", Icons.Rounded.Language),
   HOME("Accueil", Icons.Rounded.Dashboard),
   SPEED("Vitesse", Icons.Rounded.Speed),
-  LOGS("Logs", Icons.Rounded.BugReport),
+  MORE("Plus", Icons.Rounded.GridView),
+}
+
+private enum class MoreSubScreen {
+  HUB,
+  CHAT,
+  THEMES,
+  SUPPORT_AI,
+  LOGS,
 }
 
 @Composable
 fun TaskPilotDashboard(
   viewModel: MainViewModel,
+  supportViewModel: SupportViewModel,
+  licenseState: LicenseState = LicenseState(),
   onRequestPipMode: () -> Unit = {},
 ) {
+  val palette = LocalPrTurboTheme.current
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var activeTab by rememberSaveable { mutableStateOf(PrTurboTab.NAV) }
+  var moreSub by rememberSaveable { mutableStateOf(MoreSubScreen.HUB) }
   var showManualDonation by rememberSaveable { mutableStateOf(false) }
   val effectiveTab = if (state.isInPipMode) PrTurboTab.NAV else activeTab
 
+  BackHandler(enabled = !state.isInPipMode && activeTab == PrTurboTab.MORE && moreSub != MoreSubScreen.HUB) {
+    moreSub = MoreSubScreen.HUB
+  }
+
   Scaffold(
-    containerColor = PrBg,
+    containerColor = palette.bg,
     contentWindowInsets = WindowInsets.safeDrawing,
     bottomBar = {
       if (!state.isInPipMode) {
         PrTurboBottomBar(
           activeTab = activeTab,
           isRunning = state.isRunning && !state.isPaused,
-          crashCount = state.crashReports.size,
-          onSelectTab = { activeTab = it },
+          moreBadgeCount = state.crashReports.size + licenseState.unreadNotifications,
+          onSelectTab = { tab ->
+            activeTab = tab
+            if (tab == PrTurboTab.MORE && moreSub != MoreSubScreen.HUB) {
+              moreSub = MoreSubScreen.HUB
+            }
+          },
           onCenterPlayPause = { viewModel.togglePause() },
         )
       }
@@ -98,7 +122,7 @@ fun TaskPilotDashboard(
         .fillMaxSize()
         .then(if (state.isInPipMode) Modifier else Modifier.padding(innerPadding)),
     ) {
-      // Keep BrowserScreen mounted at all times so both WebView sessions stay alive while switching tabs!
+      // Keep BrowserScreen mounted at all times so both WebView sessions stay alive!
       Box(
         modifier = Modifier
           .fillMaxSize()
@@ -126,6 +150,7 @@ fun TaskPilotDashboard(
       if (effectiveTab == PrTurboTab.HOME) {
         HomeDashboardCard(
           state = state,
+          licenseState = licenseState,
           onStartPause = viewModel::togglePause,
           onStop = viewModel::stopAutomation,
           onOpenBrowser = { activeTab = PrTurboTab.NAV },
@@ -139,7 +164,22 @@ fun TaskPilotDashboard(
           onOpenOverlay = viewModel::openOverlaySettings,
           onOpenBattery = viewModel::openBatterySettings,
           onOpenIgStore = viewModel::openInstagramPlayStore,
-          onOpenLogs = { activeTab = PrTurboTab.LOGS },
+          onOpenLogs = {
+            activeTab = PrTurboTab.MORE
+            moreSub = MoreSubScreen.LOGS
+          },
+          onOpenChat = {
+            activeTab = PrTurboTab.MORE
+            moreSub = MoreSubScreen.CHAT
+          },
+          onOpenThemes = {
+            activeTab = PrTurboTab.MORE
+            moreSub = MoreSubScreen.THEMES
+          },
+          onOpenSupportAi = {
+            activeTab = PrTurboTab.MORE
+            moreSub = MoreSubScreen.SUPPORT_AI
+          },
           onResetStats = {
             viewModel.resetStats()
             Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
@@ -154,6 +194,9 @@ fun TaskPilotDashboard(
         SpeedSettingsScreen(
           state = state,
           onSpeedChange = viewModel::setSpeedPercent,
+          onToggleFastRecognition = viewModel::setFastRecognitionEnabled,
+          onToggleUseCustomTimingsMs = viewModel::setUseCustomTimingsMs,
+          onUpdateCustomTimingsMs = viewModel::updateCustomTimingsMs,
           onToggleJitter = viewModel::setHumanJitterEnabled,
           onToggleAutoSwitch = viewModel::setAutoSwitchOnNoTasks,
           onToggleSkipComments = viewModel::setSkipComments,
@@ -187,27 +230,55 @@ fun TaskPilotDashboard(
         )
       }
 
-      if (effectiveTab == PrTurboTab.LOGS) {
-        LogsDiagnosticScreen(
-          state = state,
-          onCopyFullReport = {
-            val ok = viewModel.copyTextToClipboard("Diagnostic PR-Turbo", viewModel.buildFullReport())
-            Toast.makeText(context, if (ok) "Journal complet copié ✓" else "Échec copie", Toast.LENGTH_SHORT).show()
-          },
-          onShareFullReport = {
-            viewModel.shareText("Rapport PR-Turbo", viewModel.buildFullReport())
-          },
-          onCopyCrash = { report ->
-            val ok = viewModel.copyTextToClipboard("Crash PR-Turbo", viewModel.formatCrashReport(report))
-            Toast.makeText(context, if (ok) "Crash copié ✓" else "Échec copie", Toast.LENGTH_SHORT).show()
-          },
-          onShareCrash = { report ->
-            viewModel.shareText("Crash PR-Turbo (${report.source})", viewModel.formatCrashReport(report))
-          },
-          onClearLogs = viewModel::clearLogs,
-          onClearCrashes = viewModel::clearCrashReports,
-          modifier = Modifier.fillMaxSize().zIndex(2f),
-        )
+      if (effectiveTab == PrTurboTab.MORE) {
+        Box(modifier = Modifier.fillMaxSize().zIndex(2f)) {
+          when (moreSub) {
+            MoreSubScreen.HUB -> MoreHubScreen(
+              crashCount = state.crashReports.size,
+              unreadNotifications = licenseState.unreadNotifications,
+              onOpenChat = { moreSub = MoreSubScreen.CHAT },
+              onOpenThemes = { moreSub = MoreSubScreen.THEMES },
+              onOpenSupportAi = { moreSub = MoreSubScreen.SUPPORT_AI },
+              onOpenLogs = { moreSub = MoreSubScreen.LOGS },
+            )
+            MoreSubScreen.CHAT -> ChatScreen(
+              licenseState = licenseState,
+              onBack = { moreSub = MoreSubScreen.HUB },
+            )
+            MoreSubScreen.THEMES -> ProfileThemeScreen(
+              automationState = state,
+              licenseState = licenseState,
+              onUpdateCustomization = viewModel::updateCustomization,
+              onBack = { moreSub = MoreSubScreen.HUB },
+            )
+            MoreSubScreen.SUPPORT_AI -> SupportScreen(
+              supportViewModel = supportViewModel,
+              automationState = state,
+              licenseState = licenseState,
+              onBack = { moreSub = MoreSubScreen.HUB },
+            )
+            MoreSubScreen.LOGS -> LogsDiagnosticScreen(
+              state = state,
+              onCopyFullReport = {
+                val ok = viewModel.copyTextToClipboard("Diagnostic PR-Turbo", viewModel.buildFullReport())
+                Toast.makeText(context, if (ok) "Journal complet copié ✓" else "Échec copie", Toast.LENGTH_SHORT).show()
+              },
+              onShareFullReport = {
+                viewModel.shareText("Rapport PR-Turbo", viewModel.buildFullReport())
+              },
+              onCopyCrash = { report ->
+                val ok = viewModel.copyTextToClipboard("Crash PR-Turbo", viewModel.formatCrashReport(report))
+                Toast.makeText(context, if (ok) "Crash copié ✓" else "Échec copie", Toast.LENGTH_SHORT).show()
+              },
+              onShareCrash = { report ->
+                viewModel.shareText("Crash PR-Turbo (${report.source})", viewModel.formatCrashReport(report))
+              },
+              onClearLogs = viewModel::clearLogs,
+              onClearCrashes = viewModel::clearCrashReports,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+        }
       }
     }
   }
@@ -227,20 +298,134 @@ fun TaskPilotDashboard(
 }
 
 @Composable
+private fun MoreHubScreen(
+  crashCount: Int,
+  unreadNotifications: Int,
+  onOpenChat: () -> Unit,
+  onOpenThemes: () -> Unit,
+  onOpenSupportAi: () -> Unit,
+  onOpenLogs: () -> Unit,
+) {
+  val palette = LocalPrTurboTheme.current
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(palette.bg)
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 14.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text("Plus de fonctionnalités", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = palette.textPrimary)
+    Text("Communauté, personnalisation, Support IA et diagnostics", fontSize = 12.sp, color = palette.textSecondary)
+
+    HubActionTile(
+      icon = Icons.Rounded.ChatBubbleOutline,
+      title = "Chat communautaire PR-Turbo",
+      subtitle = "Global, messages privés (DM) et groupes avec ton pseudo unique",
+      accent = palette.primary,
+      badge = 0,
+      onClick = onOpenChat,
+      tag = "hub_chat_tile",
+    )
+    HubActionTile(
+      icon = Icons.Rounded.Palette,
+      title = "Profil, 38 Thèmes & Notifications",
+      subtitle = "Avatar emoji, bio synchronisée, dark modes, styles et messages admin",
+      accent = palette.amber,
+      badge = unreadNotifications,
+      onClick = onOpenThemes,
+      tag = "hub_themes_tile",
+    )
+    HubActionTile(
+      icon = Icons.Rounded.AutoAwesome,
+      title = "Support IA en direct",
+      subtitle = "Questions sur les réglages, délais ms, Éco Data et dépannage",
+      accent = palette.secondary,
+      badge = 0,
+      onClick = onOpenSupportAi,
+      tag = "hub_support_ai_tile",
+    )
+    HubActionTile(
+      icon = Icons.Rounded.BugReport,
+      title = "Logs & Crash Logger",
+      subtitle = "Journal DOM / WebView filtrable et rapports de crash complets",
+      accent = if (crashCount > 0) palette.danger else palette.secondary,
+      badge = crashCount,
+      onClick = onOpenLogs,
+      tag = "hub_logs_tile",
+    )
+  }
+}
+
+@Composable
+private fun HubActionTile(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  accent: Color,
+  badge: Int,
+  onClick: () -> Unit,
+  tag: String,
+) {
+  val palette = LocalPrTurboTheme.current
+  Surface(
+    shape = RoundedCornerShape(18.dp),
+    color = palette.surface,
+    border = BorderStroke(1.dp, palette.border),
+    modifier = Modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(18.dp))
+      .clickable { onClick() }
+      .testTag(tag),
+  ) {
+    Row(
+      modifier = Modifier.padding(16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        modifier = Modifier.size(44.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+        Text(subtitle, fontSize = 11.sp, color = palette.textSecondary)
+      }
+      if (badge > 0) {
+        Surface(shape = CircleShape, color = palette.danger) {
+          Text(
+            badge.coerceAtMost(99).toString(),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+          )
+        }
+      }
+      Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = palette.textSecondary)
+    }
+  }
+}
+
+@Composable
 private fun PrTurboBottomBar(
   activeTab: PrTurboTab,
   isRunning: Boolean,
-  crashCount: Int,
+  moreBadgeCount: Int,
   onSelectTab: (PrTurboTab) -> Unit,
   onCenterPlayPause: () -> Unit,
 ) {
+  val palette = LocalPrTurboTheme.current
   Box(
     modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
     contentAlignment = Alignment.BottomCenter,
   ) {
     Surface(
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       shadowElevation = 8.dp,
       modifier = Modifier.fillMaxWidth().height(64.dp),
     ) {
@@ -253,14 +438,14 @@ private fun PrTurboBottomBar(
         BottomTabButton(PrTurboTab.HOME, activeTab == PrTurboTab.HOME, 0, { onSelectTab(PrTurboTab.HOME) }, Modifier.weight(1f))
         Box(modifier = Modifier.weight(0.9f))
         BottomTabButton(PrTurboTab.SPEED, activeTab == PrTurboTab.SPEED, 0, { onSelectTab(PrTurboTab.SPEED) }, Modifier.weight(1f))
-        BottomTabButton(PrTurboTab.LOGS, activeTab == PrTurboTab.LOGS, crashCount, { onSelectTab(PrTurboTab.LOGS) }, Modifier.weight(1f))
+        BottomTabButton(PrTurboTab.MORE, activeTab == PrTurboTab.MORE, moreBadgeCount, { onSelectTab(PrTurboTab.MORE) }, Modifier.weight(1f))
       }
     }
 
     FloatingActionButton(
       onClick = onCenterPlayPause,
-      containerColor = if (isRunning) PrAmber else PrCyan,
-      contentColor = Color.White,
+      containerColor = if (isRunning) palette.amber else palette.primary,
+      contentColor = if (isRunning) Color.White else palette.onPrimary,
       shape = CircleShape,
       modifier = Modifier
         .offset(y = (-18).dp)
@@ -285,6 +470,7 @@ private fun BottomTabButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val palette = LocalPrTurboTheme.current
   Column(
     modifier = modifier
       .minimumInteractiveComponentSize()
@@ -299,13 +485,13 @@ private fun BottomTabButton(
       Icon(
         imageVector = tab.icon,
         contentDescription = tab.label,
-        tint = if (selected) PrCyan else PrTextSecondary,
+        tint = if (selected) palette.primary else palette.textSecondary,
         modifier = Modifier.size(22.dp),
       )
       if (badgeCount > 0) {
         Surface(
           shape = CircleShape,
-          color = PrRed,
+          color = palette.danger,
           modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp),
         ) {
           Text(
@@ -322,7 +508,7 @@ private fun BottomTabButton(
       text = tab.label,
       fontSize = 10.sp,
       fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-      color = if (selected) PrNavy else PrTextSecondary,
+      color = if (selected) palette.textPrimary else palette.textSecondary,
     )
   }
 }

@@ -3,6 +3,42 @@ package com.example.automation
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
+/**
+ * Réglages manuels exacts en millisecondes (0 ms -> +∞, aucune limite arbitraire haute).
+ */
+data class CustomTimingsMs(
+  val domScanIntervalMs: Long = 350L,
+  val domClickDelayMs: Long = 180L,
+  val igLoadWaitMs: Long = 900L,
+  val igPollIntervalMs: Long = 220L,
+  val igVerifyDelayMs: Long = 650L,
+  val igTimeoutMs: Long = 15_000L,
+  val returnToBrowserDelayMs: Long = 1_200L,
+  val preVerifyDelayMs: Long = 1_500L,
+  val reverifyDelayMs: Long = 4_000L,
+) {
+  fun toPrTurboTimings(
+    speedPercent: Int,
+    humanJitterEnabled: Boolean,
+    maxTasksPerHour: Int,
+  ): PrTurboTimings = PrTurboTimings(
+    speedPercent = speedPercent,
+    modeLabel = "Manuel ms",
+    domScanIntervalMs = domScanIntervalMs.coerceAtLeast(0L),
+    domClickDelayMs = domClickDelayMs.coerceAtLeast(0L),
+    igLoadWaitMs = igLoadWaitMs.coerceAtLeast(0L),
+    igPollIntervalMs = igPollIntervalMs.coerceAtLeast(0L),
+    igVerifyDelayMs = igVerifyDelayMs.coerceAtLeast(0L),
+    igTimeoutMs = igTimeoutMs.coerceAtLeast(0L),
+    returnToBrowserDelayMs = returnToBrowserDelayMs.coerceAtLeast(0L),
+    jitterPercent = if (humanJitterEnabled) 5 else 0,
+    maxTasksPerHour = maxTasksPerHour.coerceIn(
+      PrTurboSpeedEngine.MIN_HOURLY_CAP,
+      PrTurboSpeedEngine.MAX_HOURLY_CAP,
+    ),
+  )
+}
+
 data class PrTurboTimings(
   val speedPercent: Int,
   val modeLabel: String,
@@ -15,11 +51,26 @@ data class PrTurboTimings(
   val returnToBrowserDelayMs: Long,
   val jitterPercent: Int,
   val maxTasksPerHour: Int,
-)
+) {
+  fun toCustomTimings(
+    preVerifyDelayMs: Long = returnToBrowserDelayMs,
+    reverifyDelayMs: Long = 4_000L,
+  ): CustomTimingsMs = CustomTimingsMs(
+    domScanIntervalMs = domScanIntervalMs,
+    domClickDelayMs = domClickDelayMs,
+    igLoadWaitMs = igLoadWaitMs,
+    igPollIntervalMs = igPollIntervalMs,
+    igVerifyDelayMs = igVerifyDelayMs,
+    igTimeoutMs = igTimeoutMs,
+    returnToBrowserDelayMs = returnToBrowserDelayMs,
+    preVerifyDelayMs = preVerifyDelayMs.coerceAtLeast(0L),
+    reverifyDelayMs = reverifyDelayMs.coerceAtLeast(0L),
+  )
+}
 
 /**
- * Pure-Kotlin speed curve scaling PR-Turbo smoothly from 5% (Ultra-doux) to 300% (Hyper x3).
- * Calibrated to stay calm enough for Instagram Web mutations and avoid PR Social "un peu trop vite".
+ * Pure-Kotlin speed curve scaling PR-Turbo smoothly from 5% (Ultra-doux) to 300% (Hyper x3),
+ * plus optional manual millisecond overrides (0 -> +∞) and turbo recognition boost.
  */
 object PrTurboSpeedEngine {
   const val MIN_SPEED_PERCENT = 5
@@ -56,6 +107,7 @@ object PrTurboSpeedEngine {
     customHourlyCap: Int = DEFAULT_HOURLY_CAP,
     customIgTimeoutSec: Int? = null,
     customPreVerifyDelaySec: Int? = null,
+    fastRecognitionEnabled: Boolean = false,
   ): PrTurboTimings {
     val p = speedPercent.coerceIn(MIN_SPEED_PERCENT, MAX_SPEED_PERCENT)
     val t = ((p - MIN_SPEED_PERCENT).toFloat() / (MAX_SPEED_PERCENT - MIN_SPEED_PERCENT).toFloat()).coerceIn(0f, 1f)
@@ -86,19 +138,36 @@ object PrTurboSpeedEngine {
         lerp(4_500L, 1_500L, t).coerceAtLeast(1_200L)
       }
 
+    // Reconnaissance accélérée : raccourcit les intervalles de scan/poll tout en conservant la vérification stricte.
+    val scanBoost = if (fastRecognitionEnabled) 0.58 else 1.0
+    val pollBoost = if (fastRecognitionEnabled) 0.55 else 1.0
+
+    val domScanMs = (lerp(2_400L, 180L, t) * scanBoost).roundToLong().coerceAtLeast(if (fastRecognitionEnabled) 85L else 160L)
+    val domClickMs = (lerp(1_300L, 110L, t) * scanBoost).roundToLong().coerceAtLeast(if (fastRecognitionEnabled) 55L else 100L)
+    val igLoadMs = (lerp(3_600L, 650L, t) * if (fastRecognitionEnabled) 0.72 else 1.0).roundToLong().coerceAtLeast(if (fastRecognitionEnabled) 320L else 600L)
+    val igPollMs = (lerp(1_250L, 260L, t) * pollBoost).roundToLong().coerceAtLeast(if (fastRecognitionEnabled) 110L else 240L)
+    val igVerifyMs = (lerp(2_200L, 550L, t) * if (fastRecognitionEnabled) 0.70 else 1.0).roundToLong().coerceAtLeast(if (fastRecognitionEnabled) 280L else 500L)
+
     return PrTurboTimings(
       speedPercent = p,
-      modeLabel = modeLabel,
-      domScanIntervalMs = lerp(2_400L, 180L, t).coerceAtLeast(160L),
-      domClickDelayMs = lerp(1_300L, 110L, t).coerceAtLeast(100L),
-      igLoadWaitMs = lerp(3_600L, 650L, t).coerceAtLeast(600L),
-      igPollIntervalMs = lerp(1_250L, 260L, t).coerceAtLeast(240L),
-      igVerifyDelayMs = lerp(2_200L, 550L, t).coerceAtLeast(500L),
+      modeLabel = if (fastRecognitionEnabled) "$modeLabel ⚡" else modeLabel,
+      domScanIntervalMs = domScanMs,
+      domClickDelayMs = domClickMs,
+      igLoadWaitMs = igLoadMs,
+      igPollIntervalMs = igPollMs,
+      igVerifyDelayMs = igVerifyMs,
       igTimeoutMs = igTimeoutMs,
       returnToBrowserDelayMs = returnDelayMs,
       jitterPercent = jitterPct,
       maxTasksPerHour = customHourlyCap.coerceIn(MIN_HOURLY_CAP, MAX_HOURLY_CAP),
     )
+  }
+
+  fun parseNonNegativeMsOrNull(raw: String): Long? {
+    val clean = raw.trim().replace(" ", "")
+    if (clean.isEmpty()) return null
+    val value = clean.toLongOrNull() ?: return null
+    return if (value >= 0L) value else null
   }
 
   fun applyJitter(baseMs: Long, jitterPercent: Int, random: Random = Random.Default): Long {

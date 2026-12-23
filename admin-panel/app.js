@@ -1,498 +1,520 @@
+/* PR-Turbo Admin V2 — Zéro innerHTML, session en mémoire uniquement, CSV protégé. */
 (function () {
   "use strict";
 
-  const cfg = window.PRTURBO_CONFIG || {};
-  const SUPABASE_URL = String(cfg.SUPABASE_URL || "").trim().replace(/\/+$/, "");
-  const SUPABASE_ANON_KEY = String(cfg.SUPABASE_ANON_KEY || "").trim();
-  const BATCH_SIZE = 2000;
+  const cfg = window.PRTURBO_ADMIN_CONFIG || window.SUPABASE_CONFIG || {};
+  const SUPABASE_URL = String(cfg.SUPABASE_URL || cfg.supabaseUrl || "").trim().replace(/\/+$/, "");
+  const SUPABASE_ANON_KEY = String(cfg.SUPABASE_ANON_KEY || cfg.supabaseAnonKey || "").trim();
 
-  // Session token lives strictly in memory (never stored in localStorage/sessionStorage).
   let sessionToken = "";
-  let cachedBots = [];
-  let lastGeneratedCodes = [];
-  let refreshTimer = null;
+  let allBots = [];
+  let allCodes = [];
+  let selectedBotIds = new Set();
+  let banTargetIds = [];
+  let deleteTargetBot = null;
+  let profileTargetBot = null;
 
   const $ = (id) => document.getElementById(id);
 
-  function isConfigured() {
-    return (
-      SUPABASE_URL.startsWith("https://") &&
-      !SUPABASE_URL.includes("TON-PROJET") &&
-      SUPABASE_ANON_KEY.length > 20 &&
-      !SUPABASE_ANON_KEY.includes("TA_CLE_ANON")
-    );
-  }
-
-  function showToast(message) {
+  function showToast(msg) {
     const el = $("toast");
-    el.textContent = String(message || "");
-    el.classList.remove("hidden");
-    window.clearTimeout(showToast._t);
-    showToast._t = window.setTimeout(() => el.classList.add("hidden"), 3200);
+    el.textContent = String(msg);
+    el.hidden = false;
+    window.clearTimeout(el._timer);
+    el._timer = window.setTimeout(() => { el.hidden = true; }, 3200);
   }
 
-  async function callRpc(name, payload) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(name)}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-      },
-      body: JSON.stringify(payload || {}),
-    });
-    const text = await res.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch (_) {
-      data = null;
-    }
-    if (!res.ok) {
-      const msg = (data && (data.message || data.hint)) || `Erreur HTTP ${res.status}`;
-      throw new Error(msg);
-    }
-    return data;
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
   }
 
-  function setLoggedOut(message) {
-    sessionToken = "";
-    cachedBots = [];
-    if (refreshTimer) {
-      window.clearInterval(refreshTimer);
-      refreshTimer = null;
-    }
-    $("dashboard-view").classList.add("hidden");
-    $("login-view").classList.remove("hidden");
-    if (message) {
-      $("login-error").textContent = message;
-      $("login-error").classList.remove("hidden");
-    }
+  function makeEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  function maskCode(code) {
+    const c = String(code || "").toUpperCase();
+    if (c.length !== 12) return c;
+    return c.slice(0, 4) + "-****-" + c.slice(8);
   }
 
   function formatDate(iso) {
     if (!iso) return "—";
-    try {
-      return new Date(iso).toLocaleString("fr-FR", {
-        dateStyle: "short",
-        timeStyle: "short",
-      });
-    } catch (_) {
-      return String(iso);
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString("fr-FR");
+  }
+
+  function sanitizeCsvCell(value) {
+    let s = String(value === null || value === undefined ? "" : value);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+
+  async function rpc(name, body) {
+    if (!SUPABASE_URL.startsWith("https://") || SUPABASE_ANON_KEY.length < 20) {
+      return { ok: false, message: "config.js incomplet (SUPABASE_URL HTTPS / SUPABASE_ANON_KEY)." };
+    }
+    const res = await fetch(SUPABASE_URL + "/rest/v1/rpc/" + name, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: "Bearer " + SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify(body || {}),
+    });
+    const text = await res.text();
+    let json;
+    try { json = JSON.parse(text); } catch { return { ok: false, message: "Réponse serveur illisible." }; }
+    if (!res.ok) return { ok: false, message: json.message || "Erreur HTTP " + res.status };
+    if (json && json.code === "SESSION_EXPIRED") {
+      sessionToken = "";
+      $("appView").hidden = true;
+      $("loginView").hidden = false;
+    }
+    return json;
+  }
+
+  function renderStats(stats, maint) {
+    const grid = $("statsGrid");
+    clearNode(grid);
+    const entries = [
+      ["Bots totaux", stats.total_bots || 0],
+      ["En ligne", stats.online_bots || 0],
+      ["Actifs", stats.active_bots || 0],
+      ["Désactivés", stats.disabled_bots || 0],
+      ["Bannis", stats.banned_bots || 0],
+      ["Tâches totales", stats.total_tasks || 0],
+      ["Gains ($)", Number(stats.total_earnings_usd || 0).toFixed(2)],
+      ["Codes dispo", stats.available_codes || 0],
+      ["Codes utilisés", stats.used_codes || 0],
+    ];
+    entries.forEach(([label, val]) => {
+      const card = makeEl("div", "stat-card");
+      card.appendChild(makeEl("div", "stat-label", label));
+      card.appendChild(makeEl("div", "stat-value", val));
+      grid.appendChild(card);
+    });
+
+    const isOn = Boolean(maint && maint.enabled);
+    $("maintBadge").hidden = !isOn;
+    $("maintStatusText").textContent = isOn
+      ? "Maintenance ACTIVE (" + (stats.maintenance_affected || 0) + " bot(s) suspendus pour maintenance)"
+      : "Maintenance inactive.";
+    if (maint && maint.message && !$("maintMessageInput").value) {
+      $("maintMessageInput").value = maint.message;
     }
   }
 
-  function formatUsd(val) {
-    const n = Number(val || 0);
-    return `$${isFinite(n) ? n.toFixed(4) : "0.0000"}`;
+  function botStatusInfo(b) {
+    if (b.is_banned) return ["BANNI", "badge badge-danger", "banned"];
+    if (!b.is_active) return ["DÉSACTIVÉ", "badge badge-warn", "disabled"];
+    if (b.is_online) return ["EN TRAVAIL", "badge badge-ok", "online"];
+    return ["ACTIF (Hors ligne)", "badge badge-info", "active_offline"];
   }
 
-  function maskCode(code) {
-    const c = String(code || "");
-    if (c.length !== 12) return c;
-    return `${c.slice(0, 4)}-****-${c.slice(8)}`;
+  function populateVersions() {
+    const sel = $("botVersionFilter");
+    const current = sel.value || "all";
+    clearNode(sel);
+    sel.appendChild(makeEl("option", "", "Toutes versions")).value = "all";
+    const versions = Array.from(new Set(allBots.map((b) => b.app_version).filter(Boolean))).sort();
+    versions.forEach((v) => {
+      const opt = makeEl("option", "", v);
+      opt.value = v;
+      sel.appendChild(opt);
+    });
+    sel.value = versions.includes(current) ? current : "all";
   }
 
-  function clearNode(node) {
-    while (node.firstChild) {
-      node.removeChild(node.firstChild);
-    }
-  }
+  function getFilteredBots() {
+    const q = $("botSearchInput").value.trim().toLowerCase();
+    const st = $("botStatusFilter").value;
+    const ver = $("botVersionFilter").value;
+    const sort = $("botSort").value;
 
-  function makeCell(text, className) {
-    const td = document.createElement("td");
-    td.textContent = String(text ?? "—");
-    if (className) td.className = className;
-    return td;
+    let rows = allBots.filter((b) => {
+      const [, , key] = botStatusInfo(b);
+      if (st !== "all" && key !== st) return false;
+      if (ver !== "all" && b.app_version !== ver) return false;
+      if (q) {
+        const hay = [b.pseudo, b.activation_code, b.admin_note, b.device_id, b.app_version, b.bio].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    rows.sort((a, b) => {
+      if (sort === "tasks") return (b.total_tasks || 0) - (a.total_tasks || 0);
+      if (sort === "earnings") return Number(b.earnings_usd || 0) - Number(a.earnings_usd || 0);
+      if (sort === "pseudo") return String(a.pseudo || "").localeCompare(String(b.pseudo || ""));
+      return new Date(b.last_seen_at || 0).getTime() - new Date(a.last_seen_at || 0).getTime();
+    });
+    return rows;
   }
 
   function renderBots() {
-    const tbody = $("bots-tbody");
+    const tbody = $("botsTableBody");
     clearNode(tbody);
-    const q = String($("bot-search").value || "").trim().toLowerCase();
-    const list = cachedBots.filter((b) => {
-      if (!q) return true;
-      return String(b.pseudo || "").toLowerCase().includes(q) || String(b.activation_code || "").toLowerCase().includes(q);
-    });
+    const rows = getFilteredBots();
+    $("selectedCountLabel").textContent = selectedBotIds.size + " sélectionné(s)";
 
-    if (list.length === 0) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.colSpan = 10;
-      td.className = "muted";
-      td.textContent = "Aucun bot trouvé.";
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-      return;
-    }
+    rows.forEach((b) => {
+      const tr = makeEl("tr", "clickable-row");
+      const tdCheck = makeEl("td");
+      const cb = makeEl("input");
+      cb.type = "checkbox";
+      cb.checked = selectedBotIds.has(b.id);
+      cb.addEventListener("click", (e) => e.stopPropagation());
+      cb.addEventListener("change", () => {
+        if (cb.checked) selectedBotIds.add(b.id); else selectedBotIds.delete(b.id);
+        $("selectedCountLabel").textContent = selectedBotIds.size + " sélectionné(s)";
+      });
+      tdCheck.appendChild(cb);
+      tr.appendChild(tdCheck);
 
-    list.forEach((bot) => {
-      const tr = document.createElement("tr");
+      tr.appendChild(makeEl("td", "", (b.avatar_emoji || "⚡") + " " + b.pseudo));
+      const tdSt = makeEl("td");
+      const [label, cls] = botStatusInfo(b);
+      tdSt.appendChild(makeEl("span", cls, label));
+      tr.appendChild(tdSt);
+      tr.appendChild(makeEl("td", "", maskCode(b.activation_code)));
+      tr.appendChild(makeEl("td", "", b.total_tasks || 0));
+      tr.appendChild(makeEl("td", "", "$" + Number(b.earnings_usd || 0).toFixed(2)));
+      tr.appendChild(makeEl("td", "", b.app_version || "—"));
 
-      const statusTd = document.createElement("td");
-      const pill = document.createElement("span");
-      if (!bot.is_active) {
-        pill.className = "status-pill pill-disabled";
-        pill.textContent = "Désactivé";
-      } else if (bot.is_online) {
-        pill.className = "status-pill pill-online";
-        pill.textContent = "En ligne";
+      const tdAct = makeEl("td");
+      const wrap = makeEl("div", "row-actions");
+
+      const btnToggle = makeEl("button", "btn btn-sm " + (b.is_active ? "btn-warn" : "btn-ok"), b.is_active ? "Off" : "On");
+      btnToggle.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const r = await rpc("admin_toggle_bot", { p_session_token: sessionToken, p_bot_id: b.id, p_is_active: !b.is_active });
+        showToast(r.ok ? "Bot mis à jour." : r.message);
+        await loadDashboard();
+      });
+      wrap.appendChild(btnToggle);
+
+      if (b.is_banned) {
+        const btnUnban = makeEl("button", "btn btn-sm btn-ok", "Débannir");
+        btnUnban.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const r = await rpc("admin_unban_bot", { p_session_token: sessionToken, p_bot_id: b.id });
+          showToast(r.ok ? "Bot débanni." : r.message);
+          await loadDashboard();
+        });
+        wrap.appendChild(btnUnban);
       } else {
-        pill.className = "status-pill pill-active";
-        pill.textContent = "Actif";
+        const btnBan = makeEl("button", "btn btn-sm btn-danger", "Ban");
+        btnBan.addEventListener("click", (e) => {
+          e.stopPropagation();
+          banTargetIds = [b.id];
+          $("banModal").hidden = false;
+        });
+        wrap.appendChild(btnBan);
       }
-      statusTd.appendChild(pill);
-      tr.appendChild(statusTd);
 
-      tr.appendChild(makeCell(bot.pseudo));
-      tr.appendChild(makeCell(maskCode(bot.activation_code), "mono"));
-      tr.appendChild(makeCell(bot.follows_done || 0));
-      tr.appendChild(makeCell(bot.likes_done || 0));
-      tr.appendChild(makeCell(bot.total_tasks || 0));
-      tr.appendChild(makeCell(formatUsd(bot.earnings_usd), "text-emerald"));
-      tr.appendChild(makeCell(bot.app_version || "—"));
-      tr.appendChild(makeCell(formatDate(bot.last_seen_at), "muted"));
+      const btnDel = makeEl("button", "btn btn-sm", "Suppr");
+      btnDel.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deleteTargetBot = b;
+        $("deleteTargetText").textContent = "Supprimer définitivement le bot « " + b.pseudo + " » ?";
+        $("deleteReleaseCode").checked = false;
+        $("deleteModal").hidden = false;
+      });
+      wrap.appendChild(btnDel);
 
-      const actionTd = document.createElement("td");
-      const toggleBtn = document.createElement("button");
-      toggleBtn.type = "button";
-      toggleBtn.className = bot.is_active ? "btn btn-sm btn-danger" : "btn btn-sm btn-success";
-      toggleBtn.textContent = bot.is_active ? "Désactiver" : "Réactiver";
-      toggleBtn.addEventListener("click", () => handleToggleBot(bot.id, !bot.is_active, bot.pseudo));
-      actionTd.appendChild(toggleBtn);
-      tr.appendChild(actionTd);
+      tdAct.appendChild(wrap);
+      tr.appendChild(tdAct);
 
+      tr.addEventListener("click", () => openProfileModal(b));
       tbody.appendChild(tr);
     });
   }
 
-  function renderCodes(codes) {
-    const tbody = $("codes-tbody");
+  function openProfileModal(b) {
+    profileTargetBot = b;
+    $("modalTitle").textContent = (b.avatar_emoji || "⚡") + " " + b.pseudo;
+    const d = $("modalDetails");
+    clearNode(d);
+    const items = [
+      ["Code", maskCode(b.activation_code)],
+      ["Appareil (SHA-256)", b.device_id || "—"],
+      ["Bio", b.bio || "—"],
+      ["Thème / Style", (b.theme_id || "—") + " / " + (b.display_style || "—")],
+      ["Abonnements / Likes", (b.follows_done || 0) + " / " + (b.likes_done || 0)],
+      ["Dernière activité", formatDate(b.last_seen_at)],
+      ["Ban", b.is_banned ? "Jusqu'au " + formatDate(b.banned_until) + " (" + (b.ban_reason || "") + ")" : "Non"],
+      ["Version", b.app_version || "—"],
+    ];
+    items.forEach(([k, v]) => {
+      const box = makeEl("div", "detail-box");
+      box.appendChild(makeEl("div", "stat-label", k));
+      box.appendChild(makeEl("div", "", v));
+      d.appendChild(box);
+    });
+    $("modalNoteInput").value = b.admin_note || "";
+    $("profileModal").hidden = false;
+  }
+
+  function renderCodes() {
+    const tbody = $("codesTableBody");
     clearNode(tbody);
-    const list = Array.isArray(codes) ? codes : [];
-    if (list.length === 0) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.colSpan = 6;
-      td.className = "muted";
-      td.textContent = "Aucun code correspondant.";
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-      return;
-    }
-
-    list.forEach((row) => {
-      const tr = document.createElement("tr");
-      tr.appendChild(makeCell(row.code, "mono"));
-
-      const stateTd = document.createElement("td");
-      const pill = document.createElement("span");
-      pill.className = row.used ? "status-pill pill-used" : "status-pill pill-available";
-      pill.textContent = row.used ? "Utilisé" : "Disponible";
-      stateTd.appendChild(pill);
-      tr.appendChild(stateTd);
-
-      tr.appendChild(makeCell(row.is_custom ? "Personnalisé" : "Auto"));
-      tr.appendChild(makeCell(row.used_by_pseudo || "—"));
-      tr.appendChild(makeCell(formatDate(row.created_at), "muted"));
-
-      const actTd = document.createElement("td");
-      const group = document.createElement("div");
-      group.className = "btn-group";
-
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "btn btn-sm btn-secondary";
-      copyBtn.textContent = "Copier";
-      copyBtn.addEventListener("click", () => copyText(row.code, "Code copié !"));
-      group.appendChild(copyBtn);
-
-      if (!row.used) {
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-sm btn-danger";
-        delBtn.textContent = "Suppr.";
-        delBtn.addEventListener("click", () => handleDeleteCode(row.code));
-        group.appendChild(delBtn);
+    allCodes.forEach((c) => {
+      const tr = makeEl("tr");
+      tr.appendChild(makeEl("td", "", c.code));
+      const tdState = makeEl("td");
+      tdState.appendChild(makeEl("span", c.used ? "badge badge-warn" : "badge badge-ok", c.used ? "UTILISÉ" : "DISPO"));
+      tr.appendChild(tdState);
+      tr.appendChild(makeEl("td", "", c.is_custom ? "Perso" : "Auto"));
+      tr.appendChild(makeEl("td", "", c.used_by_pseudo || "—"));
+      const tdAct = makeEl("td");
+      const btnCopy = makeEl("button", "btn btn-sm", "Copier");
+      btnCopy.addEventListener("click", () => {
+        navigator.clipboard?.writeText(c.code);
+        showToast("Code copié.");
+      });
+      tdAct.appendChild(btnCopy);
+      if (!c.used) {
+        const btnDel = makeEl("button", "btn btn-sm btn-danger", "Suppr");
+        btnDel.style.marginLeft = "6px";
+        btnDel.addEventListener("click", async () => {
+          const r = await rpc("admin_delete_unused_code", { p_session_token: sessionToken, p_code: c.code });
+          showToast(r.ok ? "Code supprimé." : r.message);
+          await loadDashboard();
+        });
+        tdAct.appendChild(btnDel);
       }
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    });
+  }
 
-      actTd.appendChild(group);
-      tr.appendChild(actTd);
+  function renderAudit(logs) {
+    const tbody = $("auditTableBody");
+    clearNode(tbody);
+    (logs || []).forEach((l) => {
+      const tr = makeEl("tr");
+      tr.appendChild(makeEl("td", "", formatDate(l.created_at)));
+      tr.appendChild(makeEl("td", "", l.event_type));
+      tr.appendChild(makeEl("td", "", l.actor));
+      tr.appendChild(makeEl("td", "", l.detail));
       tbody.appendChild(tr);
     });
   }
 
   async function loadDashboard() {
-    if (!sessionToken) return;
-    try {
-      const data = await callRpc("admin_get_dashboard", {
-        p_session_token: sessionToken,
-        p_code_filter: $("code-filter").value || "all",
-        p_code_search: $("code-search").value || "",
-        p_code_limit: 500,
-      });
-      if (!data || !data.ok) {
-        if (data && data.code === "SESSION_EXPIRED") {
-          setLoggedOut(data.message || "Session expirée.");
-          return;
-        }
-        showToast((data && data.message) || "Impossible de charger les données.");
-        return;
-      }
-
-      const s = data.stats || {};
-      $("stat-total-bots").textContent = String(s.total_bots || 0);
-      $("stat-online-bots").textContent = `${s.online_bots || 0} en ligne`;
-      $("stat-active-bots").textContent = String(s.active_bots || 0);
-      $("stat-disabled-bots").textContent = `${s.disabled_bots || 0} désactivés`;
-      $("stat-total-tasks").textContent = String(s.total_tasks || 0);
-      $("stat-total-earnings").textContent = formatUsd(s.total_earnings_usd || 0);
-      $("stat-available-codes").textContent = String(s.available_codes || 0);
-      $("stat-used-codes").textContent = `${s.used_codes || 0} utilisés / ${s.total_codes || 0} total`;
-
-      cachedBots = Array.isArray(data.bots) ? data.bots : [];
-      renderBots();
-      renderCodes(data.codes);
-    } catch (err) {
-      showToast(err.message || "Erreur réseau.");
+    const r = await rpc("admin_get_dashboard", {
+      p_session_token: sessionToken,
+      p_code_filter: $("codeFilterSelect").value,
+      p_code_search: $("codeSearchInput").value.trim(),
+      p_code_limit: 1000,
+    });
+    if (!r.ok) {
+      showToast(r.message || "Erreur chargement.");
+      return;
     }
+    allBots = r.bots || [];
+    allCodes = r.codes || [];
+    renderStats(r.stats || {}, r.maintenance || {});
+    populateVersions();
+    renderBots();
+    renderCodes();
+    renderAudit(r.audit_logs || []);
   }
 
-  async function handleToggleBot(botId, nextActive, pseudo) {
-    try {
-      const data = await callRpc("admin_toggle_bot", {
-        p_session_token: sessionToken,
-        p_bot_id: botId,
-        p_is_active: nextActive,
-      });
-      if (!data || !data.ok) {
-        if (data && data.code === "SESSION_EXPIRED") setLoggedOut(data.message);
-        else showToast((data && data.message) || "Erreur modification bot.");
-        return;
-      }
-      showToast(nextActive ? `${pseudo} réactivé` : `${pseudo} désactivé à distance`);
-      await loadDashboard();
-    } catch (err) {
-      showToast(err.message || "Erreur réseau.");
+  async function bulkAction(action, extra) {
+    const ids = action.endsWith("_selected") ? Array.from(selectedBotIds) : [];
+    if (action.endsWith("_selected") && ids.length === 0) {
+      showToast("Sélectionne au moins un bot.");
+      return;
     }
+    const r = await rpc("admin_bulk_action_bots", Object.assign({
+      p_session_token: sessionToken,
+      p_action: action,
+      p_bot_ids: ids,
+    }, extra || {}));
+    showToast(r.ok ? (r.affected + " bot(s) mis à jour.") : r.message);
+    await loadDashboard();
   }
 
-  async function handleDeleteCode(code) {
-    if (!window.confirm(`Supprimer le code inutilisé ${code} ?`)) return;
-    try {
-      const data = await callRpc("admin_delete_unused_code", {
-        p_session_token: sessionToken,
-        p_code: code,
-      });
-      if (!data || !data.ok) {
-        if (data && data.code === "SESSION_EXPIRED") setLoggedOut(data.message);
-        else showToast((data && data.message) || "Suppression impossible.");
-        return;
-      }
-      showToast(`Code ${code} supprimé.`);
-      await loadDashboard();
-    } catch (err) {
-      showToast(err.message || "Erreur réseau.");
+  // Event bindings
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("loginError").hidden = true;
+    const r = await rpc("admin_login", {
+      p_username: $("usernameInput").value.trim(),
+      p_password: $("passwordInput").value,
+    });
+    if (!r.ok) {
+      $("loginError").textContent = r.message || "Connexion refusée.";
+      $("loginError").hidden = false;
+      return;
     }
-  }
+    sessionToken = r.session_token;
+    $("passwordInput").value = "";
+    $("loginView").hidden = true;
+    $("appView").hidden = false;
+    await loadDashboard();
+  });
 
-  async function copyText(text, successMsg) {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(successMsg || "Copié !");
-    } catch (_) {
-      showToast("Copie manuelle requise.");
+  $("btnLogout").addEventListener("click", async () => {
+    await rpc("admin_logout", { p_session_token: sessionToken });
+    sessionToken = "";
+    $("appView").hidden = true;
+    $("loginView").hidden = false;
+  });
+
+  $("btnRefresh").addEventListener("click", loadDashboard);
+  $("botSearchInput").addEventListener("input", renderBots);
+  $("botStatusFilter").addEventListener("change", renderBots);
+  $("botVersionFilter").addEventListener("change", renderBots);
+  $("botSort").addEventListener("change", renderBots);
+  $("codeSearchInput").addEventListener("input", loadDashboard);
+  $("codeFilterSelect").addEventListener("change", loadDashboard);
+
+  $("selectAllBots").addEventListener("change", (e) => {
+    const visible = getFilteredBots();
+    if (e.target.checked) visible.forEach((b) => selectedBotIds.add(b.id));
+    else selectedBotIds.clear();
+    renderBots();
+  });
+
+  $("btnDisableAll").addEventListener("click", () => bulkAction("disable_all"));
+  $("btnEnableAll").addEventListener("click", () => bulkAction("enable_all"));
+  $("btnUnbanAll").addEventListener("click", () => bulkAction("unban_all"));
+  $("btnBulkDisable").addEventListener("click", () => bulkAction("disable_selected"));
+  $("btnBulkEnable").addEventListener("click", () => bulkAction("enable_selected"));
+  $("btnBulkUnban").addEventListener("click", () => bulkAction("unban_selected"));
+  $("btnBulkBan").addEventListener("click", () => {
+    if (selectedBotIds.size === 0) { showToast("Sélectionne au moins un bot."); return; }
+    banTargetIds = Array.from(selectedBotIds);
+    $("banModal").hidden = false;
+  });
+
+  $("btnMaintOn").addEventListener("click", async () => {
+    const r = await rpc("admin_set_maintenance_mode", {
+      p_session_token: sessionToken,
+      p_enabled: true,
+      p_message: $("maintMessageInput").value.trim(),
+    });
+    showToast(r.ok ? "Maintenance activée (" + r.affected + " bot(s) en pause)." : r.message);
+    await loadDashboard();
+  });
+  $("btnMaintOff").addEventListener("click", async () => {
+    const r = await rpc("admin_set_maintenance_mode", {
+      p_session_token: sessionToken,
+      p_enabled: false,
+      p_message: "",
+    });
+    showToast(r.ok ? "Maintenance terminée (" + r.affected + " bot(s) réactivés)." : r.message);
+    await loadDashboard();
+  });
+
+  $("btnSendNotif").addEventListener("click", async () => {
+    const scope = $("notifScope").value;
+    const ids = scope === "selected" ? Array.from(selectedBotIds) : [];
+    if (scope === "selected" && ids.length === 0) { showToast("Sélectionne au moins un bot cible."); return; }
+    const r = await rpc("admin_send_notification", {
+      p_session_token: sessionToken,
+      p_title: $("notifTitleInput").value.trim(),
+      p_body: $("notifBodyInput").value.trim(),
+      p_severity: $("notifSeverity").value,
+      p_target_scope: scope,
+      p_target_bot_ids: ids,
+    });
+    if (r.ok) {
+      $("notifTitleInput").value = "";
+      $("notifBodyInput").value = "";
+      showToast("Notification envoyée.");
+    } else {
+      showToast(r.message);
     }
-  }
+  });
 
-  function downloadFile(filename, content, mime) {
-    const blob = new Blob([content], { type: mime });
+  $("btnGenerateCodes").addEventListener("click", async () => {
+    let remaining = Math.max(1, parseInt($("genCountInput").value, 10) || 0);
+    let total = 0;
+    while (remaining > 0) {
+      const batch = Math.min(remaining, 2000);
+      const r = await rpc("admin_generate_codes", { p_session_token: sessionToken, p_count: batch });
+      if (!r.ok) { showToast(r.message); break; }
+      total += r.generated_count || 0;
+      remaining -= batch;
+    }
+    showToast(total + " codes générés.");
+    await loadDashboard();
+  });
+
+  $("btnAddCustomCode").addEventListener("click", async () => {
+    const r = await rpc("admin_create_custom_code", { p_session_token: sessionToken, p_code: $("customCodeInput").value.trim() });
+    showToast(r.ok ? "Code personnalisé créé." : r.message);
+    if (r.ok) $("customCodeInput").value = "";
+    await loadDashboard();
+  });
+
+  $("btnPurgeUnused").addEventListener("click", async () => {
+    const r = await rpc("admin_purge_unused_codes", { p_session_token: sessionToken });
+    showToast(r.ok ? (r.deleted + " codes inutilisés supprimés.") : r.message);
+    await loadDashboard();
+  });
+
+  $("btnExportCsv").addEventListener("click", () => {
+    const header = ["code", "used", "is_custom", "used_by_pseudo", "created_at"].map(sanitizeCsvCell).join(",");
+    const lines = allCodes.map((c) => [c.code, c.used, c.is_custom, c.used_by_pseudo || "", c.created_at || ""].map(sanitizeCsvCell).join(","));
+    const blob = new Blob([[header].concat(lines).join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = filename;
+    a.download = "prturbo_codes.csv";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }
+  });
 
-  function normalizeCodeInput(raw) {
-    return String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
-  }
-
-  async function handleLogin(ev) {
-    ev.preventDefault();
-    if (!isConfigured()) {
-      $("config-warning").classList.remove("hidden");
-      return;
-    }
-    $("login-error").classList.add("hidden");
-    const btn = $("login-submit");
-    btn.disabled = true;
-    try {
-      const data = await callRpc("admin_login", {
-        p_username: $("username-input").value.trim(),
-        p_password: $("password-input").value,
-      });
-      if (!data || !data.ok) {
-        $("login-error").textContent = (data && data.message) || "Connexion refusée.";
-        $("login-error").classList.remove("hidden");
-        return;
-      }
-      sessionToken = String(data.session_token || "");
-      $("admin-name").textContent = `Connecté : ${data.username || "Admin"}`;
-      $("password-input").value = "";
-      $("login-view").classList.add("hidden");
-      $("dashboard-view").classList.remove("hidden");
-      await loadDashboard();
-      if (refreshTimer) window.clearInterval(refreshTimer);
-      refreshTimer = window.setInterval(loadDashboard, 25000);
-    } catch (err) {
-      $("login-error").textContent = err.message || "Erreur serveur.";
-      $("login-error").classList.remove("hidden");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function handleLogout() {
-    if (sessionToken) {
-      try {
-        await callRpc("admin_logout", { p_session_token: sessionToken });
-      } catch (_) {}
-    }
-    setLoggedOut("");
-  }
-
-  async function handleGenerate(ev) {
-    ev.preventDefault();
-    const total = parseInt($("generate-count").value, 10);
-    if (!isFinite(total) || total < 1) {
-      showToast("Indique un nombre valide (1 ou plus).");
-      return;
-    }
-    const btn = $("generate-btn");
-    const progress = $("generate-progress");
-    btn.disabled = true;
-    progress.classList.remove("hidden");
-
-    let remaining = total;
-    const collected = [];
-    try {
-      while (remaining > 0) {
-        const batch = Math.min(remaining, BATCH_SIZE);
-        progress.textContent = `Génération en cours : ${collected.length} / ${total}…`;
-        const data = await callRpc("admin_generate_codes", {
-          p_session_token: sessionToken,
-          p_count: batch,
-        });
-        if (!data || !data.ok) {
-          if (data && data.code === "SESSION_EXPIRED") {
-            setLoggedOut(data.message);
-            return;
-          }
-          showToast((data && data.message) || "Erreur pendant la génération.");
-          break;
-        }
-        const rows = Array.isArray(data.codes) ? data.codes : [];
-        rows.forEach((c) => collected.push(c));
-        if (rows.length === 0) break;
-        remaining -= batch;
-      }
-
-      lastGeneratedCodes = collected;
-      $("generated-summary").textContent = `${collected.length} code(s) unique(s) généré(s)`;
-      $("generated-output").value = collected.join("\n");
-      $("generated-box").classList.remove("hidden");
-      progress.textContent = `Terminé : ${collected.length} codes créés.`;
-      showToast(`${collected.length} codes ajoutés !`);
-      await loadDashboard();
-    } catch (err) {
-      showToast(err.message || "Erreur réseau.");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function handleCustomCode(ev) {
-    ev.preventDefault();
-    const code = normalizeCodeInput($("custom-code-input").value);
-    if (code.length !== 12) {
-      showToast("Le code personnalisé doit faire exactement 12 caractères (A-Z, 0-9).");
-      return;
-    }
-    const btn = $("custom-code-btn");
-    btn.disabled = true;
-    try {
-      const data = await callRpc("admin_create_custom_code", {
-        p_session_token: sessionToken,
-        p_code: code,
-      });
-      if (!data || !data.ok) {
-        if (data && data.code === "SESSION_EXPIRED") setLoggedOut(data.message);
-        else showToast((data && data.message) || "Création refusée.");
-        return;
-      }
-      $("custom-code-input").value = "";
-      $("custom-code-status").textContent = "0 / 12 caractères";
-      showToast(`Code personnalisé ${code} créé !`);
-      await loadDashboard();
-    } catch (err) {
-      showToast(err.message || "Erreur réseau.");
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  function init() {
-    if (!isConfigured()) {
-      $("config-warning").classList.remove("hidden");
-    }
-
-    $("login-form").addEventListener("submit", handleLogin);
-    $("logout-btn").addEventListener("click", handleLogout);
-    $("refresh-btn").addEventListener("click", loadDashboard);
-    $("generate-form").addEventListener("submit", handleGenerate);
-    $("custom-code-form").addEventListener("submit", handleCustomCode);
-    $("bot-search").addEventListener("input", renderBots);
-    $("code-filter").addEventListener("change", loadDashboard);
-    $("code-search-btn").addEventListener("click", loadDashboard);
-    $("code-search").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") loadDashboard();
+  // Modals
+  $("btnCloseProfile").addEventListener("click", () => { $("profileModal").hidden = true; });
+  $("btnSaveNote").addEventListener("click", async () => {
+    if (!profileTargetBot) return;
+    const r = await rpc("admin_update_bot_note", {
+      p_session_token: sessionToken,
+      p_bot_id: profileTargetBot.id,
+      p_note: $("modalNoteInput").value.trim(),
     });
+    showToast(r.ok ? "Note enregistrée." : r.message);
+    if (r.ok) { $("profileModal").hidden = true; await loadDashboard(); }
+  });
 
-    $("custom-code-input").addEventListener("input", (e) => {
-      const clean = normalizeCodeInput(e.target.value);
-      e.target.value = clean;
-      $("custom-code-status").textContent = `${clean.length} / 12 caractères`;
+  $("btnCloseBan").addEventListener("click", () => { $("banModal").hidden = true; });
+  $("btnConfirmBan").addEventListener("click", async () => {
+    const mins = parseInt($("banDurationSelect").value, 10) || 60;
+    const reason = $("banReasonInput").value.trim();
+    if (banTargetIds.length === 1) {
+      const r = await rpc("admin_ban_bot", { p_session_token: sessionToken, p_bot_id: banTargetIds[0], p_duration_minutes: mins, p_reason: reason });
+      showToast(r.ok ? "Bot banni temporairement." : r.message);
+    } else if (banTargetIds.length > 1) {
+      await bulkAction("ban_selected", { p_duration_minutes: mins, p_reason: reason });
+    }
+    $("banModal").hidden = true;
+    await loadDashboard();
+  });
+
+  $("btnCloseDelete").addEventListener("click", () => { $("deleteModal").hidden = true; });
+  $("btnConfirmDelete").addEventListener("click", async () => {
+    if (!deleteTargetBot) return;
+    const r = await rpc("admin_delete_bot", {
+      p_session_token: sessionToken,
+      p_bot_id: deleteTargetBot.id,
+      p_release_code: $("deleteReleaseCode").checked,
     });
-
-    document.querySelectorAll(".preset-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        $("generate-count").value = btn.getAttribute("data-count") || "100";
-      });
-    });
-
-    $("copy-generated-btn").addEventListener("click", () => {
-      if (lastGeneratedCodes.length > 0) {
-        copyText(lastGeneratedCodes.join("\n"), `${lastGeneratedCodes.length} codes copiés !`);
-      }
-    });
-
-    $("download-txt-btn").addEventListener("click", () => {
-      if (lastGeneratedCodes.length > 0) {
-        downloadFile(`pr-turbo-codes-${lastGeneratedCodes.length}.txt`, lastGeneratedCodes.join("\n"), "text/plain;charset=utf-8");
-      }
-    });
-
-    $("download-csv-btn").addEventListener("click", () => {
-      if (lastGeneratedCodes.length > 0) {
-        const csv = ["code", ...lastGeneratedCodes].join("\n");
-        downloadFile(`pr-turbo-codes-${lastGeneratedCodes.length}.csv`, csv, "text/csv;charset=utf-8");
-      }
-    });
-  }
-
-  init();
+    showToast(r.ok ? "Bot supprimé." : r.message);
+    $("deleteModal").hidden = true;
+    deleteTargetBot = null;
+    await loadDashboard();
+  });
 })();

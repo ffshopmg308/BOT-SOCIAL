@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Refresh
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -40,26 +44,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.automation.AutomationPhase
 import com.example.automation.AutomationState
+import com.example.automation.CustomTimingsMs
 import com.example.automation.PrTurboSpeedEngine
-import com.example.ui.theme.PrAmber
-import com.example.ui.theme.PrAmberSoft
-import com.example.ui.theme.PrBg
-import com.example.ui.theme.PrBorder
-import com.example.ui.theme.PrCyan
-import com.example.ui.theme.PrCyanDark
-import com.example.ui.theme.PrCyanSoft
-import com.example.ui.theme.PrEmerald
-import com.example.ui.theme.PrEmeraldSoft
-import com.example.ui.theme.PrNavy
-import com.example.ui.theme.PrRed
-import com.example.ui.theme.PrSurface
-import com.example.ui.theme.PrSurfaceMuted
-import com.example.ui.theme.PrTextPrimary
-import com.example.ui.theme.PrTextSecondary
+import com.example.ui.theme.LocalPrTurboTheme
 import kotlin.math.roundToInt
 
 private data class SpeedPreset(val label: String, val percent: Int)
@@ -76,6 +68,9 @@ private val SPEED_PRESETS = listOf(
 fun SpeedSettingsScreen(
   state: AutomationState,
   onSpeedChange: (Int) -> Unit,
+  onToggleFastRecognition: (Boolean) -> Unit = {},
+  onToggleUseCustomTimingsMs: (Boolean) -> Unit = {},
+  onUpdateCustomTimingsMs: (CustomTimingsMs) -> Unit = {},
   onToggleJitter: (Boolean) -> Unit,
   onToggleAutoSwitch: (Boolean) -> Unit,
   onToggleSkipComments: (Boolean) -> Unit,
@@ -101,21 +96,23 @@ fun SpeedSettingsScreen(
   onResetStats: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val palette = LocalPrTurboTheme.current
   val timings = state.timings
+  val custom = state.customTimingsMs
 
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .background(PrBg)
+      .background(palette.bg)
       .verticalScroll(rememberScrollState())
       .padding(horizontal = 16.dp, vertical = 14.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // 1. Speed Header & Slider Card (B1 Turbo restored!)
+    // 1. Speed Header & Slider Card
     Surface(
       shape = RoundedCornerShape(20.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -125,16 +122,16 @@ fun SpeedSettingsScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Rounded.Speed, contentDescription = null, tint = PrCyan, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.Speed, contentDescription = null, tint = palette.primary, modifier = Modifier.size(22.dp))
             Column {
-              Text("Vitesse & rythme", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = PrTextPrimary)
-              Text("Doux dès 5 % • jusqu'à 300 % (Hyper x3)", fontSize = 11.sp, color = PrTextSecondary)
+              Text("Vitesse & rythme", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = palette.textPrimary)
+              Text("Doux dès 5 % • jusqu'à 300 % (Hyper x3)", fontSize = 11.sp, color = palette.textSecondary)
             }
           }
-          Surface(shape = RoundedCornerShape(99.dp), color = PrCyanSoft) {
+          Surface(shape = RoundedCornerShape(99.dp), color = palette.primarySoft) {
             Text(
-              text = "${state.speedPercent}% • ${timings.modeLabel}",
-              color = PrCyanDark,
+              text = if (state.useCustomTimingsMs) "Manuel ms" else "${state.speedPercent}% • ${timings.modeLabel}",
+              color = palette.primary,
               fontWeight = FontWeight.Bold,
               fontSize = 11.sp,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -146,25 +143,29 @@ fun SpeedSettingsScreen(
           value = state.speedPercent.toFloat(),
           onValueChange = { onSpeedChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_SPEED_PERCENT.toFloat()..PrTurboSpeedEngine.MAX_SPEED_PERCENT.toFloat(),
+          enabled = !state.useCustomTimingsMs,
           colors = SliderDefaults.colors(
-            thumbColor = PrCyan,
-            activeTrackColor = PrCyan,
-            inactiveTrackColor = PrSurfaceMuted,
+            thumbColor = palette.primary,
+            activeTrackColor = palette.primary,
+            inactiveTrackColor = palette.surfaceHigh,
           ),
           modifier = Modifier.fillMaxWidth().testTag("speed_percent_slider"),
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
           SPEED_PRESETS.forEach { preset ->
-            val active = kotlin.math.abs(state.speedPercent - preset.percent) <= 8
+            val active = !state.useCustomTimingsMs && kotlin.math.abs(state.speedPercent - preset.percent) <= 8
             Surface(
               shape = RoundedCornerShape(10.dp),
-              color = if (active) PrNavy else PrSurfaceMuted,
+              color = if (active) palette.primary else palette.surfaceHigh,
               modifier = Modifier
                 .weight(1f)
                 .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(10.dp))
-                .clickable { onSpeedChange(preset.percent) }
+                .clickable {
+                  if (state.useCustomTimingsMs) onToggleUseCustomTimingsMs(false)
+                  onSpeedChange(preset.percent)
+                }
                 .testTag("speed_preset_${preset.percent}"),
             ) {
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp)) {
@@ -172,7 +173,7 @@ fun SpeedSettingsScreen(
                   text = preset.label,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
-                  color = if (active) Color.White else PrTextPrimary,
+                  color = if (active) palette.onPrimary else palette.textPrimary,
                   maxLines = 1,
                 )
               }
@@ -180,30 +181,136 @@ fun SpeedSettingsScreen(
           }
         }
 
+        SettingToggleRow(
+          title = "Reconnaissance rapide Turbo",
+          subtitle = "Scanne le DOM et vérifie Instagram plus vite tout en gardant la sécurité anti-délike",
+          checked = state.fastRecognitionEnabled,
+          onCheckedChange = onToggleFastRecognition,
+          tag = "toggle_fast_recognition",
+        )
+
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
           TimingPill("Scan DOM", "${timings.domScanIntervalMs}ms", Modifier.weight(1f))
           TimingPill("Attente IG", "${timings.igLoadWaitMs}ms", Modifier.weight(1f))
           TimingPill("Vérif", "${timings.igVerifyDelayMs}ms", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-          TimingPill("Timeout IG", "${state.igTimeoutSec}s", Modifier.weight(1f))
+          TimingPill("Timeout IG", "${timings.igTimeoutMs}ms", Modifier.weight(1f))
           TimingPill("Retour", "${timings.returnToBrowserDelayMs}ms", Modifier.weight(1f))
           TimingPill("Variation", "±${timings.jitterPercent}%", Modifier.weight(1f))
         }
       }
     }
 
-    // 2. Task Mode Selector (Follow-only by default as requested!)
+    // 1b. Manual Exact Milliseconds Override (0 ms -> +∞)
     Surface(
       shape = RoundedCornerShape(20.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, if (state.useCustomTimingsMs) palette.primary else palette.border),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = palette.primary, modifier = Modifier.size(22.dp))
+            Column {
+              Text("Mode manuel exact (ms : 0 → +∞)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
+              Text("Aucune limite haute • prioritaire sur le curseur %", fontSize = 11.sp, color = palette.textSecondary)
+            }
+          }
+          Switch(
+            checked = state.useCustomTimingsMs,
+            onCheckedChange = onToggleUseCustomTimingsMs,
+            colors = SwitchDefaults.colors(checkedThumbColor = palette.onPrimary, checkedTrackColor = palette.primary),
+            modifier = Modifier.testTag("toggle_use_custom_timings_ms"),
+          )
+        }
+
+        if (state.useCustomTimingsMs) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = {
+                onUpdateCustomTimingsMs(
+                  CustomTimingsMs(
+                    domScanIntervalMs = 0L,
+                    domClickDelayMs = 0L,
+                    igLoadWaitMs = 0L,
+                    igPollIntervalMs = 0L,
+                    igVerifyDelayMs = 0L,
+                    igTimeoutMs = 0L,
+                    returnToBrowserDelayMs = 0L,
+                    preVerifyDelayMs = 0L,
+                    reverifyDelayMs = 0L,
+                  ),
+                )
+              },
+              border = BorderStroke(1.dp, palette.amber.copy(alpha = 0.6f)),
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.weight(1f).height(48.dp).testTag("custom_ms_zero_all"),
+            ) {
+              Text("Tout à 0 ms", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.amber)
+            }
+            OutlinedButton(
+              onClick = {
+                val base = PrTurboSpeedEngine.computeTimings(
+                  speedPercent = state.speedPercent,
+                  humanJitterEnabled = state.humanJitterEnabled,
+                  customHourlyCap = state.maxTasksPerHour,
+                  customIgTimeoutSec = state.igTimeoutSec,
+                  customPreVerifyDelaySec = state.preVerifyDelaySec,
+                  fastRecognitionEnabled = state.fastRecognitionEnabled,
+                )
+                onUpdateCustomTimingsMs(
+                  base.toCustomTimings(
+                    preVerifyDelayMs = state.preVerifyDelaySec * 1_000L,
+                    reverifyDelayMs = state.reverifyDelaySec * 1_000L,
+                  ),
+                )
+              },
+              border = BorderStroke(1.dp, palette.border),
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.weight(1f).height(48.dp).testTag("custom_ms_sync_preset"),
+            ) {
+              Text("Copier la vitesse %", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+            }
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MsTimingField("Scan DOM (ms)", custom.domScanIntervalMs, { onUpdateCustomTimingsMs(custom.copy(domScanIntervalMs = it)) }, "ms_dom_scan", Modifier.weight(1f))
+            MsTimingField("Clic DOM (ms)", custom.domClickDelayMs, { onUpdateCustomTimingsMs(custom.copy(domClickDelayMs = it)) }, "ms_dom_click", Modifier.weight(1f))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MsTimingField("Attente IG (ms)", custom.igLoadWaitMs, { onUpdateCustomTimingsMs(custom.copy(igLoadWaitMs = it)) }, "ms_ig_load", Modifier.weight(1f))
+            MsTimingField("Polling IG (ms)", custom.igPollIntervalMs, { onUpdateCustomTimingsMs(custom.copy(igPollIntervalMs = it)) }, "ms_ig_poll", Modifier.weight(1f))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MsTimingField("Vérif IG (ms)", custom.igVerifyDelayMs, { onUpdateCustomTimingsMs(custom.copy(igVerifyDelayMs = it)) }, "ms_ig_verify", Modifier.weight(1f))
+            MsTimingField("Timeout IG (ms)", custom.igTimeoutMs, { onUpdateCustomTimingsMs(custom.copy(igTimeoutMs = it)) }, "ms_ig_timeout", Modifier.weight(1f))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MsTimingField("Retour nav (ms)", custom.returnToBrowserDelayMs, { onUpdateCustomTimingsMs(custom.copy(returnToBrowserDelayMs = it)) }, "ms_return_delay", Modifier.weight(1f))
+            MsTimingField("Pré-vérif (ms)", custom.preVerifyDelayMs, { onUpdateCustomTimingsMs(custom.copy(preVerifyDelayMs = it)) }, "ms_pre_verify", Modifier.weight(1f))
+          }
+          MsTimingField("Attente Revérifier (ms)", custom.reverifyDelayMs, { onUpdateCustomTimingsMs(custom.copy(reverifyDelayMs = it)) }, "ms_reverify", Modifier.fillMaxWidth())
+        }
+      }
+    }
+
+    // 2. Task Mode Selector
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Rounded.Tune, contentDescription = null, tint = PrCyan, modifier = Modifier.size(20.dp))
-          Text("Types de tâches Instagram", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
+          Icon(Icons.Rounded.Tune, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
+          Text("Types de tâches Instagram", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           ModeChoiceChip(
@@ -226,11 +333,11 @@ fun SpeedSettingsScreen(
       }
     }
 
-    // 3. Cycle & Break Card (Default: 50 tasks max -> 30 minutes break, both adjustable!)
+    // 3. Cycle & Break Card
     Surface(
       shape = RoundedCornerShape(20.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -240,28 +347,27 @@ fun SpeedSettingsScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.PauseCircle, contentDescription = null, tint = PrAmber, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.PauseCircle, contentDescription = null, tint = palette.amber, modifier = Modifier.size(22.dp))
             Column {
-              Text("Cycle & pause automatique", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
-              Text("Ex. : ${state.cycleMaxTasks} tâches puis pause de ${state.cycleBreakMinutes} min", fontSize = 11.sp, color = PrTextSecondary)
+              Text("Cycle & pause automatique", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
+              Text("Ex. : ${state.cycleMaxTasks} tâches puis pause de ${state.cycleBreakMinutes} min", fontSize = 11.sp, color = palette.textSecondary)
             }
           }
           Switch(
             checked = state.cycleBreakEnabled,
             onCheckedChange = onToggleCycleBreak,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = PrAmber),
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.amber),
             modifier = Modifier.testTag("toggle_cycle_break"),
           )
         }
 
         if (state.cycleBreakEnabled) {
-          // Cycle Max Tasks (default 50)
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Maximum de tâches par cycle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-            Surface(shape = RoundedCornerShape(10.dp), color = PrCyanSoft) {
+            Text("Maximum de tâches par cycle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+            Surface(shape = RoundedCornerShape(10.dp), color = palette.primarySoft) {
               Text(
                 text = "${state.tasksInCurrentCycle}/${state.cycleMaxTasks}",
-                color = PrCyanDark,
+                color = palette.primary,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -272,17 +378,16 @@ fun SpeedSettingsScreen(
             value = state.cycleMaxTasks.toFloat(),
             onValueChange = { onCycleMaxTasksChange(((it / 5f).roundToInt()) * 5) },
             valueRange = PrTurboSpeedEngine.MIN_CYCLE_MAX_TASKS.toFloat()..PrTurboSpeedEngine.MAX_CYCLE_MAX_TASKS.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = PrCyan, activeTrackColor = PrCyan, inactiveTrackColor = PrSurfaceMuted),
+            colors = SliderDefaults.colors(thumbColor = palette.primary, activeTrackColor = palette.primary, inactiveTrackColor = palette.surfaceHigh),
             modifier = Modifier.fillMaxWidth().testTag("cycle_max_tasks_slider"),
           )
 
-          // Cycle Break Minutes (default 30 min)
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Durée de la pause après cycle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-            Surface(shape = RoundedCornerShape(10.dp), color = PrAmberSoft) {
+            Text("Durée de la pause après cycle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+            Surface(shape = RoundedCornerShape(10.dp), color = palette.amberSoft) {
               Text(
                 text = "${state.cycleBreakMinutes} min",
-                color = PrAmber,
+                color = palette.amber,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -293,43 +398,43 @@ fun SpeedSettingsScreen(
             value = state.cycleBreakMinutes.toFloat(),
             onValueChange = { onCycleBreakMinutesChange(it.roundToInt()) },
             valueRange = PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES.toFloat()..PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = PrAmber, activeTrackColor = PrAmber, inactiveTrackColor = PrSurfaceMuted),
+            colors = SliderDefaults.colors(thumbColor = palette.amber, activeTrackColor = palette.amber, inactiveTrackColor = palette.surfaceHigh),
             modifier = Modifier.fillMaxWidth().testTag("cycle_break_minutes_slider"),
           )
 
           if (state.phase == AutomationPhase.COOLING_DOWN && state.cooldownRemainingSec > 0) {
             OutlinedButton(
               onClick = onSkipCycleBreak,
-              border = BorderStroke(1.dp, PrAmber),
+              border = BorderStroke(1.dp, palette.amber),
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("settings_skip_break_button"),
             ) {
-              Text("Passer la pause (${state.formattedCooldown})", color = PrAmber, fontWeight = FontWeight.Bold)
+              Text("Passer la pause (${state.formattedCooldown})", color = palette.amber, fontWeight = FontWeight.Bold)
             }
           }
         }
       }
     }
 
-    // 4. Advanced Timing Customization Card
+    // 4. Advanced Timing Customization Card (seconds)
     Surface(
       shape = RoundedCornerShape(20.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Rounded.Timer, contentDescription = null, tint = PrEmerald, modifier = Modifier.size(20.dp))
-          Text("Délais personnalisés", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
+          Icon(Icons.Rounded.Timer, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp))
+          Text("Délais rapides (secondes)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-          Text("Pause avant « Vérifier » (PR Social)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-          Surface(shape = RoundedCornerShape(10.dp), color = PrAmberSoft) {
+          Text("Pause avant « Vérifier » (PR Social)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+          Surface(shape = RoundedCornerShape(10.dp), color = palette.amberSoft) {
             Text(
               text = "${state.preVerifyDelaySec} s",
-              color = PrAmber,
+              color = palette.amber,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -340,21 +445,21 @@ fun SpeedSettingsScreen(
           value = state.preVerifyDelaySec.toFloat(),
           onValueChange = { onPreVerifyDelaySecChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_PRE_VERIFY_DELAY_SEC.toFloat()..PrTurboSpeedEngine.MAX_PRE_VERIFY_DELAY_SEC.toFloat(),
-          colors = SliderDefaults.colors(thumbColor = PrAmber, activeTrackColor = PrAmber, inactiveTrackColor = PrSurfaceMuted),
+          colors = SliderDefaults.colors(thumbColor = palette.amber, activeTrackColor = palette.amber, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("pre_verify_delay_slider"),
         )
         Text(
           text = "Évite « Un peu trop vite / Revérifier » juste après le suivi Instagram",
           fontSize = 10.sp,
-          color = PrTextSecondary,
+          color = palette.textSecondary,
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-          Text("Attente avant « Revérifier »", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-          Surface(shape = RoundedCornerShape(10.dp), color = PrEmeraldSoft) {
+          Text("Attente avant « Revérifier »", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+          Surface(shape = RoundedCornerShape(10.dp), color = palette.secondarySoft) {
             Text(
               text = "${state.reverifyDelaySec} s",
-              color = PrEmerald,
+              color = palette.secondary,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -365,16 +470,16 @@ fun SpeedSettingsScreen(
           value = state.reverifyDelaySec.toFloat(),
           onValueChange = { onReverifyDelaySecChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC.toFloat()..PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC.toFloat(),
-          colors = SliderDefaults.colors(thumbColor = PrEmerald, activeTrackColor = PrEmerald, inactiveTrackColor = PrSurfaceMuted),
+          colors = SliderDefaults.colors(thumbColor = palette.secondary, activeTrackColor = palette.secondary, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("reverify_delay_slider"),
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-          Text("Délai max chargement Instagram", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-          Surface(shape = RoundedCornerShape(10.dp), color = PrCyanSoft) {
+          Text("Délai max chargement Instagram", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+          Surface(shape = RoundedCornerShape(10.dp), color = palette.primarySoft) {
             Text(
               text = "${state.igTimeoutSec} s",
-              color = PrCyanDark,
+              color = palette.primary,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -385,16 +490,16 @@ fun SpeedSettingsScreen(
           value = state.igTimeoutSec.toFloat(),
           onValueChange = { onIgTimeoutSecChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC.toFloat()..PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC.toFloat(),
-          colors = SliderDefaults.colors(thumbColor = PrCyan, activeTrackColor = PrCyan, inactiveTrackColor = PrSurfaceMuted),
+          colors = SliderDefaults.colors(thumbColor = palette.primary, activeTrackColor = palette.primary, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("ig_timeout_slider"),
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-          Text("Plafond de sécurité horaire", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-          Surface(shape = RoundedCornerShape(10.dp), color = PrSurfaceMuted) {
+          Text("Plafond de sécurité horaire", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+          Surface(shape = RoundedCornerShape(10.dp), color = palette.surfaceHigh) {
             Text(
               text = "${state.maxTasksPerHour}/h",
-              color = PrTextPrimary,
+              color = palette.textPrimary,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -405,13 +510,13 @@ fun SpeedSettingsScreen(
           value = state.maxTasksPerHour.toFloat(),
           onValueChange = { onHourlyCapChange(((it / 10f).roundToInt()) * 10) },
           valueRange = PrTurboSpeedEngine.MIN_HOURLY_CAP.toFloat()..PrTurboSpeedEngine.MAX_HOURLY_CAP.toFloat(),
-          colors = SliderDefaults.colors(thumbColor = PrNavy, activeTrackColor = PrNavy, inactiveTrackColor = PrSurfaceMuted),
+          colors = SliderDefaults.colors(thumbColor = palette.textPrimary, activeTrackColor = palette.textPrimary, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("hourly_cap_slider"),
         )
         Text(
           text = "Effectuées sur la dernière heure : ${state.tasksInLastHour}/${state.maxTasksPerHour}",
           fontSize = 11.sp,
-          color = PrTextSecondary,
+          color = palette.textSecondary,
         )
       }
     }
@@ -419,112 +524,40 @@ fun SpeedSettingsScreen(
     // 5. Behavior & Comfort Toggles
     Surface(
       shape = RoundedCornerShape(20.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Comportement & personnalisation", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
-        SettingToggleRow(
-          title = "Éco Data Instagram (bloque photos & vidéos)",
-          subtitle = "Économise ~90 % du forfait mobile • ${state.dataRequestsBlockedCount} médias/trackers bloqués",
-          checked = state.dataSaverEnabled,
-          onCheckedChange = onToggleDataSaver,
-          tag = "toggle_data_saver",
-        )
-        SettingToggleRow(
-          title = "Rester sur IG tant que non suivi (strict)",
-          subtitle = "Interdit tout retour vers PR Social tant que le compte n'est pas confirmé suivi",
-          checked = state.strictStayOnIg,
-          onCheckedChange = onToggleStrictStayOnIg,
-          tag = "toggle_strict_stay_on_ig",
-        )
-        SettingToggleRow(
-          title = "Détection couleur + image réelle",
-          subtitle = "Analyse les pixels réels du bouton (bleu/gris) et du cœur rouge sur Instagram",
-          checked = state.visualColorCheckEnabled,
-          onCheckedChange = onToggleVisualColorCheck,
-          tag = "toggle_visual_color_check",
-        )
-        SettingToggleRow(
-          title = "Vérification directe B1 (TurboAbonnés)",
-          subtitle = "Valide immédiatement sans attente inutile sur TurboAbonnés",
-          checked = state.directTurboVerify,
-          onCheckedChange = onToggleDirectTurboVerify,
-          tag = "toggle_direct_turbo_verify",
-        )
-        SettingToggleRow(
-          title = "Garder l'écran allumé",
-          subtitle = "Empêche la mise en veille pendant que le bot tourne",
-          checked = state.keepScreenOn,
-          onCheckedChange = onToggleKeepScreenOn,
-          tag = "toggle_keep_screen_on",
-        )
-        SettingToggleRow(
-          title = "Variation humaine (anti-bot)",
-          subtitle = "Ajoute des micro-délais naturels autour de chaque action",
-          checked = state.humanJitterEnabled,
-          onCheckedChange = onToggleJitter,
-          tag = "toggle_human_jitter",
-        )
-        SettingToggleRow(
-          title = "Bascule auto PR Social ↔ Turbo",
-          subtitle = "Change de site automatiquement quand il n'y a plus de tâches (mode Les deux)",
-          checked = state.autoSwitchOnNoTasks,
-          onCheckedChange = onToggleAutoSwitch,
-          tag = "toggle_auto_switch",
-        )
-        SettingToggleRow(
-          title = "Ignorer les tâches Commentaire",
-          subtitle = "Évite de bloquer sur les tâches qui demandent d'écrire un texte",
-          checked = state.skipComments,
-          onCheckedChange = onToggleSkipComments,
-          tag = "toggle_skip_comments",
-        )
-        SettingToggleRow(
-          title = "Instagram 100 % navigateur (recommandé)",
-          subtitle = "Exécute Follow / Like dans l'onglet IG intégré avec Vue Double et mode flottant PiP",
-          checked = state.useEmbeddedInstagram,
-          onCheckedChange = onToggleEmbeddedInstagram,
-          tag = "toggle_embedded_instagram",
-        )
-        SettingToggleRow(
-          title = "Prioriser Instagram Lite (secours)",
-          subtitle = "Utilisé uniquement si le mode 100 % navigateur est désactivé",
-          checked = state.preferIgLite,
-          onCheckedChange = onTogglePreferIgLite,
-          tag = "toggle_prefer_ig_lite",
-        )
-        SettingToggleRow(
-          title = "Afficher la fenêtre flottante au repos",
-          subtitle = "Garde le mini HUD prêt même en pause",
-          checked = state.showOverlayWhenIdle,
-          onCheckedChange = onToggleOverlayIdle,
-          tag = "toggle_overlay_idle",
-        )
-        SettingToggleRow(
-          title = "Masquer le HUD dans PR-Turbo",
-          subtitle = "Ne gêne plus la barre du navigateur ni les logs ; visible sur IG Lite",
-          checked = state.hideOverlayInsideApp,
-          onCheckedChange = onToggleHideOverlayInsideApp,
-          tag = "toggle_hide_overlay_inside_app",
-        )
+        Text("Comportement & protections", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
+        SettingToggleRow("Éco Data Instagram (bloque photos & vidéos)", "Économise ~90 % du forfait • ${state.dataRequestsBlockedCount} médias/trackers bloqués", state.dataSaverEnabled, onToggleDataSaver, "toggle_data_saver")
+        SettingToggleRow("Rester sur IG tant que non suivi (strict)", "Interdit tout retour vers PR Social tant que le compte n'est pas confirmé suivi", state.strictStayOnIg, onToggleStrictStayOnIg, "toggle_strict_stay_on_ig")
+        SettingToggleRow("Détection couleur + image réelle", "Analyse les pixels réels du bouton (bleu/gris) et du cœur rouge sur Instagram", state.visualColorCheckEnabled, onToggleVisualColorCheck, "toggle_visual_color_check")
+        SettingToggleRow("Vérification directe B1 (TurboAbonnés)", "Valide immédiatement sans attente inutile sur TurboAbonnés", state.directTurboVerify, onToggleDirectTurboVerify, "toggle_direct_turbo_verify")
+        SettingToggleRow("Garder l'écran allumé", "Empêche la mise en veille pendant que le bot tourne", state.keepScreenOn, onToggleKeepScreenOn, "toggle_keep_screen_on")
+        SettingToggleRow("Variation humaine (anti-bot)", "Ajoute des micro-délais naturels autour de chaque action", state.humanJitterEnabled, onToggleJitter, "toggle_human_jitter")
+        SettingToggleRow("Bascule auto PR Social ↔ Turbo", "Change de site automatiquement quand il n'y a plus de tâches", state.autoSwitchOnNoTasks, onToggleAutoSwitch, "toggle_auto_switch")
+        SettingToggleRow("Ignorer les tâches Commentaire", "Évite de bloquer sur les tâches qui demandent d'écrire un texte", state.skipComments, onToggleSkipComments, "toggle_skip_comments")
+        SettingToggleRow("Instagram 100 % navigateur (recommandé)", "Exécute Follow / Like dans l'onglet IG intégré avec Vue Double et mode flottant PiP", state.useEmbeddedInstagram, onToggleEmbeddedInstagram, "toggle_embedded_instagram")
+        SettingToggleRow("Prioriser Instagram Lite (secours)", "Utilisé uniquement si le mode 100 % navigateur est désactivé", state.preferIgLite, onTogglePreferIgLite, "toggle_prefer_ig_lite")
+        SettingToggleRow("Afficher la fenêtre flottante au repos", "Garde le mini HUD prêt même en pause", state.showOverlayWhenIdle, onToggleOverlayIdle, "toggle_overlay_idle")
+        SettingToggleRow("Masquer le HUD dans PR-Turbo", "Ne gêne plus la barre du navigateur ni les logs ; visible sur IG Lite", state.hideOverlayInsideApp, onToggleHideOverlayInsideApp, "toggle_hide_overlay_inside_app")
       }
     }
 
     // 6. Session & Maintenance
     Surface(
       shape = RoundedCornerShape(20.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Session navigateur & maintenance", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = PrTextPrimary)
+        Text("Session navigateur & maintenance", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
         OutlinedButton(
           onClick = onClearCookies,
-          border = BorderStroke(1.dp, PrRed.copy(alpha = 0.5f)),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = PrRed),
+          border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.5f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("settings_clear_cookies_button"),
         ) {
@@ -534,19 +567,54 @@ fun SpeedSettingsScreen(
         }
         OutlinedButton(
           onClick = onResetStats,
-          border = BorderStroke(1.dp, PrBorder),
+          border = BorderStroke(1.dp, palette.border),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("settings_reset_stats_button"),
         ) {
-          Icon(Icons.Rounded.Refresh, contentDescription = null, tint = PrTextPrimary, modifier = Modifier.size(18.dp))
+          Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(8.dp))
-          Text("Réinitialiser les compteurs", color = PrTextPrimary, fontWeight = FontWeight.SemiBold)
+          Text("Réinitialiser les compteurs", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
         }
       }
     }
 
     Spacer(Modifier.height(12.dp))
   }
+}
+
+@Composable
+private fun MsTimingField(
+  label: String,
+  valueMs: Long,
+  onValueChange: (Long) -> Unit,
+  tag: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalPrTurboTheme.current
+  OutlinedTextField(
+    value = valueMs.toString(),
+    onValueChange = { raw ->
+      val digits = raw.filter { it.isDigit() }
+      if (digits.isEmpty()) {
+        onValueChange(0L)
+      } else {
+        PrTurboSpeedEngine.parseNonNegativeMsOrNull(digits)?.let(onValueChange)
+      }
+    },
+    label = { Text(label, fontSize = 10.sp) },
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    shape = RoundedCornerShape(12.dp),
+    colors = OutlinedTextFieldDefaults.colors(
+      focusedTextColor = palette.textPrimary,
+      unfocusedTextColor = palette.textPrimary,
+      focusedBorderColor = palette.primary,
+      unfocusedBorderColor = palette.border,
+      focusedLabelColor = palette.primary,
+      unfocusedLabelColor = palette.textSecondary,
+    ),
+    modifier = modifier.testTag(tag),
+  )
 }
 
 @Composable
@@ -558,10 +626,11 @@ private fun ModeChoiceChip(
   tag: String,
   modifier: Modifier = Modifier,
 ) {
+  val palette = LocalPrTurboTheme.current
   Surface(
     shape = RoundedCornerShape(12.dp),
-    color = if (selected) PrCyanSoft else PrSurfaceMuted,
-    border = BorderStroke(1.dp, if (selected) PrCyan else PrBorder),
+    color = if (selected) palette.primarySoft else palette.surfaceHigh,
+    border = BorderStroke(1.dp, if (selected) palette.primary else palette.border),
     modifier = modifier
       .minimumInteractiveComponentSize()
       .clip(RoundedCornerShape(12.dp))
@@ -576,13 +645,13 @@ private fun ModeChoiceChip(
         text = label,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
-        color = if (selected) PrCyanDark else PrTextPrimary,
+        color = if (selected) palette.primary else palette.textPrimary,
         maxLines = 1,
       )
       Text(
         text = subtitle,
         fontSize = 10.sp,
-        color = if (selected) PrCyanDark.copy(alpha = 0.85f) else PrTextSecondary,
+        color = palette.textSecondary,
         maxLines = 1,
       )
     }
@@ -591,13 +660,14 @@ private fun ModeChoiceChip(
 
 @Composable
 private fun TimingPill(label: String, value: String, modifier: Modifier = Modifier) {
-  Surface(shape = RoundedCornerShape(10.dp), color = PrSurfaceMuted, modifier = modifier) {
+  val palette = LocalPrTurboTheme.current
+  Surface(shape = RoundedCornerShape(10.dp), color = palette.surfaceHigh, modifier = modifier) {
     Column(
       modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Text(text = label, fontSize = 10.sp, color = PrTextSecondary)
-      Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrTextPrimary)
+      Text(text = label, fontSize = 10.sp, color = palette.textSecondary)
+      Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
     }
   }
 }
@@ -610,21 +680,22 @@ private fun SettingToggleRow(
   onCheckedChange: (Boolean) -> Unit,
   tag: String,
 ) {
+  val palette = LocalPrTurboTheme.current
   Row(
     modifier = Modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Column(modifier = Modifier.weight(1f)) {
-      Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PrTextPrimary)
-      Text(text = subtitle, fontSize = 11.sp, color = PrTextSecondary)
+      Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+      Text(text = subtitle, fontSize = 11.sp, color = palette.textSecondary)
     }
     Switch(
       checked = checked,
       onCheckedChange = onCheckedChange,
       colors = SwitchDefaults.colors(
-        checkedThumbColor = Color.White,
-        checkedTrackColor = PrCyan,
+        checkedThumbColor = palette.onPrimary,
+        checkedTrackColor = palette.primary,
       ),
       modifier = Modifier.testTag(tag),
     )

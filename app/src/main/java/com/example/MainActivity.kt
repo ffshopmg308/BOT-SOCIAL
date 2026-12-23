@@ -26,20 +26,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.AutomationConfig
+import com.example.automation.AutomationCoordinator
 import com.example.licensing.LicenseManager
+import com.example.licensing.configureAppCheck
+import com.example.support.SupportViewModel
 import com.example.ui.LicenseGateScreen
 import com.example.ui.MainViewModel
 import com.example.ui.PrBotSplashOverlay
 import com.example.ui.TaskPilotDashboard
+import com.example.ui.theme.PrTurboThemes
 import com.example.ui.theme.TaskPilotTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
   private val viewModel: MainViewModel by viewModels()
+  private val supportViewModel: SupportViewModel by viewModels()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // MUST execute before enableEdgeToEdge, setContent, ViewModels, or any Firebase operation.
+    configureAppCheck(this, intent)
+
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
@@ -49,9 +57,19 @@ class MainActivity : ComponentActivity() {
       val licenseState by LicenseManager.state.collectAsStateWithLifecycle()
       val scope = rememberCoroutineScope()
       val keepAwake = state.isRunning && !state.isPaused && state.keepScreenOn
+      val activeTheme = PrTurboThemes.byId(state.customization.themeId)
 
       LaunchedEffect(Unit) {
         LicenseManager.initAndVerify(applicationContext)
+      }
+
+      LaunchedEffect(activeTheme.isDark) {
+        val barStyle = if (activeTheme.isDark) {
+          SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+          SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
       }
 
       LaunchedEffect(keepAwake) {
@@ -61,24 +79,44 @@ class MainActivity : ComponentActivity() {
           window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
       }
-      LaunchedEffect(licenseState.isEnabled, licenseState.isActivated, licenseState.isConfigured) {
-        if (licenseState.isConfigured && (!licenseState.isEnabled || !licenseState.isActivated) && state.isRunning) {
-          com.example.automation.AutomationCoordinator.stopAutomation("Bot désactivé à distance par l'administrateur")
+
+      LaunchedEffect(
+        licenseState.isEnabled,
+        licenseState.isActivated,
+        licenseState.isConfigured,
+        licenseState.isBanned,
+        licenseState.maintenanceActive,
+      ) {
+        val shouldStop = licenseState.isConfigured && (
+          !licenseState.isEnabled ||
+            !licenseState.isActivated ||
+            licenseState.isBanned ||
+            licenseState.maintenanceActive
+          )
+        if (shouldStop && state.isRunning) {
+          val reason = when {
+            licenseState.isBanned -> "Bot temporairement suspendu par l'administrateur"
+            licenseState.maintenanceActive -> "Maintenance serveur en cours"
+            else -> "Bot désactivé à distance par l'administrateur"
+          }
+          AutomationCoordinator.stopAutomation(reason)
         }
       }
 
-      TaskPilotTheme(darkTheme = false) {
+      TaskPilotTheme(darkTheme = activeTheme.isDark, customization = state.customization) {
         var showSplash by rememberSaveable { mutableStateOf(true) }
-        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0B1120))) {
+        Box(modifier = Modifier.fillMaxSize().background(activeTheme.bg)) {
           when {
             !licenseState.isInitialized -> {
-              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0B1120)), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFF0EA5E9))
               }
             }
             !licenseState.requiresGate -> {
               TaskPilotDashboard(
                 viewModel = viewModel,
+                supportViewModel = supportViewModel,
+                licenseState = licenseState,
                 onRequestPipMode = { enterFloatingPip() },
               )
             }

@@ -19,14 +19,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -36,7 +41,6 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,26 +58,14 @@ import androidx.compose.ui.unit.sp
 import com.example.automation.AutomationPhase
 import com.example.automation.AutomationState
 import com.example.automation.SiteMode
-import com.example.ui.theme.PrAmber
-import com.example.ui.theme.PrAmberSoft
-import com.example.ui.theme.PrBg
-import com.example.ui.theme.PrBorder
-import com.example.ui.theme.PrCyan
-import com.example.ui.theme.PrCyanDark
-import com.example.ui.theme.PrCyanSoft
-import com.example.ui.theme.PrEmerald
-import com.example.ui.theme.PrEmeraldSoft
+import com.example.licensing.LicenseState
+import com.example.ui.theme.LocalPrTurboTheme
 import com.example.ui.theme.PrNavy
-import com.example.ui.theme.PrRed
-import com.example.ui.theme.PrRedSoft
-import com.example.ui.theme.PrSurface
-import com.example.ui.theme.PrSurfaceMuted
-import com.example.ui.theme.PrTextPrimary
-import com.example.ui.theme.PrTextSecondary
 
 @Composable
 fun HomeDashboardCard(
   state: AutomationState,
+  licenseState: LicenseState = LicenseState(),
   onStartPause: () -> Unit,
   onStop: () -> Unit,
   onOpenBrowser: () -> Unit,
@@ -85,23 +77,88 @@ fun HomeDashboardCard(
   onOpenBattery: () -> Unit,
   onOpenIgStore: () -> Unit,
   onOpenLogs: () -> Unit,
+  onOpenChat: () -> Unit = {},
+  onOpenThemes: () -> Unit = {},
+  onOpenSupportAi: () -> Unit = {},
   onResetStats: () -> Unit,
   onOpenDonation: () -> Unit,
   onSkipBreak: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val palette = LocalPrTurboTheme.current
+
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .background(PrBg)
+      .background(palette.bg)
       .verticalScroll(rememberScrollState())
       .padding(horizontal = 16.dp, vertical = 14.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // Maintenance warning banner
+    if (licenseState.maintenanceActive) {
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.amberSoft,
+        border = BorderStroke(1.dp, palette.amber),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(Icons.Rounded.Engineering, contentDescription = null, tint = palette.amber, modifier = Modifier.size(22.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Maintenance serveur en cours", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary)
+            Text(
+              licenseState.maintenanceMessage.ifBlank { "Les bots actifs seront réactivés automatiquement après la maintenance." },
+              fontSize = 11.sp,
+              color = palette.textSecondary,
+            )
+          }
+        }
+      }
+    }
+
+    // Unread admin notifications banner
+    if (licenseState.unreadNotifications > 0) {
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.primarySoft,
+        border = BorderStroke(1.dp, palette.primary),
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .clip(RoundedCornerShape(16.dp))
+          .clickable { onOpenThemes() }
+          .testTag("home_unread_notifications_banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              "${licenseState.unreadNotifications} message(s) non lu(s) de l'admin",
+              fontWeight = FontWeight.Bold,
+              fontSize = 12.sp,
+              color = palette.textPrimary,
+            )
+            Text("Appuie pour ouvrir la boîte de réception", fontSize = 10.sp, color = palette.textSecondary)
+          }
+          Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = palette.primary)
+        }
+      }
+    }
+
     // Hero status card
     Surface(
       shape = RoundedCornerShape(22.dp),
-      color = PrNavy,
+      color = if (palette.isDark) palette.surfaceHigh else PrNavy,
+      border = if (palette.isDark) BorderStroke(1.dp, palette.border) else null,
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -113,7 +170,7 @@ fun HomeDashboardCard(
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text = state.activeSite.label,
-              color = PrCyan,
+              color = palette.primaryLight,
               fontSize = 12.sp,
               fontWeight = FontWeight.Bold,
             )
@@ -127,8 +184,8 @@ fun HomeDashboardCard(
           Surface(
             shape = RoundedCornerShape(99.dp),
             color = when {
-              state.isRunning && !state.isPaused -> PrEmerald
-              state.isRunning && state.isPaused -> PrAmber
+              state.isRunning && !state.isPaused -> palette.secondary
+              state.isRunning && state.isPaused -> palette.amber
               else -> Color(0xFF334155)
             },
           ) {
@@ -156,13 +213,23 @@ fun HomeDashboardCard(
           Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
             Text(
               text = if (state.followOnlyMode) "Abonnements seuls" else "Abonnements + Likes",
-              color = PrCyan,
+              color = palette.primaryLight,
               fontSize = 10.sp,
               fontWeight = FontWeight.Bold,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
           }
-          if (state.cycleBreakEnabled) {
+          if (state.useCustomTimingsMs) {
+            Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
+              Text(
+                text = "Manuel ms",
+                color = palette.amber,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              )
+            }
+          } else if (state.cycleBreakEnabled) {
             Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
               Text(
                 text = "Cycle : ${state.tasksInCurrentCycle}/${state.cycleMaxTasks} • Pause ${state.cycleBreakMinutes}m",
@@ -178,8 +245,8 @@ fun HomeDashboardCard(
         if (state.phase == AutomationPhase.COOLING_DOWN && state.cooldownRemainingSec > 0) {
           Surface(
             shape = RoundedCornerShape(12.dp),
-            color = PrAmber.copy(alpha = 0.2f),
-            border = BorderStroke(1.dp, PrAmber),
+            color = palette.amber.copy(alpha = 0.2f),
+            border = BorderStroke(1.dp, palette.amber),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Row(
@@ -187,19 +254,14 @@ fun HomeDashboardCard(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-              Text(
-                text = "Pause cycle : ${state.formattedCooldown}",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-              )
+              Text("Pause cycle : ${state.formattedCooldown}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
               OutlinedButton(
                 onClick = onSkipBreak,
-                border = BorderStroke(1.dp, PrAmber),
+                border = BorderStroke(1.dp, palette.amber),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("home_skip_break_button"),
               ) {
-                Text("Passer", color = PrAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Passer", color = palette.amber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
               }
             }
           }
@@ -209,8 +271,8 @@ fun HomeDashboardCard(
           Button(
             onClick = onStartPause,
             colors = ButtonDefaults.buttonColors(
-              containerColor = if (state.isRunning && !state.isPaused) PrAmber else PrCyan,
-              contentColor = Color.White,
+              containerColor = if (state.isRunning && !state.isPaused) palette.amber else palette.primary,
+              contentColor = if (state.isRunning && !state.isPaused) Color.White else palette.onPrimary,
             ),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("home_play_pause_button"),
@@ -234,11 +296,11 @@ fun HomeDashboardCard(
           if (state.isRunning) {
             OutlinedButton(
               onClick = onStop,
-              border = BorderStroke(1.dp, PrRed),
+              border = BorderStroke(1.dp, palette.danger),
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.height(48.dp).minimumInteractiveComponentSize().testTag("home_stop_button"),
             ) {
-              Icon(Icons.Rounded.Stop, contentDescription = "Arrêter", tint = PrRed, modifier = Modifier.size(18.dp))
+              Icon(Icons.Rounded.Stop, contentDescription = "Arrêter", tint = palette.danger, modifier = Modifier.size(18.dp))
             }
           }
 
@@ -252,25 +314,24 @@ fun HomeDashboardCard(
           }
         }
 
-        // Quick actions for 100% browser Instagram tab & floating PiP mode
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedButton(
             onClick = onOpenInstagramTab,
-            border = BorderStroke(1.dp, PrCyan.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, palette.primaryLight.copy(alpha = 0.6f)),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("home_open_ig_tab_button"),
           ) {
-            Icon(Icons.Rounded.Language, contentDescription = null, tint = PrCyan, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Language, contentDescription = null, tint = palette.primaryLight, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Onglet IG", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
           }
           OutlinedButton(
             onClick = onEnterPipMode,
-            border = BorderStroke(1.dp, PrEmerald.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.6f)),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("home_enter_pip_button"),
           ) {
-            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = PrEmerald, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Flottant (PiP)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
           }
@@ -278,20 +339,30 @@ fun HomeDashboardCard(
       }
     }
 
-    // Site Mode selector (TurboAbonnés disabled as unstable)
+    // Quick-access 2x2 hub cards
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      QuickFeatureCard(Icons.Rounded.ChatBubbleOutline, "Chat", "Global / DM / Groupe", palette.primary, onOpenChat, "home_quick_chat", Modifier.weight(1f))
+      QuickFeatureCard(Icons.Rounded.Palette, "Profil & 38 Thèmes", "Style & messages admin", palette.amber, onOpenThemes, "home_quick_themes", Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      QuickFeatureCard(Icons.Rounded.AutoAwesome, "Support IA", "Aide PR-Turbo en direct", palette.secondary, onOpenSupportAi, "home_quick_support_ai", Modifier.weight(1f))
+      QuickFeatureCard(Icons.Rounded.BugReport, "Logs (${state.crashReports.size})", "Diagnostic & crashs", if (state.crashReports.isEmpty()) palette.secondary else palette.danger, onOpenLogs, "home_quick_logs", Modifier.weight(1f))
+    }
+
+    // Site Mode selector
     Surface(
       shape = RoundedCornerShape(18.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Plateforme active", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
+        Text("Plateforme active", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Surface(
             shape = RoundedCornerShape(12.dp),
-            color = PrCyanSoft,
-            border = BorderStroke(1.dp, PrCyan),
+            color = palette.primarySoft,
+            border = BorderStroke(1.dp, palette.primary),
             modifier = Modifier
               .weight(1f)
               .minimumInteractiveComponentSize()
@@ -300,45 +371,29 @@ fun HomeDashboardCard(
               .testTag("site_mode_pr_social_only"),
           ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)) {
-              Text(
-                text = "PR Social (actif)",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = PrCyanDark,
-                maxLines = 1,
-              )
+              Text("PR Social (actif)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.primary, maxLines = 1)
             }
           }
           Surface(
             shape = RoundedCornerShape(12.dp),
-            color = PrSurfaceMuted,
-            border = BorderStroke(1.dp, PrBorder),
+            color = palette.surfaceHigh,
+            border = BorderStroke(1.dp, palette.border),
             modifier = Modifier.weight(1f).testTag("site_mode_turbo_disabled"),
           ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)) {
-              Text(
-                text = "Turbo désactivé",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = PrTextSecondary,
-                maxLines = 1,
-              )
+              Text("Turbo désactivé", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary, maxLines = 1)
             }
           }
         }
-        Text(
-          text = "TurboAbonnés est temporairement désactivé (instable).",
-          fontSize = 10.sp,
-          color = PrTextSecondary,
-        )
+        Text("TurboAbonnés est temporairement désactivé (instable).", fontSize = 10.sp, color = palette.textSecondary)
       }
     }
 
     // Live Metrics Grid
     Surface(
       shape = RoundedCornerShape(18.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -347,43 +402,32 @@ fun HomeDashboardCard(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("Statistiques en direct", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
+          Text("Statistiques en direct", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary)
           Surface(
             shape = RoundedCornerShape(10.dp),
-            color = PrSurfaceMuted,
+            color = palette.surfaceHigh,
             modifier = Modifier
               .minimumInteractiveComponentSize()
               .clip(RoundedCornerShape(10.dp))
               .clickable { onResetStats() }
               .testTag("home_reset_stats_button"),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(Icons.Rounded.Refresh, contentDescription = null, tint = PrTextSecondary, modifier = Modifier.size(14.dp))
-              Text("RAZ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrTextSecondary)
+            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
+              Text("RAZ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textSecondary)
             }
           }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          MetricTile("Abonnements", state.followsDone.toString(), PrCyan, PrCyanSoft, Modifier.weight(1f))
-          MetricTile("Likes", state.likesDone.toString(), PrEmerald, PrEmeraldSoft, Modifier.weight(1f))
-          MetricTile("Déjà faits", state.alreadyDoneSkipped.toString(), PrAmber, PrAmberSoft, Modifier.weight(1f))
+          MetricTile("Abonnements", state.followsDone.toString(), palette.primary, palette.primarySoft, Modifier.weight(1f))
+          MetricTile("Likes", state.likesDone.toString(), palette.secondary, palette.secondarySoft, Modifier.weight(1f))
+          MetricTile("Déjà faits", state.alreadyDoneSkipped.toString(), palette.amber, palette.amberSoft, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          MetricTile("Non-IG bloqués", state.nonIgBlockedCount.toString(), PrTextSecondary, PrSurfaceMuted, Modifier.weight(1f))
-          MetricTile("Erreurs", state.errorsCount.toString(), PrRed, PrRedSoft, Modifier.weight(1f))
-          MetricTile("Crashs logs", state.crashReports.size.toString(), if (state.crashReports.isEmpty()) PrEmerald else PrRed, if (state.crashReports.isEmpty()) PrEmeraldSoft else PrRedSoft, Modifier.weight(1f))
-        }
-        if (state.webViewRecoveriesCount > 0 || state.lastTaskLatencyMs > 0L) {
-          Text(
-            text = "Dernière tâche : ${state.lastTaskLatencyMs}ms • Auto-récupérations WebView : ${state.webViewRecoveriesCount} • Plafond : ${state.tasksInLastHour}/${state.maxTasksPerHour}/h",
-            fontSize = 11.sp,
-            color = PrTextSecondary,
-          )
+          MetricTile("Non-IG bloqués", state.nonIgBlockedCount.toString(), palette.textSecondary, palette.surfaceHigh, Modifier.weight(1f))
+          MetricTile("Erreurs", state.errorsCount.toString(), palette.danger, palette.dangerSoft, Modifier.weight(1f))
+          MetricTile("Crashs logs", state.crashReports.size.toString(), if (state.crashReports.isEmpty()) palette.secondary else palette.danger, if (state.crashReports.isEmpty()) palette.secondarySoft else palette.dangerSoft, Modifier.weight(1f))
         }
       }
     }
@@ -391,119 +435,89 @@ fun HomeDashboardCard(
     // Setup Checklist
     Surface(
       shape = RoundedCornerShape(18.dp),
-      color = PrSurface,
-      border = BorderStroke(1.dp, PrBorder),
+      color = palette.surface,
+      border = BorderStroke(1.dp, palette.border),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Préparation & protections", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PrTextPrimary)
-        SetupCheckRow(
-          icon = Icons.Rounded.Language,
-          title = "Instagram intégré (${state.activeInstagramPackageLabel})",
-          subtitle = if (state.useEmbeddedInstagram) {
-            "Actif : connecte-toi 1 fois dans l'onglet IG (zéro IG Lite requis)"
-          } else {
-            "Désactivé : mode externe IG Lite / Instagram utilisé"
-          },
-          ok = state.useEmbeddedInstagram,
-          onClick = onOpenInstagramTab,
-          tag = "setup_embedded_ig_row",
-        )
-        SetupCheckRow(
-          icon = Icons.Rounded.PictureInPictureAlt,
-          title = "Mode flottant (PiP) & Vue Double",
-          subtitle = "Surveille les tâches et Instagram en faisant autre chose",
-          ok = true,
-          onClick = onEnterPipMode,
-          tag = "setup_pip_row",
-        )
-        SetupCheckRow(
-          icon = Icons.Rounded.AccessibilityNew,
-          title = "Pont Accessibilité (optionnel)",
-          subtitle = if (state.isAccessibilityEnabled) {
-            "Actif (secours externe IG Lite prêt)"
-          } else if (state.useEmbeddedInstagram) {
-            "Non requis en mode 100 % navigateur"
-          } else {
-            "Requis pour cliquer S'abonner / Like hors navigateur"
-          },
-          ok = state.isAccessibilityEnabled || state.useEmbeddedInstagram,
-          onClick = onOpenAccessibility,
-          tag = "setup_accessibility_row",
-        )
-        SetupCheckRow(
-          icon = Icons.Rounded.Download,
-          title = "Instagram Lite (secours externe)",
-          subtitle = if (state.hasAnyInstagramApp) "Détecté en secours" else "Optionnel si le mode intégré est actif",
-          ok = state.hasAnyInstagramApp || state.useEmbeddedInstagram,
-          onClick = onOpenIgStore,
-          tag = "setup_ig_row",
-        )
-        SetupCheckRow(
-          icon = Icons.Rounded.Layers,
-          title = "Fenêtre flottante (HUD)",
-          subtitle = if (state.isOverlayPermissionGranted) "Autorisée" else "Optionnel : mini compteur hors appli",
-          ok = state.isOverlayPermissionGranted,
-          onClick = onOpenOverlay,
-          tag = "setup_overlay_row",
-        )
-        SetupCheckRow(
-          icon = Icons.Rounded.BatteryChargingFull,
-          title = "Batterie non restreinte",
-          subtitle = if (state.isBatteryOptimizationIgnored) "Protégé contre l'arrêt Android" else "Recommandé pour éviter les coupures",
-          ok = state.isBatteryOptimizationIgnored,
-          onClick = onOpenBattery,
-          tag = "setup_battery_row",
-        )
-        SetupCheckRow(
-          icon = Icons.Rounded.BugReport,
-          title = "Journal des crashs (${state.crashReports.size})",
-          subtitle = "Voir, copier ou partager tous les crashs et logs DOM",
-          ok = state.crashReports.isEmpty(),
-          onClick = onOpenLogs,
-          tag = "setup_crash_logs_row",
-        )
+        Text("Préparation & protections", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary)
+        SetupCheckRow(Icons.Rounded.Language, "Instagram intégré (${state.activeInstagramPackageLabel})", if (state.useEmbeddedInstagram) "Actif : zéro IG Lite requis" else "Mode externe IG Lite / Instagram", state.useEmbeddedInstagram, onOpenInstagramTab, "setup_embedded_ig_row")
+        SetupCheckRow(Icons.Rounded.PictureInPictureAlt, "Mode flottant (PiP) & Vue Double", "Surveille les tâches et Instagram en continu", true, onEnterPipMode, "setup_pip_row")
+        SetupCheckRow(Icons.Rounded.AccessibilityNew, "Pont Accessibilité (optionnel)", if (state.isAccessibilityEnabled) "Actif" else if (state.useEmbeddedInstagram) "Non requis en mode intégré" else "Requis hors navigateur", state.isAccessibilityEnabled || state.useEmbeddedInstagram, onOpenAccessibility, "setup_accessibility_row")
+        SetupCheckRow(Icons.Rounded.Download, "Instagram Lite (secours externe)", if (state.hasAnyInstagramApp) "Détecté" else "Optionnel en mode intégré", state.hasAnyInstagramApp || state.useEmbeddedInstagram, onOpenIgStore, "setup_ig_row")
+        SetupCheckRow(Icons.Rounded.Layers, "Fenêtre flottante (HUD)", if (state.isOverlayPermissionGranted) "Autorisée" else "Optionnel : mini compteur hors appli", state.isOverlayPermissionGranted, onOpenOverlay, "setup_overlay_row")
+        SetupCheckRow(Icons.Rounded.BatteryChargingFull, "Batterie non restreinte", if (state.isBatteryOptimizationIgnored) "Protégé contre l'arrêt Android" else "Recommandé pour éviter les coupures", state.isBatteryOptimizationIgnored, onOpenBattery, "setup_battery_row")
+        SetupCheckRow(Icons.Rounded.BugReport, "Journal des crashs (${state.crashReports.size})", "Voir, copier ou partager tous les crashs et logs DOM", state.crashReports.isEmpty(), onOpenLogs, "setup_crash_logs_row")
       }
     }
 
-    // Safety guarantees card
+    // Security card
     Surface(
       shape = RoundedCornerShape(18.dp),
-      color = PrEmeraldSoft,
-      border = BorderStroke(1.dp, PrEmerald.copy(alpha = 0.3f)),
+      color = palette.secondarySoft,
+      border = BorderStroke(1.dp, palette.secondary.copy(alpha = 0.35f)),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Row(
-        modifier = Modifier.padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top,
-      ) {
-        Icon(Icons.Rounded.Shield, contentDescription = null, tint = PrEmerald, modifier = Modifier.size(20.dp))
+      Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Icon(Icons.Rounded.Shield, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text("Sécurité & anti-erreurs intégrées", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = PrTextPrimary)
+          Text("Sécurité & anti-erreurs intégrées", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = palette.textPrimary)
           Text(
-            text = "• Filtre strict Instagram (bloque TikTok, YouTube, etc.)\n• Protection anti-délike / anti-désabonnement\n• Pause auto sur Captcha / Cloudflare / Login\n• Récupération auto si le navigateur plante\n• Aucun mot de passe stocké (cookies locaux)",
+            text = "• Coffre Keystore AES-256-GCM pour la session\n• Empreinte appareil anonymisée SHA-256\n• HTTPS uniquement & code d'activation masqué\n• Filtre strict Instagram + anti-délike / anti-désabonnement\n• Pause auto Captcha / Cloudflare / Login",
             fontSize = 11.sp,
-            color = PrTextSecondary,
+            color = palette.textSecondary,
             lineHeight = 16.sp,
           )
         }
       }
     }
 
-    // Support creator button
     OutlinedButton(
       onClick = onOpenDonation,
-      border = BorderStroke(1.dp, PrBorder),
+      border = BorderStroke(1.dp, palette.border),
       shape = RoundedCornerShape(14.dp),
       modifier = Modifier.fillMaxWidth().height(48.dp).minimumInteractiveComponentSize().testTag("home_donation_button"),
     ) {
-      Icon(Icons.Rounded.Favorite, contentDescription = null, tint = PrRed, modifier = Modifier.size(16.dp))
+      Icon(Icons.Rounded.Favorite, contentDescription = null, tint = palette.danger, modifier = Modifier.size(16.dp))
       Spacer(Modifier.width(8.dp))
-      Text("Soutenir le créateur", color = PrTextPrimary, fontWeight = FontWeight.SemiBold)
+      Text("Soutenir le créateur", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
     }
 
     Spacer(Modifier.height(12.dp))
+  }
+}
+
+@Composable
+private fun QuickFeatureCard(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  accent: Color,
+  onClick: () -> Unit,
+  tag: String,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalPrTurboTheme.current
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = palette.surface,
+    border = BorderStroke(1.dp, palette.border),
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(16.dp))
+      .clickable { onClick() }
+      .testTag(tag),
+  ) {
+    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+      Box(
+        modifier = Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+      }
+      Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary, maxLines = 1)
+      Text(subtitle, fontSize = 10.sp, color = palette.textSecondary, maxLines = 1)
+    }
   }
 }
 
@@ -515,13 +529,14 @@ private fun MetricTile(
   bg: Color,
   modifier: Modifier = Modifier,
 ) {
+  val palette = LocalPrTurboTheme.current
   Surface(shape = RoundedCornerShape(12.dp), color = bg, modifier = modifier) {
     Column(
       modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Text(text = value, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = accent)
-      Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = PrTextSecondary, maxLines = 1)
+      Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary, maxLines = 1)
     }
   }
 }
@@ -535,9 +550,10 @@ private fun SetupCheckRow(
   onClick: () -> Unit,
   tag: String,
 ) {
+  val palette = LocalPrTurboTheme.current
   Surface(
     shape = RoundedCornerShape(12.dp),
-    color = PrSurfaceMuted,
+    color = palette.surfaceHigh,
     modifier = Modifier
       .fillMaxWidth()
       .minimumInteractiveComponentSize()
@@ -551,21 +567,21 @@ private fun SetupCheckRow(
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Box(
-        modifier = Modifier.size(34.dp).clip(CircleShape).background(if (ok) PrEmeraldSoft else PrAmberSoft),
+        modifier = Modifier.size(34.dp).clip(CircleShape).background(if (ok) palette.secondarySoft else palette.amberSoft),
         contentAlignment = Alignment.Center,
       ) {
         Icon(
           imageVector = if (ok) Icons.Rounded.CheckCircle else icon,
           contentDescription = null,
-          tint = if (ok) PrEmerald else PrAmber,
+          tint = if (ok) palette.secondary else palette.amber,
           modifier = Modifier.size(18.dp),
         )
       }
       Column(modifier = Modifier.weight(1f)) {
-        Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrTextPrimary)
-        Text(text = subtitle, fontSize = 11.sp, color = PrTextSecondary, maxLines = 1)
+        Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+        Text(text = subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1)
       }
-      Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = PrTextSecondary, modifier = Modifier.size(18.dp))
+      Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
     }
   }
 }

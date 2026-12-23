@@ -180,6 +180,10 @@ object AutomationCoordinator {
             activeSite = initialSite,
             currentUrl = initialSite.tasksUrl,
             speedPercent = saved.speedPercent,
+            fastRecognitionEnabled = saved.fastRecognitionEnabled,
+            useCustomTimingsMs = saved.useCustomTimingsMs,
+            customTimingsMs = saved.customTimingsMs,
+            customization = saved.customization,
             humanJitterEnabled = saved.humanJitterEnabled,
             autoSwitchOnNoTasks = saved.autoSwitchOnNoTasks,
             skipComments = saved.skipComments,
@@ -544,10 +548,66 @@ object AutomationCoordinator {
 
   fun setSpeedPercent(percent: Int) {
     val clamped = percent.coerceIn(PrTurboSpeedEngine.MIN_SPEED_PERCENT, PrTurboSpeedEngine.MAX_SPEED_PERCENT)
-    _state.update { it.copy(speedPercent = clamped) }
+    _state.update { it.copy(speedPercent = clamped, useCustomTimingsMs = false) }
     persistPreferences()
     val t = _state.value.timings
     log(LogLevel.INFO, "Vitesse réglée : ${t.speedPercent}% (${t.modeLabel})", category = LogCategory.SPEED)
+  }
+
+  fun setFastRecognitionEnabled(enabled: Boolean) {
+    _state.update { it.copy(fastRecognitionEnabled = enabled) }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      if (enabled) "Reconnaissance rapide Turbo activée" else "Reconnaissance standard activée",
+      category = LogCategory.SPEED,
+    )
+  }
+
+  fun setUseCustomTimingsMs(enabled: Boolean) {
+    _state.update { current ->
+      val synced = if (enabled && !current.useCustomTimingsMs) {
+        current.timings.toCustomTimings(
+          preVerifyDelayMs = current.preVerifyDelaySec * 1_000L,
+          reverifyDelayMs = current.reverifyDelaySec * 1_000L,
+        )
+      } else {
+        current.customTimingsMs
+      }
+      current.copy(useCustomTimingsMs = enabled, customTimingsMs = synced)
+    }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      if (enabled) "Mode délais manuels exacts (0 ms → +∞) activé" else "Retour au curseur de vitesse automatique",
+      category = LogCategory.SPEED,
+    )
+  }
+
+  fun updateCustomTimingsMs(updated: CustomTimingsMs) {
+    val safe = updated.copy(
+      domScanIntervalMs = updated.domScanIntervalMs.coerceAtLeast(0L),
+      domClickDelayMs = updated.domClickDelayMs.coerceAtLeast(0L),
+      igLoadWaitMs = updated.igLoadWaitMs.coerceAtLeast(0L),
+      igPollIntervalMs = updated.igPollIntervalMs.coerceAtLeast(0L),
+      igVerifyDelayMs = updated.igVerifyDelayMs.coerceAtLeast(0L),
+      igTimeoutMs = updated.igTimeoutMs.coerceAtLeast(0L),
+      returnToBrowserDelayMs = updated.returnToBrowserDelayMs.coerceAtLeast(0L),
+      preVerifyDelayMs = updated.preVerifyDelayMs.coerceAtLeast(0L),
+      reverifyDelayMs = updated.reverifyDelayMs.coerceAtLeast(0L),
+    )
+    _state.update { it.copy(customTimingsMs = safe) }
+    persistPreferences()
+  }
+
+  fun updateCustomization(updated: com.example.ui.theme.CustomizationSettings) {
+    val safe = updated.copy(
+      fontScale = updated.fontScale.coerceIn(0.85f, 1.25f),
+      avatarEmoji = updated.avatarEmoji.ifBlank { "⚡" },
+      bio = updated.bio.take(160),
+    )
+    _state.update { it.copy(customization = safe) }
+    persistPreferences()
   }
 
   fun setHumanJitterEnabled(enabled: Boolean) {
@@ -1880,7 +1940,7 @@ object AutomationCoordinator {
     persistStats()
     if (task.useInBrowser) {
       val settleMs = if (outcome == IgScreenOutcome.READY_TO_ACT || outcome == IgScreenOutcome.ALREADY_DONE) {
-        maxOf(_state.value.preVerifyDelaySec * 1_000L, _state.value.timings.returnToBrowserDelayMs)
+        maxOf(_state.value.effectivePreVerifyDelayMs, _state.value.timings.returnToBrowserDelayMs)
       } else {
         minOf(_state.value.timings.returnToBrowserDelayMs, 1_200L)
       }
@@ -1956,8 +2016,12 @@ object AutomationCoordinator {
   }
 
   private fun scheduleReverifyCountdown(detectedSec: Int, handle: String) {
-    val baseSec = maxOf(detectedSec, _state.value.reverifyDelaySec)
-    val waitMs = maxOf((baseSec * 1_000L) + (reverifyAttempts - 1) * 1_000L, 2_000L)
+    val waitMs = if (_state.value.useCustomTimingsMs) {
+      maxOf(detectedSec * 1_000L, _state.value.effectiveReverifyDelayMs)
+    } else {
+      val baseSec = maxOf(detectedSec, _state.value.reverifyDelaySec)
+      maxOf((baseSec * 1_000L) + (reverifyAttempts - 1) * 1_000L, 2_000L)
+    }
     lastReverifyAllowedAtMs = System.currentTimeMillis() + waitMs
     log(
       LogLevel.INFO,
@@ -2245,6 +2309,10 @@ object AutomationCoordinator {
           PersistedSettings(
             siteMode = s.siteMode,
             speedPercent = s.speedPercent,
+            fastRecognitionEnabled = s.fastRecognitionEnabled,
+            useCustomTimingsMs = s.useCustomTimingsMs,
+            customTimingsMs = s.customTimingsMs,
+            customization = s.customization,
             humanJitterEnabled = s.humanJitterEnabled,
             autoSwitchOnNoTasks = s.autoSwitchOnNoTasks,
             skipComments = s.skipComments,

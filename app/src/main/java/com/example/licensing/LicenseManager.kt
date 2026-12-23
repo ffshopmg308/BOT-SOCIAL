@@ -30,16 +30,26 @@ data class LicenseState(
   val isActivated: Boolean = false,
   val isEnabled: Boolean = true,
   val isOfflineLocked: Boolean = false,
+  val isBanned: Boolean = false,
+  val bannedUntil: String? = null,
+  val maintenanceActive: Boolean = false,
+  val maintenanceMessage: String = "",
+  val unreadNotifications: Int = 0,
   val botPseudo: String = "",
   val activationCodeMasked: String = "",
+  val bio: String = "",
+  val avatarEmoji: String = "⚡",
+  val themeId: String = "cyan_daylight",
+  val displayStyle: String = "modern",
+  val isKeystoreSecured: Boolean = false,
   val errorMessage: String? = null,
   val lockMessage: String? = null,
 ) {
   val requiresGate: Boolean
-    get() = !(isConfigured && isActivated && isEnabled && !isOfflineLocked)
+    get() = !(isConfigured && isActivated && isEnabled && !isOfflineLocked && !isBanned)
 
   val canRunBot: Boolean
-    get() = isConfigured && isActivated && isEnabled && !isOfflineLocked
+    get() = isConfigured && isActivated && isEnabled && !isOfflineLocked && !isBanned && !maintenanceActive
 }
 
 sealed class ActivateResult {
@@ -48,15 +58,30 @@ sealed class ActivateResult {
 }
 
 sealed class HeartbeatResult {
-  data class Ok(val isEnabled: Boolean, val pseudo: String, val message: String?) : HeartbeatResult()
+  data class Ok(
+    val isEnabled: Boolean,
+    val pseudo: String,
+    val message: String?,
+    val isBanned: Boolean = false,
+    val bannedUntil: String? = null,
+    val maintenanceActive: Boolean = false,
+    val maintenanceMessage: String = "",
+    val unreadNotifications: Int = 0,
+    val bio: String = "",
+    val avatarEmoji: String = "",
+    val themeId: String = "",
+    val displayStyle: String = "",
+  ) : HeartbeatResult()
+
   data class Unauthorized(val message: String) : HeartbeatResult()
   data class NetworkError(val message: String) : HeartbeatResult()
 }
 
 /**
  * Online Supabase licensing & remote control manager for PR-Turbo.
- * Uses only built-in HttpURLConnection + DataStore (zero extra Gradle dependencies).
- * Calls strictly SECURITY DEFINER RPC endpoints with the public anon key — never embeds admin credentials.
+ * - Encrypts bot_token with Android Keystore AES-256-GCM via PrTurboSecureVault.
+ * - Uses anonymized SHA-256 device fingerprint instead of raw identifiers.
+ * - Enforces HTTPS-only RPC transport with the public anon key — never embeds admin credentials.
  */
 object LicenseManager {
   private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
@@ -66,6 +91,14 @@ object LicenseManager {
   private val KEY_ACTIVATED = booleanPreferencesKey("is_activated")
   private val KEY_ENABLED = booleanPreferencesKey("is_enabled")
   private val KEY_LOCK_REASON = stringPreferencesKey("lock_reason")
+  private val KEY_BANNED = booleanPreferencesKey("is_banned")
+  private val KEY_BANNED_UNTIL = stringPreferencesKey("banned_until")
+  private val KEY_MAINTENANCE_ACTIVE = booleanPreferencesKey("maintenance_active")
+  private val KEY_MAINTENANCE_MSG = stringPreferencesKey("maintenance_message")
+  private val KEY_BIO = stringPreferencesKey("profile_bio")
+  private val KEY_AVATAR = stringPreferencesKey("profile_avatar")
+  private val KEY_THEME_ID = stringPreferencesKey("profile_theme_id")
+  private val KEY_DISPLAY_STYLE = stringPreferencesKey("profile_display_style")
 
   private val CODE_REGEX = Regex("^[A-Z0-9]{12}$")
   private val PSEUDO_REGEX = Regex("^[A-Za-z0-9_.-]{3,24}$")
@@ -74,8 +107,30 @@ object LicenseManager {
   val state: StateFlow<LicenseState> = _state.asStateFlow()
 
   @Volatile private var appContext: Context? = null
+  @Volatile private var secureVault: PrTurboSecureVault? = null
   @Volatile private var cachedToken: String = ""
   @Volatile private var cachedDeviceId: String = ""
+
+  internal fun currentBotToken(): String = cachedToken
+  internal fun currentDeviceId(): String = cachedDeviceId
+
+  internal fun updateProfileSnapshot(bio: String, avatarEmoji: String, themeId: String, displayStyle: String) {
+    _state.update {
+      it.copy(
+        bio = bio,
+        avatarEmoji = avatarEmoji.ifBlank { it.avatarEmoji },
+        themeId = themeId.ifBlank { it.themeId },
+        displayStyle = displayStyle.ifBlank { it.displayStyle },
+      )
+    }
+  }
+
+  internal fun updateUnreadNotifications(count: Int) {
+    _state.update { it.copy(unreadNotifications = count.coerceAtLeast(0)) }
+  }
+
+  internal suspend fun postAuthorizedRpc(rpcName: String, jsonBody: String): Pair<Int, String> =
+    postRpc(rpcName, jsonBody)
 
   fun isSupabaseConfigured(): Boolean {
     val url = BuildConfig.SUPABASE_URL.trim()
@@ -131,6 +186,15 @@ object LicenseManager {
           isEnabled = obj.optBoolean("is_active", true),
           pseudo = obj.optString("pseudo", ""),
           message = obj.optString("message", "").takeIf { it.isNotBlank() },
+          isBanned = obj.optBoolean("is_banned", false),
+          bannedUntil = obj.optString("banned_until", "").takeIf { it.isNotBlank() && it != "null" },
+          maintenanceActive = obj.optBoolean("maintenance_active", false),
+          maintenanceMessage = obj.optString("maintenance_message", ""),
+          unreadNotifications = obj.optInt("unread_notifications", 0).coerceAtLeast(0),
+          bio = obj.optString("bio", ""),
+          avatarEmoji = obj.optString("avatar_emoji", ""),
+          themeId = obj.optString("theme_id", ""),
+          displayStyle = obj.optString("display_style", ""),
         )
       } else {
         val code = obj.optString("code", "")
@@ -149,20 +213,60 @@ object LicenseManager {
   suspend fun initAndVerify(context: Context) {
     val ctx = context.applicationContext
     appContext = ctx
+    val vault = secureVault ?: PrTurboSecureVault(ctx).also { secureVault = it }
+    val keystoreReady = vault.isHardwareKeystoreReady
     val configured = isSupabaseConfigured()
     val prefs = ctx.licenseDataStore.data.first()
+
     var deviceId = prefs[KEY_DEVICE_ID].orEmpty()
     if (deviceId.isBlank()) {
-      deviceId = UUID.randomUUID().toString()
+      deviceId = runCatching { vault.computeDeviceFingerprint() }
+        .getOrElse { UUID.randomUUID().toString() }
+        .ifBlank { UUID.randomUUID().toString() }
       ctx.licenseDataStore.edit { it[KEY_DEVICE_ID] = deviceId }
     }
     cachedDeviceId = deviceId
-    cachedToken = prefs[KEY_BOT_TOKEN].orEmpty()
+
+    // Migrate legacy plaintext bot_token into Android Keystore AES-256-GCM vault if available
+    val vaultToken = vault.loadBotToken()
+    val legacyToken = prefs[KEY_BOT_TOKEN].orEmpty()
+    val resolvedToken = when {
+      vaultToken.isNotBlank() -> {
+        if (legacyToken.isNotBlank()) {
+          ctx.licenseDataStore.edit { it.remove(KEY_BOT_TOKEN) }
+        }
+        vaultToken
+      }
+      legacyToken.isNotBlank() -> {
+        if (keystoreReady) {
+          vault.saveBotToken(legacyToken)
+          if (vault.loadBotToken().isNotBlank()) {
+            ctx.licenseDataStore.edit { it.remove(KEY_BOT_TOKEN) }
+          }
+        }
+        legacyToken
+      }
+      else -> ""
+    }
+    cachedToken = resolvedToken
+
     val pseudo = prefs[KEY_BOT_PSEUDO].orEmpty()
-    val code = prefs[KEY_CODE].orEmpty()
+    val rawCode = prefs[KEY_CODE].orEmpty()
+    val maskedCode = vault.loadMaskedCode().ifBlank {
+      val m = maskCode(rawCode)
+      if (rawCode.isNotBlank()) {
+        vault.saveMaskedCode(rawCode)
+        ctx.licenseDataStore.edit { it.remove(KEY_CODE) }
+      }
+      m
+    }
     val activated = prefs[KEY_ACTIVATED] ?: false
     val enabled = prefs[KEY_ENABLED] ?: true
     val lockReason = prefs[KEY_LOCK_REASON]
+    val banned = prefs[KEY_BANNED] ?: false
+    val bannedUntil = prefs[KEY_BANNED_UNTIL]
+    val maintenanceActive = prefs[KEY_MAINTENANCE_ACTIVE] ?: false
+    val maintenanceMsg = prefs[KEY_MAINTENANCE_MSG].orEmpty()
 
     _state.update {
       it.copy(
@@ -170,8 +274,17 @@ object LicenseManager {
         isInitialized = true,
         isActivated = activated && cachedToken.isNotBlank(),
         isEnabled = enabled,
+        isBanned = banned,
+        bannedUntil = bannedUntil,
+        maintenanceActive = maintenanceActive,
+        maintenanceMessage = maintenanceMsg,
         botPseudo = pseudo,
-        activationCodeMasked = maskCode(code),
+        activationCodeMasked = maskedCode,
+        bio = prefs[KEY_BIO].orEmpty(),
+        avatarEmoji = prefs[KEY_AVATAR].orEmpty().ifBlank { "⚡" },
+        themeId = prefs[KEY_THEME_ID].orEmpty().ifBlank { "cyan_daylight" },
+        displayStyle = prefs[KEY_DISPLAY_STYLE].orEmpty().ifBlank { "modern" },
+        isKeystoreSecured = keystoreReady,
         lockMessage = lockReason,
       )
     }
@@ -197,8 +310,11 @@ object LicenseManager {
       return false
     }
     val ctx = appContext ?: return false
+    val vault = secureVault ?: PrTurboSecureVault(ctx).also { secureVault = it }
     if (cachedDeviceId.isBlank()) {
-      cachedDeviceId = UUID.randomUUID().toString()
+      cachedDeviceId = runCatching { vault.computeDeviceFingerprint() }
+        .getOrElse { UUID.randomUUID().toString() }
+        .ifBlank { UUID.randomUUID().toString() }
       ctx.licenseDataStore.edit { it[KEY_DEVICE_ID] = cachedDeviceId }
     }
 
@@ -221,12 +337,19 @@ object LicenseManager {
     return when (val parsed = parseActivateResponse(result.second)) {
       is ActivateResult.Success -> {
         cachedToken = parsed.botToken
+        val keystoreReady = vault.isHardwareKeystoreReady
+        if (keystoreReady) {
+          vault.saveBotToken(parsed.botToken)
+        }
+        vault.saveMaskedCode(code)
         ctx.licenseDataStore.edit {
-          it[KEY_BOT_TOKEN] = parsed.botToken
+          if (keystoreReady) it.remove(KEY_BOT_TOKEN) else it[KEY_BOT_TOKEN] = parsed.botToken
+          it.remove(KEY_CODE)
           it[KEY_BOT_PSEUDO] = parsed.pseudo.ifBlank { pseudo }
-          it[KEY_CODE] = code
           it[KEY_ACTIVATED] = true
           it[KEY_ENABLED] = parsed.isEnabled
+          it[KEY_BANNED] = false
+          it.remove(KEY_BANNED_UNTIL)
           it.remove(KEY_LOCK_REASON)
         }
         _state.update {
@@ -235,8 +358,11 @@ object LicenseManager {
             isActivated = true,
             isEnabled = parsed.isEnabled,
             isOfflineLocked = false,
+            isBanned = false,
+            bannedUntil = null,
             botPseudo = parsed.pseudo.ifBlank { pseudo },
             activationCodeMasked = maskCode(code),
+            isKeystoreSecured = keystoreReady,
             errorMessage = null,
             lockMessage = if (parsed.isEnabled) null else "Ce bot a été désactivé par l'administrateur.",
           )
@@ -251,8 +377,8 @@ object LicenseManager {
   }
 
   /**
-   * Sends a lightweight heartbeat (~200-300 bytes) reporting tasks done, earnings, and checking remote enable/disable.
-   * Returns true if the bot is allowed to keep running, false if remotely disabled or unauthorized.
+   * Sends a lightweight heartbeat reporting tasks done, earnings, ban state, maintenance state,
+   * unread admin notifications, and remote enable/disable.
    */
   suspend fun verifyOnline(
     follows: Int,
@@ -308,10 +434,25 @@ object LicenseManager {
     return when (val parsed = parseHeartbeatResponse(body)) {
       is HeartbeatResult.Ok -> {
         val ctx = appContext
-        val reason = if (parsed.isEnabled) null else (parsed.message ?: "Ce bot a été désactivé par l'administrateur.")
+        val blocked = !parsed.isEnabled || parsed.isBanned
+        val reason = when {
+          parsed.isBanned -> parsed.message ?: "Ce bot est temporairement suspendu par l'administrateur."
+          parsed.maintenanceActive && !parsed.isEnabled ->
+            parsed.maintenanceMessage.ifBlank { parsed.message ?: "Maintenance en cours. Réactivation automatique ensuite." }
+          !parsed.isEnabled -> parsed.message ?: "Ce bot a été désactivé par l'administrateur."
+          else -> null
+        }
         ctx?.licenseDataStore?.edit {
           it[KEY_ENABLED] = parsed.isEnabled
+          it[KEY_BANNED] = parsed.isBanned
+          if (parsed.bannedUntil != null) it[KEY_BANNED_UNTIL] = parsed.bannedUntil else it.remove(KEY_BANNED_UNTIL)
+          it[KEY_MAINTENANCE_ACTIVE] = parsed.maintenanceActive
+          it[KEY_MAINTENANCE_MSG] = parsed.maintenanceMessage
           if (parsed.pseudo.isNotBlank()) it[KEY_BOT_PSEUDO] = parsed.pseudo
+          if (parsed.bio.isNotBlank()) it[KEY_BIO] = parsed.bio
+          if (parsed.avatarEmoji.isNotBlank()) it[KEY_AVATAR] = parsed.avatarEmoji
+          if (parsed.themeId.isNotBlank()) it[KEY_THEME_ID] = parsed.themeId
+          if (parsed.displayStyle.isNotBlank()) it[KEY_DISPLAY_STYLE] = parsed.displayStyle
           if (reason != null) it[KEY_LOCK_REASON] = reason else it.remove(KEY_LOCK_REASON)
         }
         _state.update {
@@ -319,25 +460,39 @@ object LicenseManager {
             isChecking = false,
             isEnabled = parsed.isEnabled,
             isOfflineLocked = false,
+            isBanned = parsed.isBanned,
+            bannedUntil = parsed.bannedUntil,
+            maintenanceActive = parsed.maintenanceActive,
+            maintenanceMessage = parsed.maintenanceMessage,
+            unreadNotifications = parsed.unreadNotifications,
             botPseudo = parsed.pseudo.ifBlank { it.botPseudo },
+            bio = parsed.bio.ifBlank { it.bio },
+            avatarEmoji = parsed.avatarEmoji.ifBlank { it.avatarEmoji },
+            themeId = parsed.themeId.ifBlank { it.themeId },
+            displayStyle = parsed.displayStyle.ifBlank { it.displayStyle },
             lockMessage = reason,
             errorMessage = null,
           )
         }
-        parsed.isEnabled
+        !blocked
       }
       is HeartbeatResult.Unauthorized -> {
         cachedToken = ""
+        secureVault?.clearBotToken()
         appContext?.licenseDataStore?.edit {
           it.remove(KEY_BOT_TOKEN)
           it[KEY_ACTIVATED] = false
           it[KEY_ENABLED] = false
+          it[KEY_BANNED] = false
+          it.remove(KEY_BANNED_UNTIL)
         }
         _state.update {
           it.copy(
             isChecking = false,
             isActivated = false,
             isEnabled = false,
+            isBanned = false,
+            bannedUntil = null,
             errorMessage = parsed.message,
           )
         }
@@ -365,6 +520,9 @@ object LicenseManager {
     var conn: HttpURLConnection? = null
     try {
       val baseUrl = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
+      if (!baseUrl.startsWith("https://")) {
+        return@withContext -1 to ""
+      }
       val anonKey = BuildConfig.SUPABASE_ANON_KEY.trim()
       val endpoint = URL("$baseUrl/rest/v1/rpc/$rpcName")
       conn = (endpoint.openConnection() as HttpURLConnection).apply {
@@ -372,6 +530,7 @@ object LicenseManager {
         connectTimeout = 9_000
         readTimeout = 9_000
         doOutput = true
+        instanceFollowRedirects = false
         setRequestProperty("Content-Type", "application/json")
         setRequestProperty("apikey", anonKey)
         setRequestProperty("Authorization", "Bearer $anonKey")

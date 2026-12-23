@@ -119,6 +119,8 @@ fun LicenseGateScreen(
       Text(
         text = when {
           !licenseState.isConfigured -> "Configuration requise"
+          licenseState.isActivated && licenseState.isBanned -> "Bot suspendu"
+          licenseState.isActivated && licenseState.maintenanceActive && !licenseState.isEnabled -> "Maintenance en cours"
           licenseState.isActivated && !licenseState.isEnabled -> "Bot désactivé"
           licenseState.isOfflineLocked -> "Vérification hors ligne"
           else -> "Activation PR-Turbo"
@@ -170,15 +172,28 @@ fun LicenseGateScreen(
               )
             }
 
-            licenseState.isActivated && !licenseState.isEnabled -> {
+            licenseState.isActivated && (!licenseState.isEnabled || licenseState.isBanned) -> {
               Text(
-                text = licenseState.lockMessage ?: "Ce bot a été désactivé par l'administrateur.",
-                color = Color(0xFFFCA5A5),
+                text = licenseState.lockMessage ?: when {
+                  licenseState.isBanned -> "Ce bot est temporairement suspendu par l'administrateur."
+                  licenseState.maintenanceActive -> licenseState.maintenanceMessage.ifBlank { "Maintenance serveur en cours. Ton bot sera réactivé automatiquement." }
+                  else -> "Ce bot a été désactivé par l'administrateur."
+                },
+                color = if (licenseState.maintenanceActive && !licenseState.isBanned) Color(0xFFFDE68A) else Color(0xFFFCA5A5),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
                 lineHeight = 20.sp,
               )
+              if (licenseState.isBanned && !licenseState.bannedUntil.isNullOrBlank()) {
+                Text(
+                  text = "Fin estimée : ${licenseState.bannedUntil}",
+                  color = Color(0xFFFDE68A),
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                )
+              }
               if (licenseState.botPseudo.isNotBlank()) {
                 Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
                   Text(
@@ -191,7 +206,11 @@ fun LicenseGateScreen(
                 }
               }
               Text(
-                text = "Contacte l'administrateur pour réactiver ton accès puis appuie sur Vérifier.",
+                text = if (licenseState.maintenanceActive && !licenseState.isBanned) {
+                  "Dès que la maintenance est terminée, appuie sur Vérifier le statut."
+                } else {
+                  "Contacte l'administrateur pour réactiver ton accès puis appuie sur Vérifier."
+                },
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
