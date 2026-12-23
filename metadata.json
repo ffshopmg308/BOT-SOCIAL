@@ -1,6 +1,6 @@
 {
-  "name": "A-Free-Bot",
-  "description": "Bot Android ultra-léger pour AFree : Mode Shorts et Mode Vidéos avec détection pixel orange stricte anti-délike et contrôle flottant.",
+  "name": "PR-Turbo",
+  "description": "Navigateur dédié PR Social & TurboAbonnés avec interception automatique vers Instagram Lite, filtre strict Instagram, réglage de vitesse avancé et journal détaillé des crashs.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

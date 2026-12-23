@@ -55,14 +55,14 @@ Ce guide explique pas à pas comment activer :
 
 ---
 
-## Étape 4 — Utiliser le panel admin (et mettre à jour la base)
+## Étape 4 — Utiliser le panel admin
 
-- **Mise à jour sans perte de données** : si ta base Supabase existait déjà, colle à nouveau tout le contenu de `admin-panel/supabase_schema.sql` dans **Supabase → SQL Editor → Run** pour activer le **Mode Maintenance**, les **Notifications Admin**, les **Profils & Chat**, le **Journal de sécurité**, les banns temporaires et les filtres sans effacer tes bots ni tes codes existants.
-- Connecte-toi avec les identifiants administrateur définis dans `supabase_schema.sql` (verrouillage automatique anti-bruteforce après 8 tentatives échouées).
-- **Profil complet du bot** : clique sur n'importe quel bot ou sur son bouton **Profil** pour voir son avatar, sa bio, son thème choisi, ses statistiques complètes, son code complet, l'empreinte appareil, sa note admin, ses notifications et agir directement dessus.
-- **Mode Maintenance** : désactive en un clic tous les bots actifs, puis réactive automatiquement **uniquement** ceux mis en pause par la maintenance lorsque tu la termines (sans toucher aux bots bannis ou déjà désactivés manuellement).
-- **Notifications Admin** : envoie des messages (`Information`, `Succès`, `Avertissement`, `Urgent`) à **tous les bots**, à **un seul bot** ou à **une sélection multiple**.
-- **Génération illimitée** : choisis `10`, `100`, `500`, `1 000`, `5 000` ou tape **n'importe quel nombre**. Le site découpe automatiquement en lots de 2 000 et permet de copier ou exporter en **TXT / CSV**.
+- Connecte-toi avec les identifiants administrateur que tu as définis dans `supabase_schema.sql`.
+- **Génération illimitée** : choisis `10`, `100`, `500`, `1 000`, `5 000` ou tape **n'importe quel nombre**. Le site découpe automatiquement en lots de 2 000 pour éviter tout ralentissement, puis te permet de **Copier tout** ou d'exporter en **TXT / CSV**.
+- **Code personnalisé** : saisis exactement 12 lettres/chiffres — le serveur vérifie automatiquement qu'il n'existe pas déjà.
+- **Contrôle à distance des bots** :
+  - Tu vois en direct : statut (`En ligne`, `Actif`, `Désactivé`), pseudo, code masqué, abonnements, likes, total de tâches, gains et dernière activité.
+  - Clique sur **Désactiver** : le bot s'arrête automatiquement au prochain battement de cœur (max 2 minutes, ou instantanément à la réouverture) et reste bloqué jusqu'à ce que tu cliques sur **Réactiver**.
 
 ---
 
@@ -77,4 +77,3 @@ WHERE username = 'Lucifer308';
 ```
 
 Toutes les sessions précédentes expirent automatiquement sous 24h (ou immédiatement avec `DELETE FROM public.admin_sessions;`).
-
