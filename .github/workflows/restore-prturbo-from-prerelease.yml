@@ -307,7 +307,12 @@ jobs:
             cp -a .github/workflows/restore-prturbo-from-prerelease.yml /tmp/saved_restore_wf/
           fi
 
-          RSYNC_EXCLUDES=(--exclude='.git' --exclude='.git/**')
+          RSYNC_EXCLUDES=(
+            --exclude='.git'
+            --exclude='.git/**'
+            --exclude='admin-panel'
+            --exclude='admin-panel/**'
+          )
           if [ "${PRESERVE_WORKFLOWS}" = "true" ]; then
             RSYNC_EXCLUDES+=(--exclude='.github/workflows' --exclude='.github/workflows/**')
           fi
