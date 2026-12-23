@@ -1,6 +1,7 @@
 -- =====================================================================
--- PR-Turbo — Schéma Supabase sécurisé (Licences + Panel Admin)
+-- PR-Turbo — Schéma Supabase sécurisé (Licences + Panel Admin Avancé)
 -- À exécuter intégralement dans Supabase -> SQL Editor -> New Query
+-- (Compatible mise à jour sans perte de données existantes)
 -- =====================================================================
 
 -- 1. Extension cryptographique (Supabase place pgcrypto dans "extensions")
@@ -38,6 +39,9 @@ CREATE TABLE IF NOT EXISTS public.bots (
   bot_token text UNIQUE NOT NULL,
   device_id text NOT NULL,
   is_active boolean NOT NULL DEFAULT true,
+  banned_until timestamptz,
+  ban_reason text NOT NULL DEFAULT '',
+  admin_note text NOT NULL DEFAULT '',
   follows_done integer NOT NULL DEFAULT 0,
   likes_done integer NOT NULL DEFAULT 0,
   total_tasks integer NOT NULL DEFAULT 0,
@@ -47,9 +51,15 @@ CREATE TABLE IF NOT EXISTS public.bots (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Migration non-destructive si la table bots existait déjà
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS banned_until timestamptz;
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS ban_reason text NOT NULL DEFAULT '';
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS admin_note text NOT NULL DEFAULT '';
+
 -- Index utiles pour la rapidité du dashboard
 CREATE INDEX IF NOT EXISTS idx_activation_codes_used_created ON public.activation_codes(used, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bots_last_seen ON public.bots(last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bots_banned_until ON public.bots(banned_until);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON public.admin_sessions(expires_at);
 
 -- 3. Sécurité maximale : RLS activé sans aucune politique publique
@@ -192,7 +202,7 @@ BEGIN
 END;
 $$;
 
--- 7. RPC Application Android : Heartbeat léger (tâches, gains, statut actif/désactivé)
+-- 7. RPC Application Android : Heartbeat léger (statut actif, désactivation et bannissement temporaire)
 CREATE OR REPLACE FUNCTION public.bot_heartbeat(
   p_bot_token text,
   p_follows integer DEFAULT 0,
@@ -208,6 +218,9 @@ SET search_path = public, extensions
 AS $$
 DECLARE
   v_bot public.bots%ROWTYPE;
+  v_is_banned boolean := false;
+  v_effective_active boolean := false;
+  v_msg text := '';
 BEGIN
   IF p_bot_token IS NULL OR length(trim(p_bot_token)) < 20 THEN
     RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHORIZED', 'message', 'Session bot invalide.');
@@ -220,6 +233,27 @@ BEGIN
 
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'code', 'NOT_FOUND', 'message', 'Bot introuvable ou supprimé.');
+  END IF;
+
+  -- Si un bannissement temporaire a expiré, retour automatique à la normale
+  IF v_bot.banned_until IS NOT NULL AND v_bot.banned_until <= now() THEN
+    UPDATE public.bots
+    SET banned_until = NULL, ban_reason = ''
+    WHERE id = v_bot.id;
+    v_bot.banned_until := NULL;
+    v_bot.ban_reason := '';
+  END IF;
+
+  v_is_banned := v_bot.banned_until IS NOT NULL AND v_bot.banned_until > now();
+  v_effective_active := v_bot.is_active AND NOT v_is_banned;
+
+  IF v_is_banned THEN
+    v_msg := 'Bot banni temporairement jusqu''au ' || to_char(v_bot.banned_until AT TIME ZONE 'UTC', 'DD/MM HH24:MI') || ' UTC.';
+    IF length(trim(coalesce(v_bot.ban_reason, ''))) > 0 THEN
+      v_msg := v_msg || ' Motif : ' || v_bot.ban_reason;
+    END IF;
+  ELSIF NOT v_bot.is_active THEN
+    v_msg := 'Ce bot a été désactivé par l''administrateur.';
   END IF;
 
   UPDATE public.bots
@@ -235,8 +269,10 @@ BEGIN
   RETURN jsonb_build_object(
     'ok', true,
     'pseudo', v_bot.pseudo,
-    'is_active', v_bot.is_active,
-    'message', CASE WHEN v_bot.is_active THEN '' ELSE 'Ce bot a été désactivé par l''administrateur.' END
+    'is_active', v_effective_active,
+    'is_banned', v_is_banned,
+    'banned_until', v_bot.banned_until,
+    'message', v_msg
   );
 END;
 $$;
@@ -293,12 +329,12 @@ BEGIN
 END;
 $$;
 
--- 10. RPC Panel Admin : Tableau de bord complet (bots + codes + totaux)
+-- 10. RPC Panel Admin : Tableau de bord complet (bots + codes + totaux + banns)
 CREATE OR REPLACE FUNCTION public.admin_get_dashboard(
   p_session_token text,
   p_code_filter text DEFAULT 'all',
   p_code_search text DEFAULT '',
-  p_code_limit integer DEFAULT 500
+  p_code_limit integer DEFAULT 1000
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -307,24 +343,32 @@ SET search_path = public, extensions
 AS $$
 DECLARE
   v_admin_id uuid;
-  v_limit integer := LEAST(GREATEST(coalesce(p_code_limit, 500), 1), 2000);
-  v_search text := upper(regexp_replace(coalesce(p_code_search, ''), '[^A-Za-z0-9]', '', 'g'));
+  v_limit integer := LEAST(GREATEST(coalesce(p_code_limit, 1000), 1), 2000);
+  v_raw_search text := lower(trim(coalesce(p_code_search, '')));
+  v_code_search text := upper(regexp_replace(coalesce(p_code_search, ''), '[^A-Za-z0-9]', '', 'g'));
   v_stats jsonb;
   v_bots jsonb;
   v_codes jsonb;
 BEGIN
   v_admin_id := public._require_admin_session(p_session_token);
 
+  -- Nettoyage auto des bannissements arrivés à expiration
+  UPDATE public.bots
+  SET banned_until = NULL, ban_reason = ''
+  WHERE banned_until IS NOT NULL AND banned_until <= now();
+
   SELECT jsonb_build_object(
     'total_bots', count(*)::int,
-    'active_bots', count(*) FILTER (WHERE is_active)::int,
-    'online_bots', count(*) FILTER (WHERE is_active AND last_seen_at >= now() - interval '5 minutes')::int,
-    'disabled_bots', count(*) FILTER (WHERE NOT is_active)::int,
+    'active_bots', count(*) FILTER (WHERE is_active AND (banned_until IS NULL OR banned_until <= now()))::int,
+    'online_bots', count(*) FILTER (WHERE is_active AND (banned_until IS NULL OR banned_until <= now()) AND last_seen_at >= now() - interval '5 minutes')::int,
+    'disabled_bots', count(*) FILTER (WHERE NOT is_active AND (banned_until IS NULL OR banned_until <= now()))::int,
+    'banned_bots', count(*) FILTER (WHERE banned_until IS NOT NULL AND banned_until > now())::int,
     'total_tasks', coalesce(sum(total_tasks), 0)::bigint,
     'total_earnings_usd', coalesce(sum(earnings_usd), 0)::numeric(12,4),
     'total_codes', (SELECT count(*)::int FROM public.activation_codes),
     'available_codes', (SELECT count(*)::int FROM public.activation_codes WHERE NOT used),
-    'used_codes', (SELECT count(*)::int FROM public.activation_codes WHERE used)
+    'used_codes', (SELECT count(*)::int FROM public.activation_codes WHERE used),
+    'custom_codes', (SELECT count(*)::int FROM public.activation_codes WHERE is_custom)
   ) INTO v_stats
   FROM public.bots;
 
@@ -334,7 +378,11 @@ BEGIN
       id,
       pseudo,
       activation_code,
+      device_id,
       is_active,
+      banned_until,
+      ban_reason,
+      admin_note,
       follows_done,
       likes_done,
       total_tasks,
@@ -342,7 +390,8 @@ BEGIN
       app_version,
       last_seen_at,
       created_at,
-      (is_active AND last_seen_at >= now() - interval '5 minutes') AS is_online
+      (banned_until IS NOT NULL AND banned_until > now()) AS is_banned,
+      (is_active AND (banned_until IS NULL OR banned_until <= now()) AND last_seen_at >= now() - interval '5 minutes') AS is_online
     FROM public.bots
     ORDER BY last_seen_at DESC
   ) t;
@@ -362,8 +411,14 @@ BEGIN
       p_code_filter = 'all'
       OR (p_code_filter = 'available' AND NOT ac.used)
       OR (p_code_filter = 'used' AND ac.used)
+      OR (p_code_filter = 'custom' AND ac.is_custom)
+      OR (p_code_filter = 'auto' AND NOT ac.is_custom)
     )
-    AND (v_search = '' OR ac.code LIKE '%' || v_search || '%')
+    AND (
+      v_raw_search = ''
+      OR (v_code_search <> '' AND ac.code LIKE '%' || v_code_search || '%')
+      OR lower(coalesce(b.pseudo, '')) LIKE '%' || v_raw_search || '%'
+    )
     ORDER BY ac.created_at DESC
     LIMIT v_limit
   ) c;
@@ -379,7 +434,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
--- 11. RPC Panel Admin : Génération illimitée de codes (appelée en lots côté site web)
+-- 11. RPC Panel Admin : Génération illimitée de codes
 CREATE OR REPLACE FUNCTION public.admin_generate_codes(
   p_session_token text,
   p_count integer
@@ -404,9 +459,8 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'message', 'Indique un nombre supérieur ou égal à 1.');
   END IF;
 
-  -- Pour éviter un timeout HTTP sur un lot géant, le site envoie des lots de 2000 (sans limite totale !)
   IF v_target > 5000 THEN
-    RETURN jsonb_build_object('ok', false, 'message', 'Lot unitaire max : 5000 (le panel découpe automatiquement les demandes illimitées).');
+    RETURN jsonb_build_object('ok', false, 'message', 'Lot unitaire max : 5000.');
   END IF;
 
   v_max_attempts := v_target * 5 + 50;
@@ -467,7 +521,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
--- 13. RPC Panel Admin : Activer / Désactiver / Réactiver un bot à distance
+-- 13. RPC Panel Admin : Activer / Désactiver un bot à distance
 CREATE OR REPLACE FUNCTION public.admin_toggle_bot(
   p_session_token text,
   p_bot_id uuid,
@@ -503,7 +557,245 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
--- 14. RPC Panel Admin : Supprimer un code inutilisé
+-- 14. RPC Panel Admin : Désactiver TOUS les bots / Réactiver TOUS les bots (avec levée optionnelle des banns)
+CREATE OR REPLACE FUNCTION public.admin_toggle_all_bots(
+  p_session_token text,
+  p_is_active boolean,
+  p_clear_bans boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_count integer := 0;
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  UPDATE public.bots
+  SET
+    is_active = coalesce(p_is_active, false),
+    banned_until = CASE WHEN coalesce(p_clear_bans, false) THEN NULL ELSE banned_until END,
+    ban_reason = CASE WHEN coalesce(p_clear_bans, false) THEN '' ELSE ban_reason END
+  WHERE true;
+
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'updated_count', v_count,
+    'is_active', coalesce(p_is_active, false)
+  );
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- 15. RPC Panel Admin : Bannir temporairement un bot ou le faire revenir à la normale
+--     p_duration_minutes > 0 => banni pour N minutes (max 365 jours)
+--     p_duration_minutes <= 0 => débanni et remis actif immédiatement
+CREATE OR REPLACE FUNCTION public.admin_ban_bot(
+  p_session_token text,
+  p_bot_id uuid,
+  p_duration_minutes integer,
+  p_reason text DEFAULT ''
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_pseudo text;
+  v_mins integer := LEAST(GREATEST(coalesce(p_duration_minutes, 0), 0), 525600);
+  v_until timestamptz;
+  v_reason text := left(trim(coalesce(p_reason, '')), 180);
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  IF v_mins > 0 THEN
+    v_until := now() + make_interval(mins => v_mins);
+    UPDATE public.bots
+    SET banned_until = v_until, ban_reason = v_reason
+    WHERE id = p_bot_id
+    RETURNING pseudo INTO v_pseudo;
+  ELSE
+    v_until := NULL;
+    UPDATE public.bots
+    SET banned_until = NULL, ban_reason = '', is_active = true
+    WHERE id = p_bot_id
+    RETURNING pseudo INTO v_pseudo;
+  END IF;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'Bot introuvable.');
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'pseudo', v_pseudo,
+    'banned_until', v_until
+  );
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- 16. RPC Panel Admin : Supprimer définitivement un bot (avec option de libérer son code)
+CREATE OR REPLACE FUNCTION public.admin_delete_bot(
+  p_session_token text,
+  p_bot_id uuid,
+  p_release_code boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_bot public.bots%ROWTYPE;
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  SELECT * INTO v_bot
+  FROM public.bots
+  WHERE id = p_bot_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'Bot introuvable.');
+  END IF;
+
+  DELETE FROM public.bots WHERE id = p_bot_id;
+
+  IF coalesce(p_release_code, false) THEN
+    UPDATE public.activation_codes
+    SET used = false, used_by_bot_id = NULL, used_at = NULL
+    WHERE code = v_bot.activation_code;
+  ELSE
+    UPDATE public.activation_codes
+    SET used_by_bot_id = NULL
+    WHERE code = v_bot.activation_code;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'pseudo', v_bot.pseudo,
+    'code', v_bot.activation_code,
+    'code_released', coalesce(p_release_code, false)
+  );
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- 17. RPC Panel Admin : Actions groupées sur une sélection de bots
+CREATE OR REPLACE FUNCTION public.admin_bulk_bot_action(
+  p_session_token text,
+  p_bot_ids uuid[],
+  p_action text,
+  p_duration_minutes integer DEFAULT 0,
+  p_reason text DEFAULT ''
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_count integer := 0;
+  v_mins integer := LEAST(GREATEST(coalesce(p_duration_minutes, 0), 0), 525600);
+  v_reason text := left(trim(coalesce(p_reason, '')), 180);
+  v_codes text[];
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  IF p_bot_ids IS NULL OR array_length(p_bot_ids, 1) IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'Aucun bot sélectionné.');
+  END IF;
+
+  CASE lower(trim(coalesce(p_action, '')))
+    WHEN 'enable' THEN
+      UPDATE public.bots SET is_active = true WHERE id = ANY(p_bot_ids);
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+    WHEN 'disable' THEN
+      UPDATE public.bots SET is_active = false WHERE id = ANY(p_bot_ids);
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+    WHEN 'ban' THEN
+      IF v_mins < 1 THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'Durée de bannissement requise (> 0 min).');
+      END IF;
+      UPDATE public.bots
+      SET banned_until = now() + make_interval(mins => v_mins), ban_reason = v_reason
+      WHERE id = ANY(p_bot_ids);
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+    WHEN 'unban' THEN
+      UPDATE public.bots
+      SET banned_until = NULL, ban_reason = '', is_active = true
+      WHERE id = ANY(p_bot_ids);
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+    WHEN 'delete' THEN
+      SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE id = ANY(p_bot_ids);
+      DELETE FROM public.bots WHERE id = ANY(p_bot_ids);
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+      IF v_codes IS NOT NULL THEN
+        UPDATE public.activation_codes SET used_by_bot_id = NULL WHERE code = ANY(v_codes);
+      END IF;
+    WHEN 'delete_release' THEN
+      SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE id = ANY(p_bot_ids);
+      DELETE FROM public.bots WHERE id = ANY(p_bot_ids);
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+      IF v_codes IS NOT NULL THEN
+        UPDATE public.activation_codes SET used = false, used_by_bot_id = NULL, used_at = NULL WHERE code = ANY(v_codes);
+      END IF;
+    ELSE
+      RETURN jsonb_build_object('ok', false, 'message', 'Action groupée inconnue.');
+  END CASE;
+
+  RETURN jsonb_build_object('ok', true, 'updated_count', v_count);
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- 18. RPC Panel Admin : Note privée sur un bot
+CREATE OR REPLACE FUNCTION public.admin_update_bot_note(
+  p_session_token text,
+  p_bot_id uuid,
+  p_note text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_pseudo text;
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  UPDATE public.bots
+  SET admin_note = left(trim(coalesce(p_note, '')), 200)
+  WHERE id = p_bot_id
+  RETURNING pseudo INTO v_pseudo;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'Bot introuvable.');
+  END IF;
+
+  RETURN jsonb_build_object('ok', true, 'pseudo', v_pseudo);
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- 19. RPC Panel Admin : Supprimer un code inutilisé ou nettoyer tous les codes inutilisés
 CREATE OR REPLACE FUNCTION public.admin_delete_unused_code(
   p_session_token text,
   p_code text
@@ -532,7 +824,30 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
--- 15. Permissions d'exécution explicites sur les RPC uniquement
+CREATE OR REPLACE FUNCTION public.admin_purge_unused_codes(
+  p_session_token text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_count integer := 0;
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  DELETE FROM public.activation_codes WHERE used = false;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+
+  RETURN jsonb_build_object('ok', true, 'deleted_count', v_count);
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- 20. Permissions d'exécution explicites sur les RPC uniquement
 GRANT EXECUTE ON FUNCTION public.activate_bot_code(text, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.bot_heartbeat(text, integer, integer, integer, numeric, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_login(text, text) TO anon, authenticated;
@@ -541,4 +856,10 @@ GRANT EXECUTE ON FUNCTION public.admin_get_dashboard(text, text, text, integer) 
 GRANT EXECUTE ON FUNCTION public.admin_generate_codes(text, integer) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_create_custom_code(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_toggle_bot(text, uuid, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_toggle_all_bots(text, boolean, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_ban_bot(text, uuid, integer, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_bot(text, uuid, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_bulk_bot_action(text, uuid[], text, integer, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_bot_note(text, uuid, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_unused_code(text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_purge_unused_codes(text) TO anon, authenticated;

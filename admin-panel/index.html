@@ -14,7 +14,7 @@
     <section class="auth-card">
       <div class="brand-badge">PR-Turbo</div>
       <h1>Panel Administrateur</h1>
-      <p class="muted">Gestion des codes d'activation, suivi en direct des bots et contrôle à distance.</p>
+      <p class="muted">Gestion des codes d'activation, suivi en direct des bots, filtres avancés et contrôle à distance.</p>
 
       <div id="config-warning" class="alert alert-amber hidden">
         Configure d'abord <strong>config.js</strong> avec ton URL Supabase et ta clé publique <code>anon</code>.
@@ -42,6 +42,7 @@
         <span id="admin-name" class="muted"></span>
       </div>
       <div class="topbar-actions">
+        <span id="last-sync-label" class="muted small-inline"></span>
         <button id="refresh-btn" type="button" class="btn btn-secondary">Actualiser</button>
         <button id="logout-btn" type="button" class="btn btn-ghost">Déconnexion</button>
       </div>
@@ -53,12 +54,12 @@
         <article class="stat-card">
           <span class="stat-label">Bots enregistrés</span>
           <strong id="stat-total-bots" class="stat-value">0</strong>
-          <span id="stat-online-bots" class="stat-sub">0 en ligne</span>
+          <span id="stat-online-bots" class="stat-sub">0 en cours de travail</span>
         </article>
         <article class="stat-card">
-          <span class="stat-label">Bots actifs / désactivés</span>
+          <span class="stat-label">Actifs / Désactivés / Bannis</span>
           <strong id="stat-active-bots" class="stat-value text-emerald">0</strong>
-          <span id="stat-disabled-bots" class="stat-sub">0 désactivés</span>
+          <span id="stat-disabled-bots" class="stat-sub">0 désactivés · 0 bannis</span>
         </article>
         <article class="stat-card">
           <span class="stat-label">Tâches réalisées</span>
@@ -75,6 +76,22 @@
           <strong id="stat-available-codes" class="stat-value text-cyan">0</strong>
           <span id="stat-used-codes" class="stat-sub">0 utilisés / 0 total</span>
         </article>
+      </section>
+
+      <!-- Contrôle global des bots -->
+      <section class="panel global-control-panel" aria-label="Contrôle global des bots">
+        <div class="panel-header mb-0">
+          <div>
+            <h2>Contrôle global de la flotte</h2>
+            <p class="muted">Agis sur tous les bots en un clic (arrêt d'urgence, reprise générale ou levée de tous les banns).</p>
+          </div>
+          <div class="btn-group">
+            <button id="disable-all-btn" type="button" class="btn btn-danger">Tout désactiver</button>
+            <button id="enable-all-btn" type="button" class="btn btn-success">Tout réactiver</button>
+            <button id="unban-all-btn" type="button" class="btn btn-cyan-soft">Tout débannir &amp; réactiver</button>
+            <button id="export-bots-csv-btn" type="button" class="btn btn-secondary">Exporter CSV bots</button>
+          </div>
+        </div>
       </section>
 
       <!-- Générateur de codes -->
@@ -129,15 +146,69 @@
       <!-- Liste des bots -->
       <section class="panel">
         <div class="panel-header">
-          <h2>Bots enregistrés</h2>
-          <input id="bot-search" type="search" class="search-input" placeholder="Rechercher un pseudo…" aria-label="Rechercher un bot" />
+          <div class="title-with-badge">
+            <h2>Bots enregistrés</h2>
+            <span id="bots-count-badge" class="count-badge">0 / 0</span>
+          </div>
+          <button id="reset-bot-filters-btn" type="button" class="btn btn-ghost btn-sm">Réinitialiser filtres</button>
         </div>
+
+        <!-- Barre de filtres bots -->
+        <div class="filters-grid" aria-label="Filtres des bots">
+          <input
+            id="bot-search"
+            type="search"
+            class="filter-control filter-search"
+            placeholder="Rechercher pseudo, code, note, appareil…"
+            aria-label="Rechercher un bot"
+          />
+          <select id="bot-status-filter" class="filter-control" aria-label="Filtrer par statut">
+            <option value="all">Tous les statuts</option>
+            <option value="working">En cours de travail (&lt; 5 min)</option>
+            <option value="active_offline">Actif (hors ligne)</option>
+            <option value="disabled">Désactivé</option>
+            <option value="banned">Banni temporairement</option>
+          </select>
+          <select id="bot-version-filter" class="filter-control" aria-label="Filtrer par version">
+            <option value="all">Toutes versions</option>
+          </select>
+          <select id="bot-activity-filter" class="filter-control" aria-label="Filtrer par activité">
+            <option value="all">Toute activité</option>
+            <option value="earning">Avec gains (&gt; $0)</option>
+            <option value="active_tasks">Avec tâches (&gt; 0)</option>
+            <option value="zero_tasks">0 tâche effectuée</option>
+          </select>
+          <select id="bot-sort" class="filter-control" aria-label="Trier les bots">
+            <option value="last_seen">Dernière activité ↓</option>
+            <option value="earnings_desc">Gains ↓</option>
+            <option value="tasks_desc">Total tâches ↓</option>
+            <option value="pseudo_asc">Pseudo A → Z</option>
+            <option value="newest">Inscription récente ↓</option>
+          </select>
+        </div>
+
+        <!-- Barre d'actions groupées -->
+        <div id="bulk-bar" class="bulk-bar hidden" role="region" aria-label="Actions sur la sélection">
+          <span id="bulk-selected-count" class="bulk-count">0 sélectionné(s)</span>
+          <div class="btn-group">
+            <button id="bulk-enable-btn" type="button" class="btn btn-sm btn-success">Réactiver</button>
+            <button id="bulk-disable-btn" type="button" class="btn btn-sm btn-amber-soft">Désactiver</button>
+            <button id="bulk-ban-btn" type="button" class="btn btn-sm btn-warning">Bannir…</button>
+            <button id="bulk-unban-btn" type="button" class="btn btn-sm btn-cyan-soft">Revenir à la normale</button>
+            <button id="bulk-delete-btn" type="button" class="btn btn-sm btn-danger">Supprimer…</button>
+            <button id="bulk-clear-btn" type="button" class="btn btn-sm btn-ghost">Tout désélectionner</button>
+          </div>
+        </div>
+
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
+                <th class="col-check">
+                  <input id="bots-select-all" type="checkbox" class="row-checkbox" aria-label="Sélectionner tous les bots affichés" />
+                </th>
                 <th>Statut</th>
-                <th>Pseudo</th>
+                <th>Pseudo / Détails</th>
                 <th>Code</th>
                 <th>Abonn.</th>
                 <th>Likes</th>
@@ -145,7 +216,7 @@
                 <th>Gains</th>
                 <th>Version</th>
                 <th>Dernière activité</th>
-                <th>Action</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="bots-tbody"></tbody>
@@ -156,17 +227,46 @@
       <!-- Liste des codes -->
       <section class="panel">
         <div class="panel-header">
-          <h2>Codes d'activation</h2>
-          <div class="filter-row">
-            <select id="code-filter" aria-label="Filtrer les codes">
-              <option value="all">Tous</option>
-              <option value="available">Disponibles</option>
-              <option value="used">Utilisés</option>
-            </select>
-            <input id="code-search" type="search" class="search-input" placeholder="Rechercher un code…" aria-label="Rechercher un code" />
-            <button id="code-search-btn" type="button" class="btn btn-secondary btn-sm">Filtrer</button>
+          <div class="title-with-badge">
+            <h2>Codes d'activation</h2>
+            <span id="codes-count-badge" class="count-badge">0 affiché(s)</span>
+          </div>
+          <div class="btn-group">
+            <button id="copy-available-codes-btn" type="button" class="btn btn-secondary btn-sm">Copier dispos</button>
+            <button id="export-codes-csv-btn" type="button" class="btn btn-secondary btn-sm">Exporter CSV</button>
+            <button id="purge-unused-codes-btn" type="button" class="btn btn-danger btn-sm">Vider inutilisés</button>
           </div>
         </div>
+
+        <div class="filters-grid codes-filters-grid" aria-label="Filtres des codes">
+          <input
+            id="code-search"
+            type="search"
+            class="filter-control filter-search"
+            placeholder="Rechercher un code ou un pseudo…"
+            aria-label="Rechercher un code ou un pseudo"
+          />
+          <select id="code-filter" class="filter-control" aria-label="Filtrer les codes par état ou type">
+            <option value="all">Tous les codes</option>
+            <option value="available">Disponibles uniquement</option>
+            <option value="used">Utilisés uniquement</option>
+            <option value="custom">Personnalisés uniquement</option>
+            <option value="auto">Auto-générés uniquement</option>
+          </select>
+          <select id="code-sort" class="filter-control" aria-label="Trier les codes">
+            <option value="newest">Plus récents ↓</option>
+            <option value="oldest">Plus anciens ↑</option>
+            <option value="code_asc">Code A → Z</option>
+            <option value="pseudo_asc">Utilisateur A → Z</option>
+          </select>
+          <select id="code-limit" class="filter-control" aria-label="Limite de résultats">
+            <option value="500">500 max</option>
+            <option value="1000" selected>1 000 max</option>
+            <option value="2000">2 000 max</option>
+          </select>
+          <button id="code-search-btn" type="button" class="btn btn-secondary">Appliquer</button>
+        </div>
+
         <div class="table-wrap">
           <table>
             <thead>
@@ -184,6 +284,109 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- Modal Bannissement Temporaire -->
+  <div id="ban-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ban-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="ban-modal-title">Bannir temporairement</h3>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="ban-modal" aria-label="Fermer">✕</button>
+      </div>
+      <p id="ban-modal-subtitle" class="muted"></p>
+
+      <label>Durée rapide</label>
+      <div class="preset-row">
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="15">15 min</button>
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="60">1 h</button>
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="360">6 h</button>
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="1440">24 h</button>
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="4320">3 jours</button>
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="10080">7 jours</button>
+        <button type="button" class="btn btn-chip ban-preset-btn" data-mins="43200">30 jours</button>
+      </div>
+
+      <form id="ban-form">
+        <label for="ban-duration-value">Durée personnalisée</label>
+        <div class="inline-form mt-0">
+          <input id="ban-duration-value" type="number" min="1" step="1" value="60" required />
+          <select id="ban-duration-unit" aria-label="Unité de durée">
+            <option value="1" selected>Minutes</option>
+            <option value="60">Heures</option>
+            <option value="1440">Jours</option>
+          </select>
+        </div>
+
+        <label for="ban-reason-input">Motif affiché au bot (optionnel)</label>
+        <input id="ban-reason-input" type="text" maxlength="180" placeholder="Ex: Maintenance, comportement suspect, pause demandée…" />
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close-modal="ban-modal">Annuler</button>
+          <button id="ban-submit-btn" type="submit" class="btn btn-warning">Confirmer le bannissement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Suppression Définitive Bot -->
+  <div id="delete-bot-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="delete-modal-title">Supprimer définitivement</h3>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="delete-bot-modal" aria-label="Fermer">✕</button>
+      </div>
+      <p id="delete-modal-subtitle" class="muted"></p>
+
+      <label class="checkbox-row">
+        <input id="delete-release-code" type="checkbox" class="row-checkbox" />
+        <span>Libérer le code d'activation pour pouvoir le réutiliser sur un autre appareil</span>
+      </label>
+
+      <div class="alert alert-red">
+        Cette action supprime définitivement l'historique (tâches, gains, jeton) du bot sélectionné. Le bot ne pourra plus se connecter avec son ancien jeton.
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost modal-close" data-close-modal="delete-bot-modal">Annuler</button>
+        <button id="delete-bot-confirm-btn" type="button" class="btn btn-danger">Supprimer définitivement</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Note Privée -->
+  <div id="note-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="note-modal-title">Note administrateur</h3>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="note-modal" aria-label="Fermer">✕</button>
+      </div>
+      <p id="note-modal-subtitle" class="muted"></p>
+
+      <form id="note-form">
+        <label for="note-input">Note privée (visible uniquement dans le panel admin)</label>
+        <input id="note-input" type="text" maxlength="200" placeholder="Ex: Client Telegram @nom, appareil de test…" />
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close-modal="note-modal">Annuler</button>
+          <button id="note-clear-btn" type="button" class="btn btn-secondary">Vider</button>
+          <button id="note-submit-btn" type="submit" class="btn btn-primary">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Confirmation Globale -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="confirm-modal-title">Confirmer l'action</h3>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="confirm-modal" aria-label="Fermer">✕</button>
+      </div>
+      <p id="confirm-modal-message" class="muted"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost modal-close" data-close-modal="confirm-modal">Annuler</button>
+        <button id="confirm-modal-ok" type="button" class="btn btn-primary">Confirmer</button>
+      </div>
+    </div>
   </div>
 
   <script src="config.js"></script>

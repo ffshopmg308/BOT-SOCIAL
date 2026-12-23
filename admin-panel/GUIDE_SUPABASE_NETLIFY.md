@@ -55,14 +55,16 @@ Ce guide explique pas à pas comment activer :
 
 ---
 
-## Étape 4 — Utiliser le panel admin
+## Étape 4 — Utiliser le panel admin (et mettre à jour la base)
 
-- Connecte-toi avec les identifiants administrateur que tu as définis dans `supabase_schema.sql`.
-- **Génération illimitée** : choisis `10`, `100`, `500`, `1 000`, `5 000` ou tape **n'importe quel nombre**. Le site découpe automatiquement en lots de 2 000 pour éviter tout ralentissement, puis te permet de **Copier tout** ou d'exporter en **TXT / CSV**.
-- **Code personnalisé** : saisis exactement 12 lettres/chiffres — le serveur vérifie automatiquement qu'il n'existe pas déjà.
-- **Contrôle à distance des bots** :
-  - Tu vois en direct : statut (`En ligne`, `Actif`, `Désactivé`), pseudo, code masqué, abonnements, likes, total de tâches, gains et dernière activité.
-  - Clique sur **Désactiver** : le bot s'arrête automatiquement au prochain battement de cœur (max 2 minutes, ou instantanément à la réouverture) et reste bloqué jusqu'à ce que tu cliques sur **Réactiver**.
+- **Mise à jour sans perte de données** : si ta base Supabase existait déjà, colle à nouveau tout le contenu de `admin-panel/supabase_schema.sql` dans **Supabase → SQL Editor → Run** pour activer les banns temporaires, la suppression de bots, les notes privées et les nouveaux filtres sans effacer tes bots ni tes codes existants.
+- Connecte-toi avec les identifiants administrateur définis dans `supabase_schema.sql`.
+- **Génération illimitée** : choisis `10`, `100`, `500`, `1 000`, `5 000` ou tape **n'importe quel nombre**. Le site découpe automatiquement en lots de 2 000 et permet de copier ou exporter en **TXT / CSV**.
+- **Filtres avancés** : filtre les bots par statut (`En cours de travail`, `Actif hors ligne`, `Désactivé`, `Banni temporairement`), version, gains/activité, recherche (pseudo, code, appareil, note) et tri ; filtre les codes par état (`Disponibles`, `Utilisés`, `Personnalisés`, `Auto-générés`) ou recherche par pseudo/code.
+- **Contrôle global, groupé et individuel** :
+  - **Tout désactiver / Tout réactiver / Tout débannir & réactiver** en un clic, ou sélectionne plusieurs bots via les cases à cocher pour agir en lot.
+  - **Bannissement temporaire** (15 min à 30 jours ou durée personnalisée + motif) avec retour automatique à la normale à expiration, ou bouton **Normal** pour rétablir immédiatement.
+  - **Suppression définitive** d'un bot avec choix de **libérer** ou non son code d'activation.
 
 ---
 
