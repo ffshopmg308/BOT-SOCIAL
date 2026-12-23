@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const cfg = window.PRTURBO_ADMIN_CONFIG || window.SUPABASE_CONFIG || {};
+  const cfg = window.PRTURBO_CONFIG || window.PRTURBO_ADMIN_CONFIG || window.SUPABASE_CONFIG || {};
   const SUPABASE_URL = String(cfg.SUPABASE_URL || cfg.supabaseUrl || "").trim().replace(/\/+$/, "");
   const SUPABASE_ANON_KEY = String(cfg.SUPABASE_ANON_KEY || cfg.supabaseAnonKey || "").trim();
 
