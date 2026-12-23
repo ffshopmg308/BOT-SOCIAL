@@ -75,6 +75,8 @@
       sessionToken = "";
       $("appView").hidden = true;
       $("loginView").hidden = false;
+      $("loginError").textContent = json.message || "Session expirée ou schéma Supabase V2 non exécuté.";
+      $("loginError").hidden = false;
     }
     return json;
   }
@@ -345,21 +347,38 @@
   // Event bindings
   $("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const submitBtn = $("loginForm").querySelector('button[type="submit"]');
     $("loginError").hidden = true;
-    const r = await rpc("admin_login", {
-      p_username: $("usernameInput").value.trim(),
-      p_password: $("passwordInput").value,
-    });
-    if (!r.ok) {
-      $("loginError").textContent = r.message || "Connexion refusée.";
-      $("loginError").hidden = false;
-      return;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Connexion…";
     }
-    sessionToken = r.session_token;
-    $("passwordInput").value = "";
-    $("loginView").hidden = true;
-    $("appView").hidden = false;
-    await loadDashboard();
+    try {
+      const r = await rpc("admin_login", {
+        p_username: $("usernameInput").value.trim(),
+        p_password: $("passwordInput").value,
+      });
+      if (!r.ok) {
+        $("loginError").textContent = r.message || "Connexion refusée.";
+        $("loginError").hidden = false;
+        return;
+      }
+      sessionToken = r.session_token;
+      $("passwordInput").value = "";
+      $("loginView").hidden = true;
+      $("appView").hidden = false;
+      await loadDashboard();
+    } catch (err) {
+      $("loginError").textContent = "Erreur réseau ou serveur : " + (err && err.message ? err.message : "inconnue");
+      $("loginError").hidden = false;
+      $("appView").hidden = true;
+      $("loginView").hidden = false;
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Se connecter";
+      }
+    }
   });
 
   $("btnLogout").addEventListener("click", async () => {

@@ -824,7 +824,10 @@ BEGIN
     'maintenance', coalesce(v_maint, jsonb_build_object('enabled', false, 'message', ''))
   );
 EXCEPTION WHEN OTHERS THEN
-  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée. Reconnecte-toi.');
+  IF SQLERRM LIKE '%SESSION_%' THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée. Reconnecte-toi.');
+  END IF;
+  RETURN jsonb_build_object('ok', false, 'code', 'SQL_ERROR', 'message', 'Erreur SQL : ' || SQLERRM);
 END;
 $$;
 
