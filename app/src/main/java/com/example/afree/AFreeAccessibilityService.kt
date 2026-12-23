@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
@@ -116,14 +117,14 @@ class AFreeAccessibilityService : AccessibilityService() {
     loopJob = scope.launch {
       while (true) {
         val s = AFreeCoordinator.state.value
-        if (!s.isRunning || s.isPaused) {
-          delay(250L)
+        if (!s.isRunning || s.isPaused || !s.remoteAllowed || s.maintenanceActive) {
+          delay(220L)
           continue
         }
         val (w, h) = screenDimensions()
         if (!isAfreeForegroundFullScreen(w, h)) {
           AFreeCoordinator.updatePhase(BotPhase.WAITING_AFREE, "En attente d'AFree (plein écran)…")
-          delay(350L)
+          delay(300L)
           continue
         }
         runCatching {
@@ -133,9 +134,10 @@ class AFreeAccessibilityService : AccessibilityService() {
           }
         }.onFailure { err ->
           AFreeCoordinator.log(LogKind.ERROR, "Erreur boucle : ${err.message ?: err.javaClass.simpleName}")
-          delay(450L)
+          delay(380L)
         }
-        delay(AFreeCoordinator.state.value.speedProfile.loopDelayMs)
+        val nextLoopDelay = AFreeCoordinator.state.value.speedProfile.loopDelayMs.coerceAtLeast(0L)
+        if (nextLoopDelay > 0L) delay(nextLoopDelay)
       }
     }
   }
@@ -204,17 +206,32 @@ class AFreeAccessibilityService : AccessibilityService() {
     if (!isAfreeForegroundFullScreen(w, h)) return
 
     val nodes = snapshotNodes()
-    val tabBounds = AFreeBotEngine.findTabBarBounds(nodes, h)
     val scaleX = snap.width.toFloat() / w.coerceAtLeast(1).toFloat()
     val scaleY = snap.height.toFloat() / h.coerceAtLeast(1).toFloat()
-    val pixelTab = AFreePixelDetector.detectActiveTabFromOrangeUnderline(
-      pixels = snap.pixels,
-      width = snap.width,
-      height = snap.height,
-      tabBarTopPx = tabBounds?.first?.let { (it * scaleY).toInt() },
-      tabBarBottomPx = tabBounds?.second?.let { (it * scaleY).toInt() },
-    )
-    val screenType = AFreeBotEngine.classifyScreen(nodes, w, h, pixelTab)
+    val (screenType, nodeHeart, detected) = withContext(Dispatchers.Default) {
+      val tabBounds = AFreeBotEngine.findTabBarBounds(nodes, h)
+      val pixelTab = AFreePixelDetector.detectActiveTabFromOrangeUnderline(
+        pixels = snap.pixels,
+        width = snap.width,
+        height = snap.height,
+        tabBarTopPx = tabBounds?.first?.let { (it * scaleY).toInt() },
+        tabBarBottomPx = tabBounds?.second?.let { (it * scaleY).toInt() },
+      )
+      val st = AFreeBotEngine.classifyScreen(nodes, w, h, pixelTab)
+      val nHeart = AFreeBotEngine.findShortsHeartNode(nodes, w, h)
+      val det = if (st != AFreeScreenType.VIDEO_DETAIL && st != AFreeScreenType.VIDEO_LIST && st != AFreeScreenType.CHAINES_TAB) {
+        AFreePixelDetector.findShortsHeartAuto(
+          pixels = snap.pixels,
+          width = snap.width,
+          height = snap.height,
+          nodeHeartX = nHeart?.let { (it.x * scaleX).toInt() },
+          nodeHeartY = nHeart?.let { (it.y * scaleY).toInt() },
+        )
+      } else {
+        ShortsHeartDetection(LikeColorState.UNKNOWN, 0, 0, false)
+      }
+      Triple(st, nHeart, det)
+    }
 
     if (screenType == AFreeScreenType.VIDEO_DETAIL) {
       AFreeCoordinator.updatePhase(BotPhase.CLOSING_VIDEO, "Fermeture vidéo → Shorts…")
@@ -225,19 +242,11 @@ class AFreeAccessibilityService : AccessibilityService() {
       AFreeCoordinator.updatePhase(BotPhase.SWITCHING_TAB, "Bascule vers Shorts…")
       val shortsTab = AFreeBotEngine.findTabCenter(nodes, AFreeMode.SHORTS, w, h)
       dispatchSafeTap(shortsTab.x, shortsTab.y, speed.tapDurationMs, w, h)
-      delay(speed.scrollSettleMs)
+      if (speed.scrollSettleMs > 0L) delay(speed.scrollSettleMs)
       return
     }
 
     val startMs = System.currentTimeMillis()
-    val nodeHeart = AFreeBotEngine.findShortsHeartNode(nodes, w, h)
-    val detected = AFreePixelDetector.findShortsHeartAuto(
-      pixels = snap.pixels,
-      width = snap.width,
-      height = snap.height,
-      nodeHeartX = nodeHeart?.let { (it.x * scaleX).toInt() },
-      nodeHeartY = nodeHeart?.let { (it.y * scaleY).toInt() },
-    )
     val tapX = nodeHeart?.x ?: (detected.centerX / scaleX)
     val tapY = nodeHeart?.y ?: (detected.centerY / scaleY)
     val radiusPx = (snap.width * 0.054f).toInt().coerceIn(12, 72)
@@ -363,15 +372,17 @@ class AFreeAccessibilityService : AccessibilityService() {
     val nodes = snapshotNodes()
     val scaleX = snap.width.toFloat() / w.coerceAtLeast(1).toFloat()
     val scaleY = snap.height.toFloat() / h.coerceAtLeast(1).toFloat()
-    val tabBounds = AFreeBotEngine.findTabBarBounds(nodes, h)
-    val pixelTab = AFreePixelDetector.detectActiveTabFromOrangeUnderline(
-      pixels = snap.pixels,
-      width = snap.width,
-      height = snap.height,
-      tabBarTopPx = tabBounds?.first?.let { (it * scaleY).toInt() },
-      tabBarBottomPx = tabBounds?.second?.let { (it * scaleY).toInt() },
-    )
-    val screenType = AFreeBotEngine.classifyScreen(nodes, w, h, pixelTab)
+    val screenType = withContext(Dispatchers.Default) {
+      val tabBounds = AFreeBotEngine.findTabBarBounds(nodes, h)
+      val pixelTab = AFreePixelDetector.detectActiveTabFromOrangeUnderline(
+        pixels = snap.pixels,
+        width = snap.width,
+        height = snap.height,
+        tabBarTopPx = tabBounds?.first?.let { (it * scaleY).toInt() },
+        tabBarBottomPx = tabBounds?.second?.let { (it * scaleY).toInt() },
+      )
+      AFreeBotEngine.classifyScreen(nodes, w, h, pixelTab)
+    }
 
     // 1. Inside VIDEO_DETAIL: check Like pill, like if needed, close cleanly, wait for VIDEO_LIST!
     if (screenType == AFreeScreenType.VIDEO_DETAIL) {
@@ -384,18 +395,21 @@ class AFreeAccessibilityService : AccessibilityService() {
       AFreeCoordinator.updatePhase(BotPhase.SWITCHING_TAB, "Bascule vers Vidéos…")
       val videosTab = AFreeBotEngine.findTabCenter(nodes, AFreeMode.VIDEOS, w, h)
       dispatchSafeTap(videosTab.x, videosTab.y, speed.tapDurationMs, w, h)
-      delay(speed.scrollSettleMs)
+      if (speed.scrollSettleMs > 0L) delay(speed.scrollSettleMs)
       return
     }
 
-    // 3. On VIDEO_LIST: automatically detect ALL visible video thumbnails top-to-bottom!
-    val visualThumbnails = AFreePixelDetector.detectVideoThumbnailsFromPixels(snap.pixels, snap.width, snap.height)
-    val cards = AFreeBotEngine.findVideoCards(nodes, visualThumbnails, w, h, scaleX, scaleY)
-    val screenHash = AFreePixelDetector.computeRegionHash(
-      snap.pixels, snap.width, snap.height,
-      0, (snap.height * 0.08f).toInt(),
-      snap.width - 1, (snap.height * 0.80f).toInt(),
-    )
+    // 3. On VIDEO_LIST: automatically detect ALL visible video thumbnails top-to-bottom on worker pool!
+    val (cards, screenHash) = withContext(Dispatchers.Default) {
+      val visualThumbnails = AFreePixelDetector.detectVideoThumbnailsFromPixels(snap.pixels, snap.width, snap.height)
+      val c = AFreeBotEngine.findVideoCards(nodes, visualThumbnails, w, h, scaleX, scaleY)
+      val sh = AFreePixelDetector.computeRegionHash(
+        snap.pixels, snap.width, snap.height,
+        0, (snap.height * 0.08f).toInt(),
+        snap.width - 1, (snap.height * 0.80f).toInt(),
+      )
+      c to sh
+    }
 
     // Choose top-most UNVISITED FULL video card first (so Card 1 -> Card 2 -> Card 3 in strict downward order!)
     var chosen: Pair<VideoCardTarget, String>? = null
@@ -675,7 +689,7 @@ class AFreeAccessibilityService : AccessibilityService() {
 
   private fun stillRunningOnAfree(w: Int, h: Int): Boolean {
     val st = AFreeCoordinator.state.value
-    return st.isRunning && !st.isPaused && isAfreeForegroundFullScreen(w, h)
+    return st.isRunning && !st.isPaused && st.remoteAllowed && !st.maintenanceActive && isAfreeForegroundFullScreen(w, h)
   }
 
   private fun screenDimensions(): Pair<Int, Int> {
@@ -736,7 +750,7 @@ class AFreeAccessibilityService : AccessibilityService() {
     return suspendCancellableCoroutine { cont ->
       val path = Path().apply { moveTo(x, y) }
       val gesture = GestureDescription.Builder()
-        .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(15L)))
+        .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(10L)))
         .build()
       val dispatched = dispatchGesture(
         gesture,
@@ -770,7 +784,7 @@ class AFreeAccessibilityService : AccessibilityService() {
       return false
     }
     return suspendCancellableCoroutine { cont ->
-      val dragMs = durationMs.coerceAtLeast(90L)
+      val dragMs = durationMs.coerceAtLeast(40L)
       val dragPath = Path().apply {
         moveTo(x1, y1)
         lineTo(x2, y2)
@@ -826,7 +840,7 @@ class AFreeAccessibilityService : AccessibilityService() {
               if (wrapped == null) return@runCatching null
               val sw = wrapped.copy(Bitmap.Config.ARGB_8888, false)
               wrapped.recycle()
-              val targetW = sw.width.coerceAtMost(540)
+              val targetW = sw.width.coerceAtMost(420)
               val scale = targetW.toFloat() / sw.width.coerceAtLeast(1).toFloat()
               val targetH = (sw.height * scale).toInt().coerceAtLeast(1)
               val scaled = if (targetW < sw.width) {

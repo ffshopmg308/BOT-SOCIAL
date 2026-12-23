@@ -225,7 +225,9 @@ object AFreePixelDetector {
     val maxX = (width * 0.97f).toInt().coerceIn(minX, width - 1)
     val minY = (height * 0.32f).toInt().coerceIn(0, height - 1)
     val maxY = (height * 0.67f).toInt().coerceIn(minY, height - 1)
-    val minClusterRows = (height * 0.007f).toInt().coerceAtLeast(4)
+    val strideX = if (width >= 360) 2 else 1
+    val strideY = if (height >= 720) 2 else 1
+    val minClusterRows = ((height * 0.007f) / strideY).toInt().coerceAtLeast(3)
 
     data class WhiteCluster(val cy: Int, val cx: Int, val rows: Int)
     val clusters = ArrayList<WhiteCluster>(12)
@@ -237,9 +239,9 @@ object AFreePixelDetector {
 
     fun flushCluster() {
       if (curStart != -1) {
-        val rows = curEnd - curStart + 1
+        val rows = ((curEnd - curStart) / strideY) + 1
         if (rows >= minClusterRows && curCntX > 0L) {
-          val avgWhiteWidth = curCntX.toFloat() / rows.toFloat()
+          val avgWhiteWidth = (curCntX.toFloat() * strideX) / rows.toFloat()
           if (avgWhiteWidth <= width * 0.085f) {
             clusters.add(WhiteCluster(cy = (curStart + curEnd) / 2, cx = (curSumX / curCntX).toInt(), rows = rows))
           }
@@ -261,9 +263,9 @@ object AFreePixelDetector {
           whiteCols++
           sumX += x
         }
-        x++
+        x += strideX
       }
-      if (whiteCols >= 2) {
+      if (whiteCols >= 1) {
         if (curStart == -1) {
           curStart = y
           curSumX = sumX
@@ -276,7 +278,7 @@ object AFreePixelDetector {
       } else {
         flushCluster()
       }
-      y++
+      y += strideY
     }
     flushCluster()
 
@@ -615,6 +617,7 @@ object AFreePixelDetector {
     var oRight = 0
     var oTop = height
     var oBot = 0
+    val oStep = if (width >= 320) 3 else 2
     var oy = fullScanTop
     while (oy <= fullScanBot) {
       var ox = oMinX
@@ -626,11 +629,12 @@ object AFreePixelDetector {
           if (oy < oTop) oTop = oy
           if (oy > oBot) oBot = oy
         }
-        ox += 2
+        ox += oStep
       }
-      oy += 2
+      oy += oStep
     }
-    if (oCount >= 24 && oRight - oLeft >= (width * 0.06f).toInt() && oBot - oTop >= (height * 0.014f).toInt()) {
+    val minOrangeHits = if (oStep == 3) 11 else 24
+    if (oCount >= minOrangeHits && oRight - oLeft >= (width * 0.06f).toInt() && oBot - oTop >= (height * 0.014f).toInt()) {
       val pillState = classifyVideoDetailPill(pixels, width, height, oLeft, oTop, oRight, oBot)
       if (pillState == LikeColorState.ORANGE_LIKED) {
         return VisualPillDetection(LikeColorState.ORANGE_LIKED, oLeft, oTop, oRight, oBot)

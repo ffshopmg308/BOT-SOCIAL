@@ -57,14 +57,12 @@ Ce guide explique pas à pas comment activer :
 
 ## Étape 4 — Utiliser le panel admin (et mettre à jour la base)
 
-- **Mise à jour sans perte de données** : si ta base Supabase existait déjà, colle à nouveau tout le contenu de `admin-panel/supabase_schema.sql` dans **Supabase → SQL Editor → Run** pour activer les banns temporaires, la suppression de bots, les notes privées et les nouveaux filtres sans effacer tes bots ni tes codes existants.
-- Connecte-toi avec les identifiants administrateur définis dans `supabase_schema.sql`.
+- **Mise à jour sans perte de données** : si ta base Supabase existait déjà, colle à nouveau tout le contenu de `admin-panel/supabase_schema.sql` dans **Supabase → SQL Editor → Run** pour activer le **Mode Maintenance**, les **Notifications Admin**, les **Profils & Chat**, le **Journal de sécurité**, les banns temporaires et les filtres sans effacer tes bots ni tes codes existants.
+- Connecte-toi avec les identifiants administrateur définis dans `supabase_schema.sql` (verrouillage automatique anti-bruteforce après 8 tentatives échouées).
+- **Profil complet du bot** : clique sur n'importe quel bot ou sur son bouton **Profil** pour voir son avatar, sa bio, son thème choisi, ses statistiques complètes, son code complet, l'empreinte appareil, sa note admin, ses notifications et agir directement dessus.
+- **Mode Maintenance** : désactive en un clic tous les bots actifs, puis réactive automatiquement **uniquement** ceux mis en pause par la maintenance lorsque tu la termines (sans toucher aux bots bannis ou déjà désactivés manuellement).
+- **Notifications Admin** : envoie des messages (`Information`, `Succès`, `Avertissement`, `Urgent`) à **tous les bots**, à **un seul bot** ou à **une sélection multiple**.
 - **Génération illimitée** : choisis `10`, `100`, `500`, `1 000`, `5 000` ou tape **n'importe quel nombre**. Le site découpe automatiquement en lots de 2 000 et permet de copier ou exporter en **TXT / CSV**.
-- **Filtres avancés** : filtre les bots par statut (`En cours de travail`, `Actif hors ligne`, `Désactivé`, `Banni temporairement`), version, gains/activité, recherche (pseudo, code, appareil, note) et tri ; filtre les codes par état (`Disponibles`, `Utilisés`, `Personnalisés`, `Auto-générés`) ou recherche par pseudo/code.
-- **Contrôle global, groupé et individuel** :
-  - **Tout désactiver / Tout réactiver / Tout débannir & réactiver** en un clic, ou sélectionne plusieurs bots via les cases à cocher pour agir en lot.
-  - **Bannissement temporaire** (15 min à 30 jours ou durée personnalisée + motif) avec retour automatique à la normale à expiration, ou bouton **Normal** pour rétablir immédiatement.
-  - **Suppression définitive** d'un bot avec choix de **libérer** ou non son code d'activation.
 
 ---
 
@@ -79,3 +77,4 @@ WHERE username = 'Lucifer308';
 ```
 
 Toutes les sessions précédentes expirent automatiquement sous 24h (ou immédiatement avec `DELETE FROM public.admin_sessions;`).
+

@@ -22,10 +22,48 @@ enum class LikeColorState {
   ORANGE_LIKED,
 }
 
+enum class DisplayStyle(val id: String, val label: String, val subtitle: String) {
+  MODERN("modern", "Moderne", "Cartes douces et aérées"),
+  COMPACT("compact", "Compact", "Densité maximale sans scroller"),
+  NEON_BORDER("neon", "Néon Cyber", "Bordures lumineuses accentuées"),
+  MINIMAL("minimal", "Épuré", "Surfaces légères sans bordures lourdes");
+
+  companion object {
+    fun fromId(id: String?): DisplayStyle =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: MODERN
+  }
+}
+
 /**
- * Dynamic timing profile derived from user-controlled speedPercent (50% .. 300%).
- * Even at 300% (Ultra Max), orange verification polls fast (every 30ms) rather than skipping,
- * guaranteeing strict zero-unlike while cutting idle waits to near zero.
+ * Réglages manuels exacts en millisecondes (0 ms -> +∞, aucune limite arbitraire).
+ */
+data class CustomTimingsMs(
+  val tapDurationMs: Long = 24L,
+  val initialVerifyDelayMs: Long = 70L,
+  val verifyPollMs: Long = 35L,
+  val verifyMaxWaitMs: Long = 620L,
+  val scrollSettleMs: Long = 210L,
+  val loopDelayMs: Long = 10L,
+  val swipeMs: Long = 135L,
+  val videoOpenPollMs: Long = 60L,
+  val videoReturnSettleMs: Long = 70L,
+) {
+  fun toSpeedProfile(speedPercent: Int): SpeedProfile = SpeedProfile(
+    speedPercent = speedPercent,
+    initialVerifyDelayMs = initialVerifyDelayMs.coerceAtLeast(0L),
+    verifyPollMs = verifyPollMs.coerceAtLeast(0L),
+    verifyMaxWaitMs = verifyMaxWaitMs.coerceAtLeast(0L),
+    scrollSettleMs = scrollSettleMs.coerceAtLeast(0L),
+    loopDelayMs = loopDelayMs.coerceAtLeast(0L),
+    swipeMs = swipeMs.coerceAtLeast(0L),
+    tapDurationMs = tapDurationMs.coerceAtLeast(0L),
+    videoOpenPollMs = videoOpenPollMs.coerceAtLeast(0L),
+    videoReturnSettleMs = videoReturnSettleMs.coerceAtLeast(0L),
+  )
+}
+
+/**
+ * Timing profile used by the bot engine (from slider preset OR manual ms 0..+∞).
  */
 data class SpeedProfile(
   val speedPercent: Int,
@@ -39,25 +77,37 @@ data class SpeedProfile(
   val videoOpenPollMs: Long,
   val videoReturnSettleMs: Long,
 ) {
+  fun toCustomTimings(): CustomTimingsMs = CustomTimingsMs(
+    tapDurationMs = tapDurationMs,
+    initialVerifyDelayMs = initialVerifyDelayMs,
+    verifyPollMs = verifyPollMs,
+    verifyMaxWaitMs = verifyMaxWaitMs,
+    scrollSettleMs = scrollSettleMs,
+    loopDelayMs = loopDelayMs,
+    swipeMs = swipeMs,
+    videoOpenPollMs = videoOpenPollMs,
+    videoReturnSettleMs = videoReturnSettleMs,
+  )
+
   companion object {
     const val MIN_SPEED_PERCENT = 50
     const val MAX_SPEED_PERCENT = 300
-    const val DEFAULT_SPEED_PERCENT = 160
+    const val DEFAULT_SPEED_PERCENT = 180
 
     fun fromPercent(percent: Int): SpeedProfile {
       val p = percent.coerceIn(MIN_SPEED_PERCENT, MAX_SPEED_PERCENT)
       val factor = 100f / p.toFloat()
       return SpeedProfile(
         speedPercent = p,
-        initialVerifyDelayMs = (105f * factor).roundToInt().coerceIn(45, 220).toLong(),
-        verifyPollMs = (55f * factor).roundToInt().coerceIn(30, 110).toLong(),
-        verifyMaxWaitMs = (750f * (0.65f + 0.35f * factor)).roundToInt().coerceIn(560, 1050).toLong(),
-        scrollSettleMs = (340f * factor).roundToInt().coerceIn(115, 680).toLong(),
-        loopDelayMs = if (p >= 260) 10L else (70f * factor).roundToInt().coerceIn(14, 180).toLong(),
-        swipeMs = (190f * factor).roundToInt().coerceIn(95, 360).toLong(),
-        tapDurationMs = (32f * factor).roundToInt().coerceIn(16, 64).toLong(),
-        videoOpenPollMs = (95f * factor).roundToInt().coerceIn(45, 180).toLong(),
-        videoReturnSettleMs = (110f * factor).roundToInt().coerceIn(35, 220).toLong(),
+        initialVerifyDelayMs = (95f * factor).roundToInt().coerceIn(30, 200).toLong(),
+        verifyPollMs = (48f * factor).roundToInt().coerceIn(22, 100).toLong(),
+        verifyMaxWaitMs = (700f * (0.62f + 0.38f * factor)).roundToInt().coerceIn(520, 1000).toLong(),
+        scrollSettleMs = (300f * factor).roundToInt().coerceIn(95, 620).toLong(),
+        loopDelayMs = if (p >= 250) 5L else (60f * factor).roundToInt().coerceIn(8, 160).toLong(),
+        swipeMs = (175f * factor).roundToInt().coerceIn(80, 340).toLong(),
+        tapDurationMs = (28f * factor).roundToInt().coerceIn(14, 60).toLong(),
+        videoOpenPollMs = (82f * factor).roundToInt().coerceIn(35, 160).toLong(),
+        videoReturnSettleMs = (95f * factor).roundToInt().coerceIn(25, 190).toLong(),
       )
     }
   }
@@ -76,16 +126,16 @@ enum class SpeedPreset(
   FAST(
     label = "Rapide",
     subtitle = "Équilibré & fiable",
-    percent = 130,
+    percent = 140,
   ),
   TURBO(
     label = "Éclair",
     subtitle = "Haute cadence recommandée",
-    percent = 200,
+    percent = 220,
   ),
   ULTRA(
     label = "Ultra Max",
-    subtitle = "Concurrence extrême (vitesse max)",
+    subtitle = "Reconnaissance & gestes ultra rapides",
     percent = 300,
   ),
 }
@@ -94,12 +144,14 @@ enum class BotPhase(val label: String) {
   IDLE("Prêt"),
   WAITING_AFREE("En attente d'AFree"),
   SWITCHING_TAB("Changement d'onglet…"),
-  SCANNING("Détection auto…"),
+  SCANNING("Détection rapide…"),
   LIKING("Like…"),
   VERIFYING("Vérification orange…"),
   SCROLLING("Défilement…"),
   CLOSING_VIDEO("Retour liste…"),
   PAUSED("En pause"),
+  MAINTENANCE("Maintenance en cours"),
+  DISABLED("Désactivé / Banni"),
 }
 
 enum class LogKind {
@@ -117,11 +169,83 @@ data class AFreeLogEntry(
   val message: String,
 )
 
+data class CustomizationSettings(
+  val themeId: String = "obsidian_orange",
+  val displayStyle: DisplayStyle = DisplayStyle.MODERN,
+  val cornerRadiusDp: Int = 18,
+  val fontScalePercent: Int = 100,
+  val gradientBackground: Boolean = true,
+  val hapticFeedback: Boolean = true,
+)
+
+data class BotProfile(
+  val botId: String = "",
+  val pseudo: String = "BotLocal",
+  val bio: String = "",
+  val avatarEmoji: String = "🤖",
+  val maskedCode: String = "MODE-LOCAL",
+  val isActivated: Boolean = false,
+  val cloudConfigured: Boolean = false,
+)
+
+data class AdminNotificationItem(
+  val id: String,
+  val title: String,
+  val message: String,
+  val severity: String = "info",
+  val targetType: String = "all",
+  val createdAt: String = "",
+  val isRead: Boolean = false,
+)
+
+enum class ChatChannelType(val rpcKey: String, val label: String) {
+  GLOBAL("global", "Global"),
+  DM("dm", "Individuel"),
+  GROUP("group", "Groupes"),
+}
+
+data class ChatPeer(
+  val id: String,
+  val pseudo: String,
+  val avatarEmoji: String,
+  val bio: String,
+  val themeId: String,
+  val likesDone: Int,
+  val isOnline: Boolean,
+)
+
+data class ChatGroup(
+  val id: String,
+  val name: String,
+  val description: String,
+  val memberCount: Int,
+  val isMember: Boolean,
+)
+
+data class ChatMessage(
+  val id: String,
+  val channelType: String,
+  val senderPseudo: String,
+  val senderEmoji: String,
+  val body: String,
+  val createdAt: String,
+  val isMine: Boolean,
+)
+
+data class SecurityStatus(
+  val httpsEnforced: Boolean = true,
+  val keystoreEncrypted: Boolean = true,
+  val antiTamperOk: Boolean = true,
+  val aiCodeIsolationStrict: Boolean = true,
+)
+
 data class AFreeState(
   val isRunning: Boolean = false,
   val isPaused: Boolean = false,
   val mode: AFreeMode = AFreeMode.SHORTS,
   val speedPercent: Int = SpeedProfile.DEFAULT_SPEED_PERCENT,
+  val useCustomTimings: Boolean = false,
+  val customTimings: CustomTimingsMs = SpeedProfile.fromPercent(SpeedProfile.DEFAULT_SPEED_PERCENT).toCustomTimings(),
   val phase: BotPhase = BotPhase.IDLE,
   val statusText: String = "Prêt à démarrer",
   val afreeInstalled: Boolean = false,
@@ -142,6 +266,20 @@ data class AFreeState(
   val likesPerMinute: Int = 0,
   val lastActionLatencyMs: Long = 0L,
   val logs: List<AFreeLogEntry> = emptyList(),
+  // Profil, Thèmes & Personnalisation
+  val profile: BotProfile = BotProfile(),
+  val customization: CustomizationSettings = CustomizationSettings(),
+  // Contrôle distant Admin (Maintenance, Ban, Notifications)
+  val remoteAllowed: Boolean = true,
+  val maintenanceActive: Boolean = false,
+  val maintenanceMessage: String = "",
+  val remoteBlockMessage: String = "",
+  val notifications: List<AdminNotificationItem> = emptyList(),
+  val unreadNotifications: Int = 0,
+  // Sécurité renforcée
+  val security: SecurityStatus = SecurityStatus(),
 ) {
-  val speedProfile: SpeedProfile get() = SpeedProfile.fromPercent(speedPercent)
+  val speedProfile: SpeedProfile
+    get() = if (useCustomTimings) customTimings.toSpeedProfile(speedPercent)
+    else SpeedProfile.fromPercent(speedPercent)
 }

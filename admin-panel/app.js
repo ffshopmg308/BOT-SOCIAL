@@ -10,6 +10,9 @@
   let sessionToken = "";
   let cachedBots = [];
   let cachedCodes = [];
+  let cachedMaintenance = { active: false, message: "", affected_bots: 0 };
+  let cachedNotifications = [];
+  let cachedSecurityLogs = [];
   let lastGeneratedCodes = [];
   let refreshTimer = null;
   let codeSearchTimer = null;
@@ -20,6 +23,8 @@
   let banContext = null; // { mode: "single"|"bulk", botId?: string, pseudo?: string, ids?: string[] }
   let deleteContext = null; // { mode: "single"|"bulk", botId?: string, pseudo?: string, code?: string, ids?: string[] }
   let noteContext = null; // { botId: string, pseudo: string }
+  let profileBotId = null;
+  let notifyContext = null; // { targetType: "all"|"single"|"selected", ids: string[], label: string }
   let confirmCallback = null;
 
   const $ = (id) => document.getElementById(id);
@@ -77,6 +82,9 @@
     sessionToken = "";
     cachedBots = [];
     cachedCodes = [];
+    cachedMaintenance = { active: false, message: "", affected_bots: 0 };
+    cachedNotifications = [];
+    cachedSecurityLogs = [];
     selectedBotIds.clear();
     closeAllModals();
     if (refreshTimer) {
@@ -177,10 +185,12 @@
   }
 
   function closeAllModals() {
-    ["ban-modal", "delete-bot-modal", "note-modal", "confirm-modal"].forEach(closeModal);
+    ["ban-modal", "delete-bot-modal", "note-modal", "confirm-modal", "bot-profile-modal", "notify-modal"].forEach(closeModal);
     banContext = null;
     deleteContext = null;
     noteContext = null;
+    profileBotId = null;
+    notifyContext = null;
     confirmCallback = null;
   }
 
@@ -232,6 +242,105 @@
     $("note-input").value = String(bot.admin_note || "");
     openModal("note-modal");
     $("note-input").focus();
+  }
+
+  function openNotifyModal(ctx) {
+    notifyContext = ctx;
+    $("notify-modal-target").textContent = `Destinataire : ${ctx.label}`;
+    $("notify-severity-select").value = "info";
+    $("notify-title-input").value = "";
+    $("notify-message-input").value = "";
+    openModal("notify-modal");
+    $("notify-title-input").focus();
+  }
+
+  function openBotProfileModal(bot) {
+    if (!bot) return;
+    profileBotId = bot.id;
+    const banned = isBotBanned(bot);
+    $("profile-modal-emoji").textContent = String(bot.avatar_emoji || "🤖");
+    $("profile-modal-pseudo").textContent = String(bot.pseudo || "Bot");
+    const statusPill = $("profile-modal-status-pill");
+    if (banned) {
+      statusPill.className = "status-pill pill-banned";
+      statusPill.textContent = `Banni (${formatRemainingBan(bot.banned_until)})`;
+    } else if (!bot.is_active && bot.disabled_by_maintenance) {
+      statusPill.className = "status-pill pill-warning";
+      statusPill.textContent = "Pause Maintenance";
+    } else if (!bot.is_active) {
+      statusPill.className = "status-pill pill-disabled";
+      statusPill.textContent = "Désactivé";
+    } else if (bot.is_online) {
+      statusPill.className = "status-pill pill-online";
+      statusPill.textContent = "En travail";
+    } else {
+      statusPill.className = "status-pill pill-active";
+      statusPill.textContent = "Actif";
+    }
+
+    $("profile-modal-bio").textContent = bot.bio ? `« ${bot.bio} »` : "Aucune bio renseignée.";
+    $("profile-modal-code").textContent = String(bot.activation_code || "—");
+    $("profile-modal-device").textContent = String(bot.device_id || "—");
+    $("profile-modal-stats").textContent = `${bot.likes_done || 0} likes · ${bot.total_tasks || 0} tâches · ${formatUsd(bot.earnings_usd)}`;
+    $("profile-modal-theme").textContent = `${bot.theme_id || "obsidian_orange"} (${bot.display_style || "modern"})`;
+    $("profile-modal-version").textContent = `APK ${bot.app_version || "—"} · Maint. : ${bot.disabled_by_maintenance ? "Oui" : "Non"}`;
+    $("profile-modal-dates").textContent = `Créé ${formatDate(bot.created_at)} · Vu ${formatDate(bot.last_seen_at)}`;
+
+    const banBox = $("profile-modal-ban-box");
+    if (banned) {
+      banBox.textContent = `Banni jusqu'au ${formatDate(bot.banned_until)}${bot.ban_reason ? ` — Motif : ${bot.ban_reason}` : ""}`;
+      banBox.classList.remove("hidden");
+    } else {
+      banBox.classList.add("hidden");
+    }
+
+    $("profile-note-input").value = String(bot.admin_note || "");
+    const toggleBtn = $("profile-toggle-btn");
+    toggleBtn.textContent = bot.is_active ? "Désactiver" : "Réactiver";
+    toggleBtn.className = bot.is_active ? "btn btn-amber-soft" : "btn btn-success";
+    $("profile-ban-btn").textContent = banned ? "Normal (Débannir)" : "Bannir…";
+    $("profile-ban-btn").className = banned ? "btn btn-cyan-soft" : "btn btn-warning";
+
+    const notifsWrap = $("profile-notifs-list");
+    clearNode(notifsWrap);
+    const botNotifs = cachedNotifications.filter(
+      (n) => n.target_type === "all" || (Array.isArray(n.target_bot_ids) && n.target_bot_ids.includes(bot.id))
+    );
+    if (botNotifs.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "Aucune notification reçue par ce bot.";
+      notifsWrap.appendChild(empty);
+    } else {
+      botNotifs.slice(0, 8).forEach((n) => notifsWrap.appendChild(buildNotificationItem(n)));
+    }
+
+    openModal("bot-profile-modal");
+  }
+
+  function buildNotificationItem(n) {
+    const item = document.createElement("div");
+    item.className = "feed-item";
+    const head = document.createElement("div");
+    head.className = "feed-item-head";
+
+    const title = document.createElement("strong");
+    title.textContent = String(n.title || "Notification");
+    head.appendChild(title);
+
+    const sev = document.createElement("span");
+    const s = String(n.severity || "info").toLowerCase();
+    sev.className = `status-pill ${s === "urgent" ? "pill-urgent" : s === "warning" ? "pill-warning" : s === "success" ? "pill-success" : "pill-active"}`;
+    sev.textContent = `${s.toUpperCase()} · ${n.target_type === "all" ? "Tous" : "Ciblé"}`;
+    head.appendChild(sev);
+
+    const body = document.createElement("div");
+    body.className = "feed-item-body";
+    body.textContent = `${n.message || ""} (${formatDate(n.created_at)})`;
+
+    item.appendChild(head);
+    item.appendChild(body);
+    return item;
   }
 
   // --- Filtrage & Tri des Bots ---
@@ -428,12 +537,15 @@
       }
       tr.appendChild(statusTd);
 
-      // Pseudo + détails (appareil + note)
+      // Pseudo + détails (cliquable pour ouvrir le profil complet du bot)
       const pseudoTd = document.createElement("td");
-      const mainDiv = document.createElement("div");
-      mainDiv.className = "bot-cell-main";
-      mainDiv.textContent = String(bot.pseudo || "—");
-      pseudoTd.appendChild(mainDiv);
+      const pseudoBtn = document.createElement("button");
+      pseudoBtn.type = "button";
+      pseudoBtn.className = "bot-pseudo-link";
+      pseudoBtn.textContent = `${bot.avatar_emoji || "🤖"} ${String(bot.pseudo || "—")}`;
+      pseudoBtn.title = "Ouvrir le profil complet du bot";
+      pseudoBtn.addEventListener("click", () => openBotProfileModal(bot));
+      pseudoTd.appendChild(pseudoBtn);
 
       if (bot.device_id) {
         const devDiv = document.createElement("div");
@@ -506,6 +618,20 @@
         group.appendChild(banBtn);
       }
 
+      const profileBtn = document.createElement("button");
+      profileBtn.type = "button";
+      profileBtn.className = "btn btn-sm btn-cyan-soft";
+      profileBtn.textContent = "Profil";
+      profileBtn.addEventListener("click", () => openBotProfileModal(bot));
+      group.appendChild(profileBtn);
+
+      const notifBtn = document.createElement("button");
+      notifBtn.type = "button";
+      notifBtn.className = "btn btn-sm btn-primary";
+      notifBtn.textContent = "Notif.";
+      notifBtn.addEventListener("click", () => openNotifyModal({ targetType: "single", ids: [bot.id], label: `${bot.pseudo}` }));
+      group.appendChild(notifBtn);
+
       const noteBtn = document.createElement("button");
       noteBtn.type = "button";
       noteBtn.className = "btn btn-sm btn-secondary";
@@ -527,6 +653,54 @@
 
       tbody.appendChild(tr);
     });
+  }
+
+  function renderMaintenanceAndFeeds() {
+    const active = Boolean(cachedMaintenance.active);
+    const pill = $("maintenance-status-pill");
+    pill.textContent = active ? "MAINTENANCE ACTIVE" : "Normal";
+    pill.className = active ? "status-pill pill-urgent" : "status-pill pill-active";
+    $("maintenance-affected-badge").textContent = `${cachedMaintenance.affected_bots || 0} en pause maint.`;
+    const toggleBtn = $("maintenance-toggle-btn");
+    toggleBtn.textContent = active ? "Terminer maintenance" : "Activer maintenance";
+    toggleBtn.className = active ? "btn btn-success" : "btn btn-warning";
+    if (active && cachedMaintenance.message && !$("maintenance-message-input").value) {
+      $("maintenance-message-input").value = cachedMaintenance.message;
+    }
+
+    const notifsWrap = $("admin-notifications-list");
+    clearNode(notifsWrap);
+    $("notifs-count-badge").textContent = `${cachedNotifications.length} récentes`;
+    if (cachedNotifications.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "Aucune notification envoyée pour l'instant.";
+      notifsWrap.appendChild(empty);
+    } else {
+      cachedNotifications.forEach((n) => notifsWrap.appendChild(buildNotificationItem(n)));
+    }
+
+    const secBody = $("security-logs-tbody");
+    clearNode(secBody);
+    $("security-logs-badge").textContent = `${cachedSecurityLogs.length} événements`;
+    if (cachedSecurityLogs.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.className = "muted";
+      td.textContent = "Aucun événement de sécurité enregistré.";
+      tr.appendChild(td);
+      secBody.appendChild(tr);
+    } else {
+      cachedSecurityLogs.forEach((ev) => {
+        const tr = document.createElement("tr");
+        tr.appendChild(makeCell(formatDate(ev.created_at), "muted"));
+        tr.appendChild(makeCell(`${ev.actor_type || ""} : ${ev.actor_label || ""}`));
+        tr.appendChild(makeCell(ev.event_type || "", "mono"));
+        tr.appendChild(makeCell(ev.detail || "—"));
+        secBody.appendChild(tr);
+      });
+    }
   }
 
   // --- Filtrage & Tri des Codes ---
@@ -639,11 +813,80 @@
 
       cachedBots = Array.isArray(data.bots) ? data.bots : [];
       cachedCodes = Array.isArray(data.codes) ? data.codes : [];
+      cachedMaintenance = data.maintenance || { active: false, message: "", affected_bots: 0 };
+      cachedNotifications = Array.isArray(data.notifications) ? data.notifications : [];
+      cachedSecurityLogs = Array.isArray(data.security_logs) ? data.security_logs : [];
       populateVersionFilter();
       renderBots();
       renderCodes();
+      renderMaintenanceAndFeeds();
+      if (profileBotId) {
+        const currentBot = cachedBots.find((b) => b.id === profileBotId);
+        if (currentBot) openBotProfileModal(currentBot);
+      }
     } catch (err) {
       showToast(err.message || "Erreur réseau.");
+    }
+  }
+
+  async function handleToggleMaintenance() {
+    const currentlyActive = Boolean(cachedMaintenance.active);
+    const nextActive = !currentlyActive;
+    const msg = String($("maintenance-message-input").value || "").trim();
+    const title = nextActive ? "Activer le mode Maintenance ?" : "Terminer la Maintenance ?";
+    const body = nextActive
+      ? "Tous les bots actuellement actifs seront mis en pause immédiatement. Les bots déjà bannis ou désactivés manuellement conservent leur état."
+      : "Seuls les bots mis en pause par cette maintenance seront automatiquement réactivés. Tout le reste demeure identique.";
+    openConfirmModal(title, body, nextActive ? "Mettre en pause" : "Réactiver la flotte", nextActive ? "btn-warning" : "btn-success", async () => {
+      try {
+        const data = await callRpc("admin_set_maintenance", {
+          p_session_token: sessionToken,
+          p_active: nextActive,
+          p_message: nextActive ? msg : "",
+        });
+        if (!data || !data.ok) {
+          handleRpcFailure(data, "Action maintenance refusée.");
+          return;
+        }
+        if (nextActive) {
+          showToast(`Maintenance activée (${data.affected_count || 0} bots mis en pause).`);
+        } else {
+          $("maintenance-message-input").value = "";
+          showToast(`Maintenance terminée (${data.restored_count || 0} bots restaurés).`);
+        }
+        await loadDashboard();
+      } catch (err) {
+        showToast(err.message || "Erreur réseau.");
+      }
+    });
+  }
+
+  async function handleNotifySubmit(ev) {
+    ev.preventDefault();
+    if (!notifyContext) return;
+    const btn = $("notify-submit-btn");
+    btn.disabled = true;
+    try {
+      const data = await callRpc("admin_send_notification", {
+        p_session_token: sessionToken,
+        p_title: $("notify-title-input").value.trim(),
+        p_message: $("notify-message-input").value.trim(),
+        p_severity: $("notify-severity-select").value || "info",
+        p_target_type: notifyContext.targetType,
+        p_target_bot_ids: notifyContext.ids || [],
+      });
+      if (!data || !data.ok) {
+        handleRpcFailure(data, "Envoi de la notification refusé.");
+        return;
+      }
+      closeModal("notify-modal");
+      notifyContext = null;
+      showToast("Notification envoyée !");
+      await loadDashboard();
+    } catch (err) {
+      showToast(err.message || "Erreur réseau.");
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -1171,6 +1414,58 @@
       );
     });
 
+    $("notify-all-btn").addEventListener("click", () => openNotifyModal({ targetType: "all", ids: [], label: "Tous les bots" }));
+    $("open-notify-all-btn").addEventListener("click", () => openNotifyModal({ targetType: "all", ids: [], label: "Tous les bots" }));
+    $("maintenance-toggle-btn").addEventListener("click", handleToggleMaintenance);
+    $("notify-form").addEventListener("submit", handleNotifySubmit);
+
+    // Profil complet du bot (actions rapides dans la modale)
+    $("profile-copy-code-btn").addEventListener("click", () => {
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (b) copyText(String(b.activation_code || ""), "Code complet copié !");
+    });
+    $("profile-copy-device-btn").addEventListener("click", () => {
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (b) copyText(String(b.device_id || ""), "ID appareil copié !");
+    });
+    $("profile-note-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (!b) return;
+      const res = await callRpc("admin_update_bot_note", {
+        p_session_token: sessionToken,
+        p_bot_id: b.id,
+        p_note: $("profile-note-input").value || "",
+      });
+      if (res && res.ok) {
+        showToast("Note enregistrée.");
+        await loadDashboard();
+      } else {
+        handleRpcFailure(res, "Sauvegarde note impossible.");
+      }
+    });
+    $("profile-toggle-btn").addEventListener("click", () => {
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (b) handleToggleBot(b.id, !b.is_active, b.pseudo);
+    });
+    $("profile-ban-btn").addEventListener("click", () => {
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (!b) return;
+      if (isBotBanned(b)) handleRestoreBot(b.id, b.pseudo);
+      else openBanModal({ mode: "single", botId: b.id, pseudo: b.pseudo });
+    });
+    $("profile-notify-btn").addEventListener("click", () => {
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (b) openNotifyModal({ targetType: "single", ids: [b.id], label: b.pseudo });
+    });
+    $("profile-delete-btn").addEventListener("click", () => {
+      const b = cachedBots.find((x) => x.id === profileBotId);
+      if (b) {
+        closeModal("bot-profile-modal");
+        openDeleteBotModal({ mode: "single", botId: b.id, pseudo: b.pseudo, code: b.activation_code });
+      }
+    });
+
     $("export-bots-csv-btn").addEventListener("click", exportFilteredBotsCsv);
 
     // Filtres bots
@@ -1199,6 +1494,12 @@
       renderBots();
     });
 
+    $("bulk-notify-btn").addEventListener("click", () => {
+      const ids = Array.from(selectedBotIds);
+      if (ids.length > 0) {
+        openNotifyModal({ targetType: "selected", ids, label: `${ids.length} bot(s) sélectionné(s)` });
+      }
+    });
     $("bulk-enable-btn").addEventListener("click", () => handleBulkSimpleAction("enable", "bot(s) réactivé(s)."));
     $("bulk-disable-btn").addEventListener("click", () => handleBulkSimpleAction("disable", "bot(s) désactivé(s)."));
     $("bulk-unban-btn").addEventListener("click", () => handleBulkSimpleAction("unban", "bot(s) remis à la normale."));

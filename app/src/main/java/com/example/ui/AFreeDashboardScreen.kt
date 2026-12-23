@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,23 +35,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -62,11 +65,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -77,9 +76,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,56 +92,52 @@ import com.example.afree.AFreeLogEntry
 import com.example.afree.AFreeMode
 import com.example.afree.AFreeState
 import com.example.afree.LogKind
-import com.example.afree.SpeedPreset
-import com.example.afree.SpeedProfile
-import com.example.ui.theme.AFreeAmber
-import com.example.ui.theme.AFreeAmberSoft
-import com.example.ui.theme.AFreeBg
-import com.example.ui.theme.AFreeBorder
-import com.example.ui.theme.AFreeEmerald
-import com.example.ui.theme.AFreeEmeraldSoft
-import com.example.ui.theme.AFreeOrange
-import com.example.ui.theme.AFreeOrangeLight
-import com.example.ui.theme.AFreeOrangeSoft
-import com.example.ui.theme.AFreeRed
-import com.example.ui.theme.AFreeSurface
-import com.example.ui.theme.AFreeSurfaceHigh
-import com.example.ui.theme.AFreeTextMuted
-import com.example.ui.theme.AFreeTextPrimary
-import com.example.ui.theme.AFreeTextSecondary
+import com.example.ui.theme.LocalAFreeTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 private enum class AFreeTab(val label: String, val icon: ImageVector) {
-  CONTROL("Contrôle", Icons.Rounded.Favorite),
+  CONTROL("Bot", Icons.Rounded.Favorite),
   SPEED("Vitesse", Icons.Rounded.Speed),
-  LOGS("Journal", Icons.AutoMirrored.Rounded.Subject),
+  CHAT("Chat", Icons.Rounded.ChatBubble),
+  PROFILE("Profil", Icons.Rounded.Person),
+  SUPPORT("Support", Icons.Rounded.SupportAgent),
+  LOGS("Logs", Icons.AutoMirrored.Rounded.Subject),
 }
 
 @Composable
 fun AFreeDashboardScreen(state: AFreeState) {
   val ctx = LocalContext.current
+  val theme = LocalAFreeTheme.current
   var activeTab by remember { mutableStateOf(AFreeTab.CONTROL) }
+  var showNotifications by remember { mutableStateOf(false) }
+  var showActivation by remember { mutableStateOf(false) }
+
+  val bgModifier = if (state.customization.gradientBackground) {
+    Modifier.background(Brush.verticalGradient(listOf(theme.bg, theme.bgSecondary, theme.bg)))
+  } else {
+    Modifier.background(theme.bg)
+  }
 
   Scaffold(
-    containerColor = AFreeBg,
+    containerColor = Color.Transparent,
     contentWindowInsets = WindowInsets.safeDrawing,
+    modifier = Modifier.fillMaxSize().then(bgModifier),
     bottomBar = {
-      NavigationBar(containerColor = AFreeSurface, tonalElevation = 0.dp) {
+      NavigationBar(containerColor = theme.surface, tonalElevation = 0.dp) {
         AFreeTab.entries.forEach { tab ->
           NavigationBarItem(
             selected = activeTab == tab,
             onClick = { activeTab = tab },
-            icon = { Icon(tab.icon, contentDescription = tab.label) },
-            label = { Text(tab.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+            icon = { Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(20.dp)) },
+            label = { Text(tab.label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
             colors = NavigationBarItemDefaults.colors(
-              selectedIconColor = AFreeOrange,
-              selectedTextColor = AFreeOrangeLight,
-              unselectedIconColor = AFreeTextMuted,
-              unselectedTextColor = AFreeTextMuted,
-              indicatorColor = AFreeOrangeSoft,
+              selectedIconColor = theme.primary,
+              selectedTextColor = theme.primaryLight,
+              unselectedIconColor = theme.textMuted,
+              unselectedTextColor = theme.textMuted,
+              indicatorColor = theme.primarySoft,
             ),
             modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
           )
@@ -156,27 +154,57 @@ fun AFreeDashboardScreen(state: AFreeState) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .widthIn(max = 600.dp),
+          .widthIn(max = 620.dp),
       ) {
         when (activeTab) {
-          AFreeTab.CONTROL -> ControlTab(state, ctx)
-          AFreeTab.SPEED -> SpeedTab(state)
+          AFreeTab.CONTROL -> ControlTab(
+            state = state,
+            ctx = ctx,
+            onOpenNotifications = { showNotifications = true },
+            onOpenActivation = { showActivation = true },
+          )
+          AFreeTab.SPEED -> AFreeSpeedScreen(state = state)
+          AFreeTab.CHAT -> AFreeChatScreen(state = state, onOpenActivation = { showActivation = true })
+          AFreeTab.PROFILE -> AFreeProfileThemeScreen(state = state, onOpenActivation = { showActivation = true })
+          AFreeTab.SUPPORT -> AFreeSupportScreen(state = state)
           AFreeTab.LOGS -> LogsTab(state, ctx)
         }
       }
     }
   }
+
+  if (showNotifications) {
+    NotificationsDialog(
+      notifications = state.notifications,
+      onDismiss = { showNotifications = false },
+    )
+  }
+
+  if (showActivation) {
+    ActivationGateDialog(
+      state = state,
+      onDismiss = { showActivation = false },
+    )
+  }
 }
 
 @Composable
-private fun ControlTab(state: AFreeState, ctx: Context) {
+private fun ControlTab(
+  state: AFreeState,
+  ctx: Context,
+  onOpenNotifications: () -> Unit,
+  onOpenActivation: () -> Unit,
+) {
+  val theme = LocalAFreeTheme.current
+  val haptics = LocalHapticFeedback.current
   val scroll = rememberScrollState()
+
   Column(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(scroll)
       .padding(horizontal = 16.dp, vertical = 14.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     // Header
     Row(
@@ -189,132 +217,147 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
           modifier = Modifier
             .size(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(AFreeOrange),
+            .background(theme.primary),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+          Icon(Icons.Rounded.Bolt, contentDescription = null, tint = theme.onPrimary, modifier = Modifier.size(26.dp))
         }
         Column {
-          Text("A-Free-Bot", color = AFreeTextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+          Text("A-Free-Bot", color = theme.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
           Text(
-            text = "Zéro délike • Vitesse ${state.speedPercent}%",
-            color = AFreeOrangeLight,
+            text = "${state.profile.avatarEmoji} ${state.profile.pseudo} • ${if (state.useCustomTimings) "ms manuels" else "${state.speedPercent}%"}",
+            color = theme.primaryLight,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
           )
         }
       }
-      StatusPill(
-        text = when {
-          state.isRunning && !state.isPaused -> "ACTIF"
-          state.isPaused -> "PAUSE"
-          state.accessibilityEnabled || state.serviceConnected -> "PRÊT"
-          else -> "CONFIG."
-        },
-        color = when {
-          state.isRunning && !state.isPaused -> AFreeEmerald
-          state.isPaused -> AFreeAmber
-          state.accessibilityEnabled || state.serviceConnected -> AFreeOrange
-          else -> AFreeRed
-        },
-      )
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        IconButton(
+          onClick = onOpenNotifications,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("notifications_bell_button"),
+        ) {
+          BadgedBox(
+            badge = {
+              if (state.unreadNotifications > 0) {
+                Badge(containerColor = theme.danger, contentColor = Color.White) {
+                  Text("${state.unreadNotifications}")
+                }
+              }
+            },
+          ) {
+            Icon(Icons.Rounded.Notifications, contentDescription = "Notifications admin", tint = theme.textSecondary)
+          }
+        }
+        IconButton(
+          onClick = onOpenActivation,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("header_license_button"),
+        ) {
+          Icon(
+            Icons.Rounded.Key,
+            contentDescription = "Licence & sécurité",
+            tint = if (state.profile.isActivated) theme.secondary else theme.amber,
+          )
+        }
+        ThemedStatusPill(
+          text = when {
+            state.maintenanceActive -> "MAINT."
+            !state.remoteAllowed -> "BLOQUÉ"
+            state.isRunning && !state.isPaused -> "ACTIF"
+            state.isPaused -> "PAUSE"
+            state.accessibilityEnabled || state.serviceConnected -> "PRÊT"
+            else -> "CONFIG."
+          },
+          color = when {
+            state.maintenanceActive -> theme.amber
+            !state.remoteAllowed -> theme.danger
+            state.isRunning && !state.isPaused -> theme.secondary
+            state.isPaused -> theme.amber
+            state.accessibilityEnabled || state.serviceConnected -> theme.primary
+            else -> theme.danger
+          },
+        )
+      }
     }
 
-    // Android 11+ screenshot check warning
+    MaintenanceAndRemoteBanner(state = state, onOpenNotifications = onOpenNotifications)
+
     if (!state.screenshotSupported) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = AFreeAmberSoft,
-        border = BorderStroke(1.dp, AFreeAmber),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(14.dp),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(Icons.Rounded.Warning, contentDescription = null, tint = AFreeAmber)
+      ThemedCard(highlighted = true, accentColor = theme.amber) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Rounded.Warning, contentDescription = null, tint = theme.amber)
           Text(
             "Android 11+ requis pour vérifier la couleur orange des cœurs sans autorisation popup.",
-            color = AFreeTextPrimary,
+            color = theme.textPrimary,
             fontSize = 12.sp,
           )
         }
       }
     }
 
-    // Setup Checklist (only shown when something is missing)
     val needsA11y = !state.accessibilityEnabled && !state.serviceConnected
     val needsAfree = !state.afreeInstalled
     val needsBattery = !state.batteryOptimizationIgnored
     if (needsA11y || needsAfree || needsBattery) {
-      Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = AFreeSurface,
-        border = BorderStroke(1.dp, AFreeBorder),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text("Configuration rapide", color = AFreeTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-          if (needsA11y) {
-            SetupRow(
-              icon = Icons.Rounded.AccessibilityNew,
-              title = "Activer l'Accessibilité",
-              subtitle = "Requis pour cliquer, scroller et vérifier l'orange",
-              buttonText = "Activer",
-              tag = "setup_accessibility_button",
-              onClick = {
-                ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-              },
-            )
-          }
-          if (needsBattery) {
-            SetupRow(
-              icon = Icons.Rounded.BatteryChargingFull,
-              title = "Batterie sans restriction",
-              subtitle = "Évite les arrêts en arrière-plan",
-              buttonText = "Autoriser",
-              tag = "setup_battery_button",
-              onClick = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                  runCatching {
-                    ctx.startActivity(
-                      Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:${ctx.packageName}"),
-                      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                  }
+      ThemedCard {
+        Text("Configuration rapide", color = theme.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        if (needsA11y) {
+          ThemedSetupRow(
+            icon = Icons.Rounded.AccessibilityNew,
+            title = "Activer l'Accessibilité",
+            subtitle = "Requis pour cliquer, scroller et vérifier l'orange",
+            buttonText = "Activer",
+            tag = "setup_accessibility_button",
+            onClick = {
+              ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+          )
+        }
+        if (needsBattery) {
+          ThemedSetupRow(
+            icon = Icons.Rounded.BatteryChargingFull,
+            title = "Batterie sans restriction",
+            subtitle = "Évite les arrêts en arrière-plan",
+            buttonText = "Autoriser",
+            tag = "setup_battery_button",
+            onClick = {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching {
+                  ctx.startActivity(
+                    Intent(
+                      Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                      Uri.parse("package:${ctx.packageName}"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                  )
                 }
-              },
+              }
+            },
+          )
+        }
+        if (needsAfree) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Rounded.Warning, contentDescription = null, tint = theme.amber, modifier = Modifier.size(18.dp))
+            Text(
+              "AFree non détecté automatiquement — vérifie qu'AFree est installé.",
+              color = theme.textSecondary,
+              fontSize = 12.sp,
             )
-          }
-          if (needsAfree) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(Icons.Rounded.Warning, contentDescription = null, tint = AFreeAmber, modifier = Modifier.size(18.dp))
-              Text(
-                "AFree non détecté automatiquement — vérifie qu'AFree est installé.",
-                color = AFreeTextSecondary,
-                fontSize = 12.sp,
-              )
-            }
           }
         }
       }
     }
 
-    // Mode Selector: Shorts vs Vidéos
-    Text("Mode d'automatisation", color = AFreeTextSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    Text("Mode d'automatisation", color = theme.textSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       ModeCard(
         title = "Shorts",
         description = "Cœur → Orange → Scroll direct",
         icon = Icons.Rounded.ViewCarousel,
         selected = state.mode == AFreeMode.SHORTS,
-        onClick = { AFreeCoordinator.setMode(AFreeMode.SHORTS) },
+        onClick = {
+          if (state.customization.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          AFreeCoordinator.setMode(AFreeMode.SHORTS)
+        },
         tag = "mode_shorts_card",
         modifier = Modifier.weight(1f),
       )
@@ -323,63 +366,53 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
         description = "Liste → Pilule orange → Retour",
         icon = Icons.Rounded.VideoLibrary,
         selected = state.mode == AFreeMode.VIDEOS,
-        onClick = { AFreeCoordinator.setMode(AFreeMode.VIDEOS) },
+        onClick = {
+          if (state.customization.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          AFreeCoordinator.setMode(AFreeMode.VIDEOS)
+        },
         tag = "mode_videos_card",
         modifier = Modifier.weight(1f),
       )
     }
 
-    // Live KPI Grid
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      KpiCard("Likes session", "${state.sessionLikes}", AFreeOrange, Modifier.weight(1f))
-      KpiCard("Protégés (déjà ♥)", "${state.alreadyLikedSkipped}", AFreeEmerald, Modifier.weight(1f))
+      ThemedKpiCard("Likes session", "${state.sessionLikes}", theme.primary, Modifier.weight(1f))
+      ThemedKpiCard("Protégés (déjà ♥)", "${state.alreadyLikedSkipped}", theme.secondary, Modifier.weight(1f))
     }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      KpiCard("Débit", "${state.likesPerMinute}/min", AFreeOrangeLight, Modifier.weight(1f))
-      KpiCard("Dernier temps", if (state.lastActionLatencyMs > 0) "${state.lastActionLatencyMs}ms" else "—", AFreeTextPrimary, Modifier.weight(1f))
+      ThemedKpiCard("Débit", "${state.likesPerMinute}/min", theme.primaryLight, Modifier.weight(1f))
+      ThemedKpiCard("Dernier temps", if (state.lastActionLatencyMs > 0) "${state.lastActionLatencyMs}ms" else "—", theme.textPrimary, Modifier.weight(1f))
     }
 
-    // Live status strip
-    Surface(
-      shape = RoundedCornerShape(14.dp),
-      color = AFreeSurface,
-      border = BorderStroke(1.dp, AFreeBorder),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Icon(Icons.Rounded.Shield, contentDescription = null, tint = AFreeEmerald, modifier = Modifier.size(18.dp))
+    ThemedCard {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Rounded.Shield, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(18.dp))
         Column(modifier = Modifier.weight(1f)) {
-          Text(state.phase.label, color = AFreeTextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+          Text(state.phase.label, color = theme.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
           Text(
             state.statusText,
-            color = AFreeTextPrimary,
+            color = theme.textPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-        Text(
-          "Total ${state.totalLikes}",
-          color = AFreeTextMuted,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Medium,
-        )
+        Text("Total ${state.totalLikes}", color = theme.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
       }
     }
 
-    // Primary CTA buttons
     Button(
-      onClick = { AFreeCoordinator.togglePause() },
+      onClick = {
+        if (state.customization.hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        AFreeCoordinator.togglePause()
+      },
+      enabled = state.remoteAllowed && !state.maintenanceActive,
       colors = ButtonDefaults.buttonColors(
-        containerColor = if (state.isRunning && !state.isPaused) AFreeAmber else AFreeOrange,
-        contentColor = Color.White,
+        containerColor = if (state.isRunning && !state.isPaused) theme.amber else theme.primary,
+        contentColor = theme.onPrimary,
       ),
-      shape = RoundedCornerShape(16.dp),
+      shape = RoundedCornerShape(state.customization.cornerRadiusDp.coerceIn(6, 28).dp),
       modifier = Modifier
         .fillMaxWidth()
         .height(54.dp)
@@ -393,6 +426,8 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
       Spacer(Modifier.width(8.dp))
       Text(
         text = when {
+          state.maintenanceActive -> "Maintenance en cours"
+          !state.remoteAllowed -> "Suspendu par l'admin"
           state.isRunning && !state.isPaused -> "Mettre en pause"
           state.isPaused -> "Reprendre sur AFree"
           else -> "Démarrer ${state.mode.label}"
@@ -409,44 +444,44 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
             Toast.makeText(ctx, "AFree introuvable sur l'appareil", Toast.LENGTH_SHORT).show()
           }
         },
-        border = BorderStroke(1.dp, AFreeBorder),
+        border = BorderStroke(1.dp, theme.border),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
           .weight(1f)
           .height(48.dp)
           .testTag("open_afree_button"),
       ) {
-        Icon(Icons.AutoMirrored.Rounded.Launch, contentDescription = null, tint = AFreeTextSecondary, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Rounded.Launch, contentDescription = null, tint = theme.textSecondary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Ouvrir AFree", color = AFreeTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("Ouvrir AFree", color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
       }
       if (state.isRunning) {
         OutlinedButton(
           onClick = { AFreeCoordinator.stop() },
-          border = BorderStroke(1.dp, AFreeRed),
+          border = BorderStroke(1.dp, theme.danger),
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier
             .weight(1f)
             .height(48.dp)
             .testTag("stop_bot_button"),
         ) {
-          Icon(Icons.Rounded.Stop, contentDescription = null, tint = AFreeRed, modifier = Modifier.size(18.dp))
+          Icon(Icons.Rounded.Stop, contentDescription = null, tint = theme.danger, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Arrêter", color = AFreeRed, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+          Text("Arrêter", color = theme.danger, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
       } else {
         OutlinedButton(
           onClick = { AFreeCoordinator.resetStats() },
-          border = BorderStroke(1.dp, AFreeBorder),
+          border = BorderStroke(1.dp, theme.border),
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier
             .weight(1f)
             .height(48.dp)
             .testTag("reset_stats_button"),
         ) {
-          Icon(Icons.Rounded.Refresh, contentDescription = null, tint = AFreeTextSecondary, modifier = Modifier.size(18.dp))
+          Icon(Icons.Rounded.Refresh, contentDescription = null, tint = theme.textSecondary, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Réinitialiser", color = AFreeTextSecondary, fontSize = 13.sp)
+          Text("Réinitialiser", color = theme.textSecondary, fontSize = 13.sp)
         }
       }
     }
@@ -454,232 +489,38 @@ private fun ControlTab(state: AFreeState, ctx: Context) {
 }
 
 @Composable
-private fun SpeedTab(state: AFreeState) {
-  val scroll = rememberScrollState()
-  val profile = state.speedProfile
-  val speedTierLabel = when {
-    state.speedPercent >= 260 -> "Ultra Max"
-    state.speedPercent >= 185 -> "Éclair"
-    state.speedPercent >= 115 -> "Rapide"
-    else -> "Prudent"
-  }
-
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .verticalScroll(scroll)
-      .padding(horizontal = 16.dp, vertical = 14.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    Text("Vitesse & Précision", color = AFreeTextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
-
-    // Continuous Manual Speed Slider (50% .. 300% Ultra Max)
-    Surface(
-      shape = RoundedCornerShape(18.dp),
-      color = AFreeSurface,
-      border = BorderStroke(1.2.dp, if (state.speedPercent >= 240) AFreeOrange else AFreeBorder),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column {
-            Text("Vitesse manuelle", color = AFreeTextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Text(
-              "Ajustable jusqu'au mode très très rapide (300%)",
-              color = AFreeTextMuted,
-              fontSize = 11.sp,
-            )
-          }
-          StatusPill(
-            text = "${state.speedPercent}% • $speedTierLabel",
-            color = if (state.speedPercent >= 240) AFreeOrange else AFreeEmerald,
-          )
-        }
-
-        Slider(
-          value = state.speedPercent.toFloat(),
-          onValueChange = { raw ->
-            val stepped = ((raw / 10f).roundToInt() * 10)
-              .coerceIn(SpeedProfile.MIN_SPEED_PERCENT, SpeedProfile.MAX_SPEED_PERCENT)
-            AFreeCoordinator.setSpeedPercent(stepped)
-          },
-          valueRange = SpeedProfile.MIN_SPEED_PERCENT.toFloat()..SpeedProfile.MAX_SPEED_PERCENT.toFloat(),
-          steps = ((SpeedProfile.MAX_SPEED_PERCENT - SpeedProfile.MIN_SPEED_PERCENT) / 10) - 1,
-          colors = SliderDefaults.colors(
-            thumbColor = AFreeOrange,
-            activeTrackColor = AFreeOrange,
-            inactiveTrackColor = AFreeSurfaceHigh,
-          ),
-          modifier = Modifier.testTag("speed_manual_slider"),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text("50% Lent", color = AFreeTextMuted, fontSize = 10.sp)
-          Text("150% Rapide", color = AFreeTextMuted, fontSize = 10.sp)
-          Text("300% Ultra Max", color = AFreeOrangeLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-
-        Text(
-          "Tap ${profile.tapDurationMs}ms • Poll orange ${profile.verifyPollMs}ms • Swipe ${profile.swipeMs}ms • Settle ${profile.scrollSettleMs}ms",
-          color = AFreeTextSecondary,
-          fontSize = 11.sp,
-        )
-      }
-    }
-
-    // Quick preset chips
-    Text("Paliers rapides", color = AFreeTextSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      SpeedPreset.entries.forEach { preset ->
-        val selected = kotlin.math.abs(state.speedPercent - preset.percent) <= 5
-        val presetProfile = SpeedProfile.fromPercent(preset.percent)
-        Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = if (selected) AFreeOrangeSoft else AFreeSurface,
-          border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) AFreeOrange else AFreeBorder),
-          modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { AFreeCoordinator.setSpeedPreset(preset) }
-            .testTag("speed_${preset.name.lowercase()}"),
-        ) {
-          Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                "${preset.label} (${preset.percent}%)",
-                color = if (selected) AFreeOrangeLight else AFreeTextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-              )
-              Text(
-                "${preset.subtitle} • poll ${presetProfile.verifyPollMs}ms • scroll ${presetProfile.scrollSettleMs}ms",
-                color = AFreeTextMuted,
-                fontSize = 11.sp,
-              )
-            }
-            if (selected) {
-              Icon(Icons.Rounded.CheckCircle, contentDescription = "Vitesse active", tint = AFreeOrange)
-            }
-          }
-        }
-      }
-    }
-
-    // Floating overlay toggle
-    Surface(
-      shape = RoundedCornerShape(16.dp),
-      color = AFreeSurface,
-      border = BorderStroke(1.dp, AFreeBorder),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          modifier = Modifier.weight(1f),
-        ) {
-          Icon(Icons.Rounded.Layers, contentDescription = null, tint = AFreeOrangeLight)
-          Column {
-            Text("Contrôle flottant", color = AFreeTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Text("Pilule compacte en haut à gauche (hors zone cœur)", color = AFreeTextMuted, fontSize = 11.sp)
-          }
-        }
-        Switch(
-          checked = state.showFloatingOverlay,
-          onCheckedChange = { AFreeCoordinator.setShowFloatingOverlay(it) },
-          colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = AFreeOrange),
-          modifier = Modifier.testTag("toggle_overlay_switch"),
-        )
-      }
-    }
-
-    // Optional safety limit
-    Surface(
-      shape = RoundedCornerShape(16.dp),
-      color = AFreeSurface,
-      border = BorderStroke(1.dp, AFreeBorder),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("Plafond de likes (session)", color = AFreeTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-          Text(
-            if (state.maxLikesLimit == 0) "Illimité" else "${state.maxLikesLimit}",
-            color = AFreeOrangeLight,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-          )
-        }
-        Slider(
-          value = state.maxLikesLimit.toFloat(),
-          onValueChange = { AFreeCoordinator.setMaxLikesLimit((it / 10f).roundToInt() * 10) },
-          valueRange = 0f..500f,
-          colors = SliderDefaults.colors(thumbColor = AFreeOrange, activeTrackColor = AFreeOrange),
-          modifier = Modifier.testTag("max_likes_slider"),
-        )
-      }
-    }
-
-    // Automatic visual detection summary (zero manual coordinates)
-    AutoDetectionCard()
-  }
-}
-
-@Composable
-private fun AutoDetectionCard() {
+private fun ModeCard(
+  title: String,
+  description: String,
+  icon: ImageVector,
+  selected: Boolean,
+  onClick: () -> Unit,
+  tag: String,
+  modifier: Modifier = Modifier,
+) {
+  val theme = LocalAFreeTheme.current
+  val radius = com.example.ui.theme.LocalAFreeCustomization.current.cornerRadiusDp.coerceIn(6, 28).dp
   Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = AFreeSurface,
-    border = BorderStroke(1.dp, AFreeBorder),
-    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(radius),
+    color = if (selected) theme.primarySoft else theme.surface,
+    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) theme.primary else theme.border),
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(radius))
+      .clickable(onClick = onClick)
+      .testTag(tag),
   ) {
-    Row(
-      modifier = Modifier.padding(14.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-      verticalAlignment = Alignment.Top,
-    ) {
-      Icon(
-        Icons.Rounded.AutoAwesome,
-        contentDescription = null,
-        tint = AFreeOrange,
-        modifier = Modifier.size(22.dp),
-      )
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-          "Détection 100 % automatique",
-          color = AFreeTextPrimary,
-          fontWeight = FontWeight.Bold,
-          fontSize = 14.sp,
-        )
-        Text(
-          "Aucun réglage manuel requis : A-Free-Bot repère seul le cœur Shorts, chaque vignette Vidéos (sans jamais cliquer sur les descriptions), la pilule J'aime orange, le bouton fermer et bloque tout swipe si AFree est en arrière-plan ou dans Applications récentes.",
-          color = AFreeTextSecondary,
-          fontSize = 12.sp,
-          lineHeight = 17.sp,
-        )
-      }
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Icon(icon, contentDescription = title, tint = if (selected) theme.primary else theme.textSecondary, modifier = Modifier.size(26.dp))
+      Text(title, color = if (selected) theme.primaryLight else theme.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+      Text(description, color = theme.textMuted, fontSize = 11.sp, maxLines = 2)
     }
   }
 }
 
 @Composable
 private fun LogsTab(state: AFreeState, ctx: Context) {
+  val theme = LocalAFreeTheme.current
   val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
   Column(
     modifier = Modifier
@@ -692,7 +533,7 @@ private fun LogsTab(state: AFreeState, ctx: Context) {
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text("Journal en direct (${state.logs.size})", color = AFreeTextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+      Text("Journal en direct (${state.logs.size})", color = theme.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
       Row {
         IconButton(
           onClick = {
@@ -703,20 +544,20 @@ private fun LogsTab(state: AFreeState, ctx: Context) {
           },
           modifier = Modifier.minimumInteractiveComponentSize().testTag("copy_logs_button"),
         ) {
-          Icon(Icons.Rounded.ContentCopy, contentDescription = "Copier journal", tint = AFreeTextSecondary)
+          Icon(Icons.Rounded.ContentCopy, contentDescription = "Copier journal", tint = theme.textSecondary)
         }
         IconButton(
           onClick = { AFreeCoordinator.clearLogs() },
           modifier = Modifier.minimumInteractiveComponentSize().testTag("clear_logs_button"),
         ) {
-          Icon(Icons.Rounded.DeleteOutline, contentDescription = "Effacer journal", tint = AFreeTextSecondary)
+          Icon(Icons.Rounded.DeleteOutline, contentDescription = "Effacer journal", tint = theme.textSecondary)
         }
       }
     }
 
     if (state.logs.isEmpty()) {
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("Aucune action enregistrée", color = AFreeTextMuted, fontSize = 13.sp)
+        Text("Aucune action enregistrée", color = theme.textMuted, fontSize = 13.sp)
       }
     } else {
       LazyColumn(
@@ -733,17 +574,18 @@ private fun LogsTab(state: AFreeState, ctx: Context) {
 
 @Composable
 private fun LogRow(entry: AFreeLogEntry, fmt: SimpleDateFormat) {
+  val theme = LocalAFreeTheme.current
   val accent = when (entry.kind) {
-    LogKind.LIKED -> AFreeOrange
-    LogKind.PROTECTED -> AFreeEmerald
-    LogKind.WARNING -> AFreeAmber
-    LogKind.ERROR -> AFreeRed
-    LogKind.INFO -> AFreeTextMuted
+    LogKind.LIKED -> theme.primary
+    LogKind.PROTECTED -> theme.secondary
+    LogKind.WARNING -> theme.amber
+    LogKind.ERROR -> theme.danger
+    LogKind.INFO -> theme.textMuted
   }
   Surface(
     shape = RoundedCornerShape(12.dp),
-    color = AFreeSurface,
-    border = BorderStroke(0.8.dp, AFreeBorder),
+    color = theme.surface,
+    border = BorderStroke(0.8.dp, theme.border),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
@@ -752,108 +594,15 @@ private fun LogRow(entry: AFreeLogEntry, fmt: SimpleDateFormat) {
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accent))
-      Text(fmt.format(Date(entry.timestampMs)), color = AFreeTextMuted, fontSize = 10.sp)
+      Text(fmt.format(Date(entry.timestampMs)), color = theme.textMuted, fontSize = 10.sp)
       Text(
         entry.message,
-        color = AFreeTextPrimary,
+        color = theme.textPrimary,
         fontSize = 12.sp,
         modifier = Modifier.weight(1f),
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
     }
-  }
-}
-
-@Composable
-private fun ModeCard(
-  title: String,
-  description: String,
-  icon: ImageVector,
-  selected: Boolean,
-  onClick: () -> Unit,
-  tag: String,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    shape = RoundedCornerShape(18.dp),
-    color = if (selected) AFreeOrangeSoft else AFreeSurface,
-    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) AFreeOrange else AFreeBorder),
-    modifier = modifier
-      .clip(RoundedCornerShape(18.dp))
-      .clickable(onClick = onClick)
-      .testTag(tag),
-  ) {
-    Column(
-      modifier = Modifier.padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Icon(icon, contentDescription = title, tint = if (selected) AFreeOrange else AFreeTextSecondary, modifier = Modifier.size(26.dp))
-      Text(title, color = if (selected) AFreeOrangeLight else AFreeTextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-      Text(description, color = AFreeTextMuted, fontSize = 11.sp, maxLines = 2)
-    }
-  }
-}
-
-@Composable
-private fun KpiCard(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = AFreeSurface,
-    border = BorderStroke(1.dp, AFreeBorder),
-    modifier = modifier,
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(label, color = AFreeTextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-      Text(value, color = valueColor, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-    }
-  }
-}
-
-@Composable
-private fun SetupRow(
-  icon: ImageVector,
-  title: String,
-  subtitle: String,
-  buttonText: String,
-  tag: String,
-  onClick: () -> Unit,
-) {
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Icon(icon, contentDescription = null, tint = AFreeOrangeLight, modifier = Modifier.size(22.dp))
-    Column(modifier = Modifier.weight(1f)) {
-      Text(title, color = AFreeTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-      Text(subtitle, color = AFreeTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    Button(
-      onClick = onClick,
-      colors = ButtonDefaults.buttonColors(containerColor = AFreeOrange, contentColor = Color.White),
-      shape = RoundedCornerShape(10.dp),
-      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-      modifier = Modifier.minimumInteractiveComponentSize().testTag(tag),
-    ) {
-      Text(buttonText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    }
-  }
-}
-
-@Composable
-private fun StatusPill(text: String, color: Color) {
-  Surface(
-    shape = RoundedCornerShape(999.dp),
-    color = color.copy(alpha = 0.16f),
-    border = BorderStroke(1.dp, color),
-  ) {
-    Text(
-      text = text,
-      color = color,
-      fontSize = 10.sp,
-      fontWeight = FontWeight.ExtraBold,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-    )
   }
 }

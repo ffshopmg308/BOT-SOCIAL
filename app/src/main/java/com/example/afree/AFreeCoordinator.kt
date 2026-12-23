@@ -7,10 +7,17 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import com.example.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 
 private data class VisitedVideoRecord(
@@ -19,24 +26,28 @@ private data class VisitedVideoRecord(
 )
 
 /**
- * Central lightweight state hub for A-Free-Bot.
- * Keeps fuzzy thumbnail-hash + metadata memory so Mode Vidéos opens every video cleanly top-to-bottom
- * and never loops back over an already-checked video.
+ * Hub central d'état d'A-Free-Bot :
+ * - Orchestre le moteur automatique (0 délike) et les réglages manuels en ms (0 -> +∞).
+ * - Gère le coffre-fort matériel Keystore AES-256-GCM, le profil, 36 thèmes et styles.
+ * - Synchronise en direct : activation, heartbeat, maintenance, bannissements et notifications admin.
  */
 object AFreeCoordinator {
-  private const val MAX_LOGS = 160
+  private const val MAX_LOGS = 180
   private const val MAX_VISITED_VIDEOS = 220
 
   private val logCounter = AtomicLong(1L)
   private val likeTimestampsMs = ArrayDeque<Long>()
   private val visitedVideos = ArrayDeque<VisitedVideoRecord>()
+  private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private val _state = MutableStateFlow(AFreeState())
   val state: StateFlow<AFreeState> = _state.asStateFlow()
 
   @Volatile private var prefs: AFreePreferences? = null
+  @Volatile private var vault: AFreeSecureVault? = null
   @Volatile private var appContext: Context? = null
   @Volatile private var initialized = false
+  private var heartbeatJob: Job? = null
 
   fun init(context: Context) {
     val ctx = context.applicationContext
@@ -47,23 +58,53 @@ object AFreeCoordinator {
     }
     initialized = true
     val store = AFreePreferences(ctx)
+    val secureVault = AFreeSecureVault(ctx)
     prefs = store
+    vault = secureVault
+
+    val token = secureVault.loadBotToken()
+    val cloudConfigured = SupabaseBotClient.isConfigured
+    val isActivated = token.length >= 20
+
     _state.update {
       it.copy(
         mode = store.loadMode(),
         speedPercent = store.loadSpeedPercent(),
+        useCustomTimings = store.loadUseCustomTimings(),
+        customTimings = store.loadCustomTimings(),
         showFloatingOverlay = store.loadShowOverlay(),
         maxLikesLimit = store.loadMaxLikes(),
         totalLikes = store.loadTotalLikes(),
         screenshotSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+        customization = store.loadCustomization(),
+        profile = BotProfile(
+          botId = store.loadBotId(),
+          pseudo = store.loadProfilePseudo(),
+          bio = store.loadProfileBio(),
+          avatarEmoji = store.loadProfileEmoji(),
+          maskedCode = if (isActivated) secureVault.loadMaskedCode() else "MODE-LOCAL",
+          isActivated = isActivated,
+          cloudConfigured = cloudConfigured,
+        ),
+        security = SecurityStatus(
+          httpsEnforced = !cloudConfigured || BuildConfig.SUPABASE_URL.trim().startsWith("https://", true),
+          keystoreEncrypted = secureVault.isHardwareKeystoreReady,
+          antiTamperOk = !ctx.packageName.contains("test", ignoreCase = true),
+          aiCodeIsolationStrict = true,
+        ),
       )
     }
+
     refreshEnvironment(ctx)
     log(
       LogKind.INFO,
       if (_state.value.afreeInstalled) "A-Free-Bot prêt — AFree détecté (${_state.value.afreePackage})"
       else "A-Free-Bot prêt — installe ou ouvre AFree",
     )
+
+    if (cloudConfigured && isActivated) {
+      startHeartbeatLoop()
+    }
   }
 
   fun refreshEnvironment(context: Context? = appContext) {
@@ -132,6 +173,207 @@ object AFreeCoordinator {
     )
   }
 
+  // =====================================================================
+  // Contrôle Cloud, Activation, Maintenance, Notifications & Profil
+  // =====================================================================
+
+  fun currentBotToken(): String = vault?.loadBotToken().orEmpty()
+
+  suspend fun activateWithCode(code: String, pseudo: String): ActivationResult {
+    val secureVault = vault ?: return ActivationResult(ok = false, message = "Coffre-fort non initialisé.")
+    val cleanCode = code.uppercase().replace(Regex("[^A-Z0-9]"), "")
+    val cleanPseudo = pseudo.trim().replace(Regex("\\s+"), "_")
+    val deviceId = secureVault.computeDeviceFingerprint()
+    val result = SupabaseBotClient.activate(cleanCode, cleanPseudo, deviceId, BuildConfig.VERSION_NAME)
+    if (result.ok && result.botToken.isNotBlank()) {
+      secureVault.saveBotToken(result.botToken)
+      secureVault.saveMaskedCode(cleanCode)
+      prefs?.saveProfilePseudo(result.pseudo)
+      prefs?.saveBotId(result.botId)
+      _state.update {
+        it.copy(
+          remoteAllowed = result.isActive && !result.maintenanceActive,
+          maintenanceActive = result.maintenanceActive,
+          maintenanceMessage = result.maintenanceMessage,
+          profile = it.profile.copy(
+            botId = result.botId,
+            pseudo = result.pseudo,
+            maskedCode = secureVault.loadMaskedCode(),
+            isActivated = true,
+            cloudConfigured = true,
+          ),
+        )
+      }
+      startHeartbeatLoop()
+      syncProfileToServer()
+      refreshNotifications()
+    }
+    return result
+  }
+
+  fun startHeartbeatLoop() {
+    if (heartbeatJob?.isActive == true) return
+    heartbeatJob = syncScope.launch {
+      while (true) {
+        val token = vault?.loadBotToken().orEmpty()
+        if (token.isNotBlank() && SupabaseBotClient.isConfigured) {
+          performHeartbeatOnce(token)
+        }
+        val active = _state.value.isRunning && !_state.value.isPaused
+        delay(if (active) 20_000L else 45_000L)
+      }
+    }
+  }
+
+  suspend fun syncNow() {
+    val token = vault?.loadBotToken().orEmpty()
+    if (token.isNotBlank() && SupabaseBotClient.isConfigured) {
+      performHeartbeatOnce(token)
+      refreshNotifications()
+    }
+  }
+
+  private suspend fun performHeartbeatOnce(token: String) {
+    val st = _state.value
+    val res = SupabaseBotClient.heartbeat(
+      botToken = token,
+      likes = st.totalLikes,
+      totalTasks = st.totalLikes + st.alreadyLikedSkipped,
+      appVersion = BuildConfig.VERSION_NAME,
+    )
+    if (res.unauthorized) {
+      vault?.clearBotToken()
+      _state.update {
+        it.copy(
+          profile = it.profile.copy(isActivated = false, maskedCode = "RÉVOQUÉ"),
+          remoteAllowed = false,
+          remoteBlockMessage = res.message.ifBlank { "Bot supprimé ou jeton invalide." },
+        )
+      }
+      stop("Session révoquée par l'administrateur")
+      return
+    }
+    if (!res.ok) return
+
+    if (res.pseudo.isNotBlank()) prefs?.saveProfilePseudo(res.pseudo)
+    if (res.botId.isNotBlank()) prefs?.saveBotId(res.botId)
+
+    val wasUnread = _state.value.unreadNotifications
+    val allowed = res.isActive && !res.isBanned && !res.maintenanceActive
+    _state.update { cur ->
+      cur.copy(
+        remoteAllowed = allowed,
+        maintenanceActive = res.maintenanceActive,
+        maintenanceMessage = res.maintenanceMessage,
+        remoteBlockMessage = if (!allowed) res.message else "",
+        unreadNotifications = res.unreadNotifications,
+        profile = cur.profile.copy(
+          botId = res.botId.ifBlank { cur.profile.botId },
+          pseudo = res.pseudo.ifBlank { cur.profile.pseudo },
+        ),
+      )
+    }
+
+    if (!allowed && _state.value.isRunning) {
+      val reason = when {
+        res.maintenanceActive -> "Arrêt automatique : maintenance en cours"
+        res.isBanned -> "Arrêt automatique : bannissement temporaire"
+        else -> "Arrêt automatique : bot désactivé par l'admin"
+      }
+      stop(reason)
+    }
+
+    if (res.unreadNotifications > wasUnread || (_state.value.notifications.isEmpty() && res.unreadNotifications > 0)) {
+      refreshNotifications()
+    }
+  }
+
+  suspend fun refreshNotifications() {
+    val token = vault?.loadBotToken().orEmpty()
+    if (token.isBlank() || !SupabaseBotClient.isConfigured) return
+    val list = SupabaseBotClient.getNotifications(token)
+    val unread = list.count { !it.isRead }
+    _state.update { it.copy(notifications = list, unreadNotifications = unread) }
+  }
+
+  fun markAllNotificationsRead() {
+    val token = vault?.loadBotToken().orEmpty()
+    _state.update { cur ->
+      cur.copy(
+        unreadNotifications = 0,
+        notifications = cur.notifications.map { it.copy(isRead = true) },
+      )
+    }
+    if (token.isNotBlank() && SupabaseBotClient.isConfigured) {
+      syncScope.launch { SupabaseBotClient.markAllNotificationsRead(token) }
+    }
+  }
+
+  suspend fun rotateBotToken(): Pair<Boolean, String> {
+    val token = vault?.loadBotToken().orEmpty()
+    if (token.isBlank() || !SupabaseBotClient.isConfigured) {
+      return false to "Disponible uniquement avec une licence cloud active."
+    }
+    val (ok, newToken) = SupabaseBotClient.rotateToken(token)
+    if (ok && newToken.length >= 20) {
+      vault?.saveBotToken(newToken)
+      log(LogKind.PROTECTED, "Jeton de sécurité renouvelé avec chiffrement Keystore")
+      return true to "Jeton de sécurité renouvelé !"
+    }
+    return false to "Échec du renouvellement du jeton."
+  }
+
+  fun updateProfile(pseudo: String? = null, bio: String, avatarEmoji: String) {
+    val cleanBio = bio.trim().take(160)
+    val cleanEmoji = avatarEmoji.ifBlank { "🤖" }
+    prefs?.saveProfileBio(cleanBio)
+    prefs?.saveProfileEmoji(cleanEmoji)
+
+    val canEditLocalPseudo = !_state.value.profile.isActivated && !pseudo.isNullOrBlank()
+    val nextPseudo = if (canEditLocalPseudo) {
+      pseudo.trim().replace(Regex("\\s+"), "_").take(24).also { prefs?.saveProfilePseudo(it) }
+    } else {
+      _state.value.profile.pseudo
+    }
+
+    _state.update {
+      it.copy(
+        profile = it.profile.copy(
+          pseudo = nextPseudo,
+          bio = cleanBio,
+          avatarEmoji = cleanEmoji,
+        ),
+      )
+    }
+    syncProfileToServer()
+  }
+
+  fun updateCustomization(customization: CustomizationSettings) {
+    prefs?.saveCustomization(customization)
+    _state.update { it.copy(customization = customization) }
+    syncProfileToServer()
+  }
+
+  private fun syncProfileToServer() {
+    val token = vault?.loadBotToken().orEmpty()
+    if (token.isBlank() || !SupabaseBotClient.isConfigured) return
+    val p = _state.value.profile
+    val c = _state.value.customization
+    syncScope.launch {
+      SupabaseBotClient.updateProfile(
+        botToken = token,
+        bio = p.bio,
+        avatarEmoji = p.avatarEmoji,
+        themeId = c.themeId,
+        displayStyle = c.displayStyle.id,
+      )
+    }
+  }
+
+  // =====================================================================
+  // Mode, Vitesse & Réglages manuels en millisecondes (0 -> +∞)
+  // =====================================================================
+
   fun setMode(mode: AFreeMode) {
     if (_state.value.mode == mode) return
     prefs?.saveMode(mode)
@@ -148,12 +390,51 @@ object AFreeCoordinator {
   fun setSpeedPercent(percent: Int) {
     val safe = percent.coerceIn(SpeedProfile.MIN_SPEED_PERCENT, SpeedProfile.MAX_SPEED_PERCENT)
     prefs?.saveSpeedPercent(safe)
-    _state.update { it.copy(speedPercent = safe) }
+    val presetTimings = SpeedProfile.fromPercent(safe).toCustomTimings()
+    _state.update {
+      it.copy(
+        speedPercent = safe,
+        customTimings = if (!it.useCustomTimings) presetTimings else it.customTimings,
+      )
+    }
   }
 
   fun setSpeedPreset(preset: SpeedPreset) {
+    setUseCustomTimings(false)
     setSpeedPercent(preset.percent)
     log(LogKind.INFO, "Vitesse : ${preset.label} (${preset.percent}%)")
+  }
+
+  fun setUseCustomTimings(enabled: Boolean) {
+    prefs?.saveUseCustomTimings(enabled)
+    _state.update { it.copy(useCustomTimings = enabled) }
+    log(
+      LogKind.INFO,
+      if (enabled) "Réglages manuels en ms activés" else "Mode palier/curseur vitesse réactivé",
+    )
+  }
+
+  fun updateCustomTimings(timings: CustomTimingsMs) {
+    val sanitized = CustomTimingsMs(
+      tapDurationMs = timings.tapDurationMs.coerceAtLeast(0L),
+      initialVerifyDelayMs = timings.initialVerifyDelayMs.coerceAtLeast(0L),
+      verifyPollMs = timings.verifyPollMs.coerceAtLeast(0L),
+      verifyMaxWaitMs = timings.verifyMaxWaitMs.coerceAtLeast(0L),
+      scrollSettleMs = timings.scrollSettleMs.coerceAtLeast(0L),
+      loopDelayMs = timings.loopDelayMs.coerceAtLeast(0L),
+      swipeMs = timings.swipeMs.coerceAtLeast(0L),
+      videoOpenPollMs = timings.videoOpenPollMs.coerceAtLeast(0L),
+      videoReturnSettleMs = timings.videoReturnSettleMs.coerceAtLeast(0L),
+    )
+    prefs?.saveCustomTimings(sanitized)
+    prefs?.saveUseCustomTimings(true)
+    _state.update { it.copy(useCustomTimings = true, customTimings = sanitized) }
+  }
+
+  fun applyPresetToCustomTimings(percent: Int) {
+    val t = SpeedProfile.fromPercent(percent).toCustomTimings()
+    updateCustomTimings(t)
+    log(LogKind.INFO, "Timings ms initialisés depuis ${percent}%")
   }
 
   fun setShowFloatingOverlay(show: Boolean) {
@@ -163,13 +444,27 @@ object AFreeCoordinator {
   }
 
   fun setMaxLikesLimit(limit: Int) {
-    val safe = limit.coerceIn(0, 5000)
+    val safe = limit.coerceAtLeast(0)
     prefs?.saveMaxLikes(safe)
     _state.update { it.copy(maxLikesLimit = safe) }
   }
 
+  // =====================================================================
+  // Démarrage / Pause / Arrêt
+  // =====================================================================
+
   fun start(launchAfree: Boolean = true) {
     val s = _state.value
+    if (s.maintenanceActive) {
+      log(LogKind.WARNING, "Maintenance en cours — démarrage bloqué.")
+      _state.update { it.copy(phase = BotPhase.MAINTENANCE, statusText = "Maintenance en cours") }
+      return
+    }
+    if (!s.remoteAllowed) {
+      log(LogKind.ERROR, s.remoteBlockMessage.ifBlank { "Bot désactivé ou banni par l'administrateur." })
+      _state.update { it.copy(phase = BotPhase.DISABLED, statusText = "Désactivé par l'admin") }
+      return
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
       log(LogKind.ERROR, "Android 11+ requis pour la vérification couleur orange anti-délike.")
       _state.update { it.copy(statusText = "Android 11+ requis (capture pixel)") }
@@ -189,7 +484,8 @@ object AFreeCoordinator {
         statusText = "Démarrage ${it.mode.label}…",
       )
     }
-    log(LogKind.INFO, "Bot démarré (détection auto) — ${s.mode.label} • Vitesse ${s.speedPercent}%")
+    val modeLabel = if (s.useCustomTimings) "ms manuels" else "${s.speedPercent}%"
+    log(LogKind.INFO, "Bot démarré (détection rapide) — ${s.mode.label} • $modeLabel")
     if (launchAfree) {
       openAfreeApp()
     }
@@ -223,7 +519,11 @@ object AFreeCoordinator {
       it.copy(
         isRunning = false,
         isPaused = false,
-        phase = BotPhase.IDLE,
+        phase = when {
+          it.maintenanceActive -> BotPhase.MAINTENANCE
+          !it.remoteAllowed -> BotPhase.DISABLED
+          else -> BotPhase.IDLE
+        },
         statusText = reason,
       )
     }
@@ -352,7 +652,7 @@ object AFreeCoordinator {
       id = logCounter.getAndIncrement(),
       timestampMs = System.currentTimeMillis(),
       kind = kind,
-      message = message.trim().take(160),
+      message = message.trim().take(180),
     )
     _state.update { cur ->
       val next = ArrayList<AFreeLogEntry>(minOf(cur.logs.size + 1, MAX_LOGS))

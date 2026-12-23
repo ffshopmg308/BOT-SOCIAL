@@ -83,15 +83,48 @@
         <div class="panel-header mb-0">
           <div>
             <h2>Contrôle global de la flotte</h2>
-            <p class="muted">Agis sur tous les bots en un clic (arrêt d'urgence, reprise générale ou levée de tous les banns).</p>
+            <p class="muted">Agis sur tous les bots en un clic (arrêt d'urgence, reprise générale, notification ou levée des banns).</p>
           </div>
           <div class="btn-group">
+            <button id="notify-all-btn" type="button" class="btn btn-primary">Notifier tous…</button>
             <button id="disable-all-btn" type="button" class="btn btn-danger">Tout désactiver</button>
             <button id="enable-all-btn" type="button" class="btn btn-success">Tout réactiver</button>
             <button id="unban-all-btn" type="button" class="btn btn-cyan-soft">Tout débannir &amp; réactiver</button>
             <button id="export-bots-csv-btn" type="button" class="btn btn-secondary">Exporter CSV bots</button>
           </div>
         </div>
+      </section>
+
+      <!-- Mode Maintenance & Diffusion Notifications -->
+      <section class="grid-two">
+        <article id="maintenance-panel" class="panel">
+          <div class="panel-header">
+            <div class="title-with-badge">
+              <h2>Mode Maintenance</h2>
+              <span id="maintenance-status-pill" class="status-pill pill-active">Normal</span>
+            </div>
+            <span id="maintenance-affected-badge" class="count-badge">0 en pause maint.</span>
+          </div>
+          <p class="muted">
+            Désactive temporairement <strong>tous les bots actifs</strong>. À la fin de la maintenance, seuls les bots mis en pause par cette maintenance sont automatiquement réactivés — les autres réglages restent intacts.
+          </p>
+          <label for="maintenance-message-input">Message affiché aux utilisateurs pendant la maintenance</label>
+          <div class="inline-form">
+            <input id="maintenance-message-input" type="text" maxlength="240" placeholder="Ex: Maintenance serveur en cours, reprise imminente…" />
+            <button id="maintenance-toggle-btn" type="button" class="btn btn-warning">Activer maintenance</button>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div class="title-with-badge">
+              <h2>Notifications envoyées</h2>
+              <span id="notifs-count-badge" class="count-badge">0 récentes</span>
+            </div>
+            <button id="open-notify-all-btn" type="button" class="btn btn-primary btn-sm">+ Nouveau message</button>
+          </div>
+          <div id="admin-notifications-list" class="mini-feed"></div>
+        </article>
       </section>
 
       <!-- Générateur de codes -->
@@ -191,6 +224,7 @@
         <div id="bulk-bar" class="bulk-bar hidden" role="region" aria-label="Actions sur la sélection">
           <span id="bulk-selected-count" class="bulk-count">0 sélectionné(s)</span>
           <div class="btn-group">
+            <button id="bulk-notify-btn" type="button" class="btn btn-sm btn-primary">Notifier sélection…</button>
             <button id="bulk-enable-btn" type="button" class="btn btn-sm btn-success">Réactiver</button>
             <button id="bulk-disable-btn" type="button" class="btn btn-sm btn-amber-soft">Désactiver</button>
             <button id="bulk-ban-btn" type="button" class="btn btn-sm btn-warning">Bannir…</button>
@@ -280,6 +314,29 @@
               </tr>
             </thead>
             <tbody id="codes-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Journal Sécurité -->
+      <section class="panel">
+        <div class="panel-header">
+          <div class="title-with-badge">
+            <h2>Journal de sécurité</h2>
+            <span id="security-logs-badge" class="count-badge">0 événements</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Acteur</th>
+                <th>Événement</th>
+                <th>Détail</th>
+              </tr>
+            </thead>
+            <tbody id="security-logs-tbody"></tbody>
           </table>
         </div>
       </section>
@@ -386,6 +443,107 @@
         <button type="button" class="btn btn-ghost modal-close" data-close-modal="confirm-modal">Annuler</button>
         <button id="confirm-modal-ok" type="button" class="btn btn-primary">Confirmer</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Profil Complet du Bot -->
+  <div id="bot-profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-pseudo">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <div class="profile-head">
+          <span id="profile-modal-emoji" class="profile-emoji">🤖</span>
+          <div>
+            <h3 id="profile-modal-pseudo">Bot</h3>
+            <span id="profile-modal-status-pill" class="status-pill pill-active">Actif</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="bot-profile-modal" aria-label="Fermer">✕</button>
+      </div>
+
+      <p id="profile-modal-bio" class="muted"></p>
+
+      <div class="profile-kv-grid">
+        <div class="kv-box">
+          <span class="kv-label">Code d'activation</span>
+          <div class="btn-group">
+            <strong id="profile-modal-code" class="mono"></strong>
+            <button id="profile-copy-code-btn" type="button" class="btn btn-ghost btn-sm">Copier</button>
+          </div>
+        </div>
+        <div class="kv-box">
+          <span class="kv-label">Empreinte appareil</span>
+          <div class="btn-group">
+            <strong id="profile-modal-device" class="mono"></strong>
+            <button id="profile-copy-device-btn" type="button" class="btn btn-ghost btn-sm">Copier</button>
+          </div>
+        </div>
+        <div class="kv-box">
+          <span class="kv-label">Stats cumulées</span>
+          <strong id="profile-modal-stats"></strong>
+        </div>
+        <div class="kv-box">
+          <span class="kv-label">Thème &amp; Style</span>
+          <strong id="profile-modal-theme"></strong>
+        </div>
+        <div class="kv-box">
+          <span class="kv-label">Version &amp; Maintenance</span>
+          <strong id="profile-modal-version"></strong>
+        </div>
+        <div class="kv-box">
+          <span class="kv-label">Dates</span>
+          <strong id="profile-modal-dates"></strong>
+        </div>
+      </div>
+
+      <div id="profile-modal-ban-box" class="alert alert-amber hidden"></div>
+
+      <form id="profile-note-form" class="inline-form">
+        <input id="profile-note-input" type="text" maxlength="200" placeholder="Note privée admin sur ce bot…" />
+        <button id="profile-note-save-btn" type="submit" class="btn btn-secondary">Sauver note</button>
+      </form>
+
+      <label>Notifications récentes reçues par ce bot</label>
+      <div id="profile-notifs-list" class="mini-feed mini-feed-sm"></div>
+
+      <div class="modal-actions">
+        <button id="profile-toggle-btn" type="button" class="btn btn-amber-soft">Désactiver</button>
+        <button id="profile-ban-btn" type="button" class="btn btn-warning">Bannir…</button>
+        <button id="profile-notify-btn" type="button" class="btn btn-primary">Notifier</button>
+        <button id="profile-delete-btn" type="button" class="btn btn-danger">Supprimer…</button>
+        <button type="button" class="btn btn-ghost modal-close" data-close-modal="bot-profile-modal">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Envoi de Notification -->
+  <div id="notify-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notify-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="notify-modal-title">Envoyer une notification</h3>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="notify-modal" aria-label="Fermer">✕</button>
+      </div>
+      <p id="notify-modal-target" class="muted"></p>
+
+      <form id="notify-form">
+        <label for="notify-severity-select">Niveau / Priorité</label>
+        <select id="notify-severity-select">
+          <option value="info">Information</option>
+          <option value="success">Succès / Bonne nouvelle</option>
+          <option value="warning">Avertissement</option>
+          <option value="urgent">Urgent (bannière rouge)</option>
+        </select>
+
+        <label for="notify-title-input">Titre</label>
+        <input id="notify-title-input" type="text" maxlength="80" required placeholder="Ex: Mise à jour recommandée" />
+
+        <label for="notify-message-input">Message</label>
+        <textarea id="notify-message-input" rows="4" maxlength="500" required placeholder="Écris ton message pour les bots…"></textarea>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close-modal="notify-modal">Annuler</button>
+          <button id="notify-submit-btn" type="submit" class="btn btn-primary">Envoyer maintenant</button>
+        </div>
+      </form>
     </div>
   </div>
 
