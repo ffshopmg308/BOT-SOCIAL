@@ -1,4 +1,4 @@
-name: Backup All Apps + Stable Release A-Free-Bot
+name: Backup All Apps + Auto Build Active App (PR-Turbo / A-Free-Bot)
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
       - afree-bot
       - main
       - master
+    paths-ignore:
+      - '.github/workflows/restore-prturbo-from-prerelease.yml'
+      - '.github/workflows/restore-afreebot-from-release.yml'
   workflow_dispatch:
     inputs:
       force_refresh_backups:
@@ -14,7 +17,7 @@ on:
         default: false
         type: boolean
       run_tests:
-        description: "Exécuter les tests unitaires avant de compiler A-Free-Bot"
+        description: "Exécuter les tests unitaires avant de compiler"
         required: false
         default: true
         type: boolean
@@ -23,12 +26,48 @@ permissions:
   contents: write
 
 concurrency:
-  group: backup-and-release-afree-bot
+  group: backup-and-release-active-app
   cancel-in-progress: false
 
 jobs:
+  detect_context:
+    name: "0. Détecter l'application active sur la branche"
+    runs-on: ubuntu-latest
+    outputs:
+      active_app: ${{ steps.detect.outputs.active_app }}
+      skip_release: ${{ steps.detect.outputs.skip_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect active app & check if transition restore is running
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt" ]; then
+            echo "active_app=prturbo" >> "$GITHUB_OUTPUT"
+          elif [ -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt" ]; then
+            echo "active_app=afreebot" >> "$GITHUB_OUTPUT"
+          else
+            echo "active_app=unknown" >> "$GITHUB_OUTPUT"
+          fi
+
+          SKIP="false"
+          if [ "${EVENT_NAME}" = "push" ]; then
+            CHANGED=$(git diff-tree --no-commit-id --name-only -r HEAD || true)
+            if echo "${CHANGED}" | grep -qE '^\.github/workflows/restore-(prturbo|afreebot)-'; then
+              SKIP="true"
+            fi
+          fi
+          echo "skip_release=${SKIP}" >> "$GITHUB_OUTPUT"
+
   backup_prbot:
     name: "1. Sauvegarde PR BOT (pr.social)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' }}
     uses: ./.github/workflows/backup-prbot.yml
     permissions:
       contents: write
@@ -37,6 +76,8 @@ jobs:
 
   backup_b4:
     name: "2. Sauvegarde PR BOT b4 (Sans Multi-Fenêtre)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' }}
     uses: ./.github/workflows/backup-b4.yml
     permissions:
       contents: write
@@ -45,6 +86,8 @@ jobs:
 
   backup_turbautom:
     name: "3. Sauvegarde Turbautom (TurboAbonnés)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' }}
     uses: ./.github/workflows/backup-turbautom.yml
     permissions:
       contents: write
@@ -53,14 +96,29 @@ jobs:
 
   backup_aeasybot:
     name: "4. Sauvegarde A-Easy-Bot (AFree Shorts)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' }}
     uses: ./.github/workflows/backup-aeasybot.yml
     permissions:
       contents: write
     with:
       force_refresh_release: ${{ inputs.force_refresh_backups == true }}
 
+  backup_afreebot:
+    name: "5. Sauvegarde A-Free-Bot (AFree Shorts & Vidéos)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' }}
+    uses: ./.github/workflows/backup-afreebot.yml
+    permissions:
+      contents: write
+    with:
+      force_refresh_release: ${{ inputs.force_refresh_backups == true }}
+    secrets: inherit
+
   backup_prturbo:
-    name: "5. Sauvegarde PR-Turbo (PR Social WebView)"
+    name: "6. Sauvegarde PR-Turbo (PR Social WebView)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' }}
     uses: ./.github/workflows/backup-prturbo.yml
     permissions:
       contents: write
@@ -68,8 +126,21 @@ jobs:
       force_refresh_release: ${{ inputs.force_refresh_backups == true }}
     secrets: inherit
 
+  build_prturbo_release:
+    name: "7a. Build & Release PR-Turbo APK (actif)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' && needs.detect_context.outputs.active_app == 'prturbo' }}
+    uses: ./.github/workflows/prturbo-release.yml
+    permissions:
+      contents: write
+    with:
+      run_tests: ${{ github.event_name == 'push' || inputs.run_tests != false }}
+    secrets: inherit
+
   build_afreebot_release:
-    name: "6. Build & Release Stable A-Free-Bot (Moteur Strict)"
+    name: "7b. Build & Release Stable A-Free-Bot (actif)"
+    needs: [detect_context]
+    if: ${{ needs.detect_context.outputs.skip_release != 'true' && needs.detect_context.outputs.active_app == 'afreebot' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

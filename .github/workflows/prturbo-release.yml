@@ -1,6 +1,23 @@
 name: Build & Release PR-Turbo APK
 
 on:
+  workflow_call:
+    inputs:
+      version_tag:
+        description: "Tag de version (ex: pr-turbo-v1.0.5). Laisser vide pour auto-incrémenter."
+        required: false
+        default: ''
+        type: string
+      prerelease:
+        description: "Publier en tant que pre-release"
+        required: false
+        default: false
+        type: boolean
+      run_tests:
+        description: "Exécuter les tests unitaires et Robolectric avant la compilation"
+        required: false
+        default: true
+        type: boolean
   push:
     branches:
       - pr-turbo

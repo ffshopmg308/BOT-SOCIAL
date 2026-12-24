@@ -1,0 +1,302 @@
+name: Backup Latest A-Free-Bot (AFree Shorts & Vidéos)
+
+on:
+  workflow_call:
+    inputs:
+      afreebot_ref:
+        description: "Commit SHA, tag ou branche exact de A-Free-Bot (vide = auto)"
+        required: false
+        default: ''
+        type: string
+      force_refresh_release:
+        description: "Mettre à jour l'archive ZIP/APK de sauvegarde si elle existe déjà"
+        required: false
+        default: false
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      afreebot_ref:
+        description: "Commit SHA, tag ou branche exact de A-Free-Bot (laisser vide pour prendre le dernier commit A-Free-Bot)"
+        required: false
+        default: ''
+        type: string
+      force_refresh_release:
+        description: "Mettre à jour l'archive ZIP/APK de sauvegarde si elle existe déjà"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backup-afreebot-latest
+  cancel-in-progress: false
+
+jobs:
+  backup_afreebot:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout full repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve exact latest A-Free-Bot commit (AFreeBotEngine.kt)
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_REF: ${{ inputs.afreebot_ref }}
+        run: |
+          git fetch --tags --force || true
+          git fetch origin --prune || true
+
+          AFREEBOT_SHA=$(python3 - << 'PY'
+          import json, os, subprocess
+
+          def run(cmd):
+              return subprocess.check_output(cmd, text=True).strip()
+
+          def commit_exists(ref):
+              return subprocess.run(
+                  ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+
+          def is_afreebot_commit(sha):
+              has_engine = subprocess.run(
+                  ["git", "cat-file", "-e", f"{sha}:app/src/main/java/com/example/afree/AFreeBotEngine.kt"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+              has_prturbo = subprocess.run(
+                  ["git", "cat-file", "-e", f"{sha}:app/src/main/java/com/example/automation/BrowserTaskEngine.kt"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+              return has_engine and not has_prturbo
+
+          candidates = []
+          manual_ref = os.environ.get("INPUT_REF", "").strip()
+          if manual_ref:
+              candidates.append(manual_ref)
+
+          candidates.append("HEAD")
+          candidates.extend([
+              "backup/afreebot-latest",
+              "origin/backup/afreebot-latest",
+          ])
+
+          try:
+              rel_list = json.loads(run(["gh", "release", "list", "--limit", "100", "--json", "tagName,targetCommitish"]))
+              for r in rel_list:
+                  tname = (r.get("tagName") or "").strip().lower()
+                  if tname.startswith("afree-bot-v"):
+                      target = (r.get("targetCommitish") or "").strip()
+                      if target:
+                          candidates.append(target)
+                      candidates.append(r.get("tagName"))
+          except Exception:
+              pass
+
+          for rev_cmd in (["git", "rev-list", "HEAD"], ["git", "rev-list", "--all"]):
+              try:
+                  shas = run(rev_cmd).splitlines()
+                  candidates.extend(shas[:300])
+              except Exception:
+                  pass
+
+          for cand in candidates:
+              if not cand or not commit_exists(cand):
+                  continue
+              sha = run(["git", "rev-parse", f"{cand}^{{commit}}"])
+              if is_afreebot_commit(sha):
+                  print(sha)
+                  raise SystemExit(0)
+
+          raise SystemExit(1)
+          PY
+          ) || true
+
+          if [ -z "${AFREEBOT_SHA}" ]; then
+            echo "::warning::Aucun commit A-Free-Bot (AFreeBotEngine.kt) détecté."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          MATCHING_TAG=$(git tag --points-at "${AFREEBOT_SHA}" | grep -E '^afree-bot-v' | sort -V | tail -n 1 || true)
+          AFREEBOT_LABEL="${MATCHING_TAG:-afree-bot-latest}"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "afreebot_sha=${AFREEBOT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "AFREEBOT_SHA=${AFREEBOT_SHA}" >> "$GITHUB_ENV"
+          echo "AFREEBOT_TAG=${MATCHING_TAG}" >> "$GITHUB_ENV"
+          echo "AFREEBOT_LABEL=${AFREEBOT_LABEL}" >> "$GITHUB_ENV"
+          echo "Commit A-Free-Bot trouvé : ${AFREEBOT_SHA} (${AFREEBOT_LABEL})"
+          git show -s --oneline "${AFREEBOT_SHA}"
+
+      - name: Check if backup release already matches latest A-Free-Bot commit
+        id: check_release
+        if: steps.resolve.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_REFRESH: ${{ inputs.force_refresh_release }}
+        run: |
+          if [ "${FORCE_REFRESH}" = "true" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MATCH=$(python3 - << 'PY'
+          import json, os, subprocess
+          sha = os.environ.get("AFREEBOT_SHA", "")
+          try:
+              raw = subprocess.check_output(["gh", "release", "view", "backup-afreebot-latest", "--json", "targetCommitish,body,assets"], text=True)
+              rel = json.loads(raw)
+              assets = {a.get("name") for a in rel.get("assets", [])}
+              body = rel.get("body") or ""
+              has_files = "A-Free-Bot-latest-source.zip" in assets and "A-Free-Bot-latest.apk" in assets
+              if has_files and (rel.get("targetCommitish") == sha or (sha and sha in body)):
+                  print("true")
+                  raise SystemExit(0)
+          except Exception:
+              pass
+          print("false")
+          PY
+          )
+          if [ "${MATCH}" = "true" ]; then
+            echo "La release backup-afreebot-latest correspond déjà exactement à ${AFREEBOT_SHA}."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Preserve Git backup branch for A-Free-Bot
+        if: steps.resolve.outputs.found == 'true' && steps.check_release.outputs.skip != 'true'
+        run: |
+          BACKUP_BRANCH="backup/afreebot-latest"
+          if git push origin --force "${AFREEBOT_SHA}:refs/heads/${BACKUP_BRANCH}"; then
+            echo "Branche de sauvegarde mise à jour : ${BACKUP_BRANCH} -> ${AFREEBOT_SHA}"
+          else
+            echo "::notice::Push direct de ${BACKUP_BRANCH} ignoré — la sauvegarde complète reste assurée par la release backup-afreebot-latest."
+          fi
+
+      - name: Create source archive ZIP from latest A-Free-Bot commit
+        if: steps.resolve.outputs.found == 'true' && steps.check_release.outputs.skip != 'true'
+        run: |
+          SOURCE_ZIP="A-Free-Bot-latest-source.zip"
+          git archive --format=zip --prefix="A-Free-Bot-latest/" -o "${SOURCE_ZIP}" "${AFREEBOT_SHA}"
+          sha256sum "${SOURCE_ZIP}" > "${SOURCE_ZIP}.sha256"
+          echo "SOURCE_ZIP=${SOURCE_ZIP}" >> "$GITHUB_ENV"
+          ls -lh "${SOURCE_ZIP}"
+
+      - name: Fetch existing matching A-Free-Bot APK if available
+        if: steps.resolve.outputs.found == 'true' && steps.check_release.outputs.skip != 'true'
+        id: fetch_apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "${AFREEBOT_TAG}" ]; then
+            if gh release download "${AFREEBOT_TAG}" --pattern "A-Free-Bot*.apk" --output "A-Free-Bot-latest.apk" >/dev/null 2>&1 && [ -f "A-Free-Bot-latest.apk" ]; then
+              echo "apk_ready=true" >> "$GITHUB_OUTPUT"
+              echo "APK exact récupéré depuis ${AFREEBOT_TAG}."
+              exit 0
+            fi
+          fi
+          echo "apk_ready=false" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21 (build backup APK for latest A-Free-Bot commit)
+        if: steps.resolve.outputs.found == 'true' && steps.check_release.outputs.skip != 'true' && steps.fetch_apk.outputs.apk_ready != 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Build backup A-Free-Bot-latest.apk from commit
+        if: steps.resolve.outputs.found == 'true' && steps.check_release.outputs.skip != 'true' && steps.fetch_apk.outputs.apk_ready != 'true'
+        env:
+          KEY_PASS: afreebot_release_key_2026
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          rm -rf /tmp/afreebot_worktree
+          git worktree prune || true
+          git worktree add --detach /tmp/afreebot_worktree "${AFREEBOT_SHA}"
+          cd /tmp/afreebot_worktree
+          rm -f my-upload-key.jks
+          keytool -genkey -v -keystore my-upload-key.jks \
+            -storepass "$KEY_PASS" -alias upload -keypass "$KEY_PASS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=A-Free-Bot,O=A-Free-Bot,C=FR"
+          export KEYSTORE_PATH="/tmp/afreebot_worktree/my-upload-key.jks"
+          export STORE_PASSWORD="$KEY_PASS"
+          export KEY_PASSWORD="$KEY_PASS"
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PAPP_VERSION_NAME="1.0.4" \
+            -PAPP_VERSION_CODE="104" \
+            -PBETA_SUFFIX="backup" \
+            -PBETA_DISCLAIMER_ENABLED=false \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          cp app/build/outputs/apk/release/app-release.apk "${GITHUB_WORKSPACE}/A-Free-Bot-latest.apk"
+          cd "${GITHUB_WORKSPACE}"
+          git worktree remove --force /tmp/afreebot_worktree || rm -rf /tmp/afreebot_worktree
+
+      - name: Publish backup release (backup-afreebot-latest)
+        if: steps.resolve.outputs.found == 'true' && steps.check_release.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BACKUP_RELEASE="backup-afreebot-latest"
+          COMMIT_MSG=$(git show -s --format="%h — %s" "${AFREEBOT_SHA}")
+          SOURCE_SHA256=$(cut -d' ' -f1 "${SOURCE_ZIP}.sha256")
+          FILES=("${SOURCE_ZIP}" "${SOURCE_ZIP}.sha256")
+          APK_LINE=""
+          if [ -f "A-Free-Bot-latest.apk" ]; then
+            sha256sum A-Free-Bot-latest.apk > A-Free-Bot-latest.apk.sha256
+            APK_SHA256=$(cut -d' ' -f1 A-Free-Bot-latest.apk.sha256)
+            APK_LINE="- **APK A-Free-Bot** : \`A-Free-Bot-latest.apk\` (SHA-256 : \`${APK_SHA256}\`)"
+            FILES+=("A-Free-Bot-latest.apk" "A-Free-Bot-latest.apk.sha256")
+          fi
+
+          cat > /tmp/backup_afreebot_notes.md << EOF
+          ## Sauvegarde complète A-Free-Bot (AFree Shorts & Vidéos)
+
+          Archive du dernier état **A-Free-Bot** (\`com.aistudio.afreebot.k8n3px\`) incluant les correctifs de capture et de reconnaissance réelle.
+
+          - **Release de sauvegarde** : \`${BACKUP_RELEASE}\`
+          - **Commit exact de l'archive** : \`${COMMIT_MSG}\` (\`${AFREEBOT_SHA}\`)
+          - **Archive source** : \`${SOURCE_ZIP}\` (SHA-256 : \`${SOURCE_SHA256}\`)
+          ${APK_LINE}
+          EOF
+
+          git tag -d "${BACKUP_RELEASE}" >/dev/null 2>&1 || true
+
+          if gh release view "${BACKUP_RELEASE}" >/dev/null 2>&1; then
+            gh release upload "${BACKUP_RELEASE}" "${FILES[@]}" --clobber
+            gh release edit "${BACKUP_RELEASE}" \
+              --title "Sauvegarde complète A-Free-Bot (AFree)" \
+              --notes-file /tmp/backup_afreebot_notes.md \
+              --prerelease \
+              --latest=false
+          else
+            if ! gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
+              --target "${AFREEBOT_SHA}" \
+              --title "Sauvegarde complète A-Free-Bot (AFree)" \
+              --notes-file /tmp/backup_afreebot_notes.md \
+              --prerelease \
+              --latest=false; then
+              git tag -d "${BACKUP_RELEASE}" >/dev/null 2>&1 || true
+              gh release create "${BACKUP_RELEASE}" "${FILES[@]}" \
+                --target "${GITHUB_SHA}" \
+                --title "Sauvegarde complète A-Free-Bot (AFree)" \
+                --notes-file /tmp/backup_afreebot_notes.md \
+                --prerelease \
+                --latest=false
+            fi
+          fi

@@ -1,4 +1,4 @@
-name: Restore PR-Turbo from Pre-release
+name: Backup A-Free-Bot & Restore Latest PR-Turbo
 
 on:
   push:
@@ -7,22 +7,27 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag de la release/pre-release PR-Turbo (vide = recherche auto)"
+        description: "Tag de sauvegarde PR-Turbo (laisser vide = dernier PR-Turbo auto: backup-prturbo-latest / pr-turbo-v*)"
         required: false
-        default: 'pr-turbo-0.0.1-beta14'
+        default: ''
         type: string
       target_branch:
         description: "Branche cible à remplacer par PR-Turbo (vide = branche du déclenchement)"
         required: false
         default: ''
         type: string
+      backup_afreebot:
+        description: "Sauvegarder A-Free-Bot (backup/afreebot-latest + release backup-afreebot-latest) avant restauration"
+        required: false
+        default: true
+        type: boolean
       preserve_current_workflows:
         description: "Conserver les workflows .github/workflows actuels du dépôt (recommandé pour GITHUB_TOKEN)"
         required: false
         default: true
         type: boolean
       create_backup_branch:
-        description: "Créer une branche de sauvegarde de l'état actuel avant restauration"
+        description: "Créer une branche de sauvegarde datée de l'état actuel avant restauration"
         required: false
         default: true
         type: boolean
@@ -41,8 +46,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  backup_afreebot_before_restore:
+    name: "1. Sauvegarder le projet actuel A-Free-Bot"
+    if: ${{ (github.event_name == 'push' || inputs.backup_afreebot != false) && inputs.dry_run != true }}
+    uses: ./.github/workflows/backup-afreebot.yml
+    permissions:
+      contents: write
+    with:
+      force_refresh_release: true
+    secrets: inherit
+
   restore_prturbo:
+    name: "2. Réveiller & Restaurer le dernier PR-Turbo"
     runs-on: ubuntu-latest
+    needs: [backup_afreebot_before_restore]
+    if: ${{ always() && (needs.backup_afreebot_before_restore.result == 'success' || needs.backup_afreebot_before_restore.result == 'skipped') }}
 
     steps:
       - name: Resolve target branch and checkout repository
@@ -55,25 +73,27 @@ jobs:
         id: guard
         run: |
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            if [ ! -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt" ]; then
+            if [ -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt" ] && [ ! -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt" ]; then
               echo "should_run=false" >> "$GITHUB_OUTPUT"
-              echo "A-Free-Bot n'est plus actif sur cette branche — restauration automatique ignorée."
+              echo "PR-Turbo est déjà actif sur cette branche — restauration automatique ignorée."
               exit 0
             fi
           fi
           echo "should_run=true" >> "$GITHUB_OUTPUT"
 
-      - name: Search latest PR-Turbo source backup in releases/pre-releases
+      - name: Search latest PR-Turbo backup (backup-prturbo-latest / pr-turbo-v*)
         id: find_release
         if: steps.guard.outputs.should_run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          INPUT_TAG: ${{ github.event_name == 'push' && 'pr-turbo-0.0.1-beta14' || inputs.release_tag }}
+          INPUT_TAG: ${{ github.event_name == 'push' && '' || inputs.release_tag }}
         run: |
+          git fetch --tags --force || true
           python3 - << 'PY'
           import json
           import os
+          import re
           import subprocess
           import sys
 
@@ -96,35 +116,13 @@ jobs:
                       items.extend(page)
               return items
 
-          if manual_tag:
-              releases = [gh_api_single(f"repos/{repo}/releases/tags/{manual_tag}")]
-          else:
-              releases = gh_api_list(f"repos/{repo}/releases?per_page=100")
-
           def is_source_archive(asset_name: str) -> bool:
               low = asset_name.lower()
               if low.endswith(".apk") or low.endswith(".aab") or low.endswith(".sha256"):
                   return False
               return low.endswith(".zip") or low.endswith(".tar.gz") or low.endswith(".tgz")
 
-          def is_prturbo_release(rel: dict) -> bool:
-              if rel.get("draft"):
-                  return False
-              tag = (rel.get("tag_name") or "").lower()
-              name = (rel.get("name") or "").lower()
-              asset_names = " ".join((a.get("name") or "").lower() for a in (rel.get("assets") or []))
-              haystack = f"{tag} {name} {asset_names}"
-              if not any(k in haystack for k in ("pr-turbo", "prturbo", "pr_turbo", "pr turbo")):
-                  return False
-              if manual_tag:
-                  return True
-              return bool(rel.get("prerelease")) or tag.startswith("pr-turbo-")
-
-          candidates = []
-          for rel in releases:
-              if not is_prturbo_release(rel):
-                  continue
-              assets = rel.get("assets") or []
+          def pick_best_source_asset(assets: list):
               source_assets = [a for a in assets if is_source_archive(a.get("name") or "")]
               prturbo_source_assets = [
                   a for a in source_assets
@@ -132,27 +130,84 @@ jobs:
                   or "pr-turbo" in (a.get("name") or "").lower()
                   or "prturbo" in (a.get("name") or "").lower()
               ]
-              chosen_asset = (prturbo_source_assets or source_assets or [None])[0]
-              tag = rel.get("tag_name") or ""
-              timestamp = rel.get("published_at") or rel.get("created_at") or ""
+              return (prturbo_source_assets or source_assets or [None])[0]
 
-              # Priorité en mode auto :
-              # 1) tags explicites pr-turbo-* (ex: pr-turbo-0.0.1-beta14)
-              # 2) date de publication la plus récente
-              # 3) asset source explicite si présent
-              score = (
-                  1 if tag.lower().startswith("pr-turbo-") else 0,
-                  timestamp,
-                  1 if chosen_asset is not None else 0,
+          def semver_key(tag: str):
+              m = re.match(r"^pr-turbo-v(\d+)\.(\d+)\.(\d+)$", tag.strip(), re.IGNORECASE)
+              if m:
+                  return (2, int(m.group(1)), int(m.group(2)), int(m.group(3)))
+              m2 = re.match(r"^pr-turbo-(\d+)\.(\d+)\.(\d+)(?:-beta(\d+))?$", tag.strip(), re.IGNORECASE)
+              if m2:
+                  return (1, int(m2.group(1)), int(m2.group(2)), int(m2.group(3)), int(m2.group(4) or 0))
+              return (0,)
+
+          def extract_recorded_sha(rel: dict):
+              body = rel.get("body") or ""
+              m = re.search(r"\b([0-9a-f]{40})\b", body)
+              if m:
+                  return m.group(1)
+              target = (rel.get("target_commitish") or "").strip()
+              if re.match(r"^[0-9a-f]{40}$", target):
+                  return target
+              return ""
+
+          def commit_timestamp(ref: str) -> int:
+              if not ref:
+                  return 0
+              try:
+                  out = subprocess.check_output(["git", "show", "-s", "--format=%ct", f"{ref}^{{commit}}"], text=True, stderr=subprocess.DEVNULL).strip()
+                  return int(out)
+              except Exception:
+                  return 0
+
+          if manual_tag:
+              best_rel = gh_api_single(f"repos/{repo}/releases/tags/{manual_tag}")
+              best_asset = pick_best_source_asset(best_rel.get("assets") or [])
+          else:
+              releases = gh_api_list(f"repos/{repo}/releases?per_page=100")
+              backup_rel = None
+              prturbo_rels = []
+
+              for rel in releases:
+                  if rel.get("draft"):
+                      continue
+                  tag = (rel.get("tag_name") or "").strip()
+                  low = tag.lower()
+                  if low == "backup-prturbo-latest":
+                      backup_rel = rel
+                  elif low.startswith("pr-turbo-"):
+                      prturbo_rels.append(rel)
+
+              prturbo_rels.sort(
+                  key=lambda r: (
+                      semver_key(r.get("tag_name") or ""),
+                      r.get("published_at") or r.get("created_at") or "",
+                  ),
+                  reverse=True,
               )
-              candidates.append((score, rel, chosen_asset))
+              top_version_rel = prturbo_rels[0] if prturbo_rels else None
 
-          if not candidates:
-              print("::error::Aucune release/pre-release PR-Turbo trouvée dans ce dépôt.", file=sys.stderr)
-              raise SystemExit(1)
+              if backup_rel and top_version_rel:
+                  b_sha = extract_recorded_sha(backup_rel)
+                  v_tag = top_version_rel.get("tag_name") or ""
+                  b_ts = commit_timestamp(b_sha)
+                  v_ts = commit_timestamp(v_tag) or commit_timestamp(top_version_rel.get("target_commitish") or "")
+                  b_pub = backup_rel.get("published_at") or backup_rel.get("created_at") or ""
+                  v_pub = top_version_rel.get("published_at") or top_version_rel.get("created_at") or ""
+                  # Prendre la version la plus récente entre backup-prturbo-latest et pr-turbo-v*
+                  if v_ts > b_ts or (v_ts == 0 and b_ts == 0 and v_pub > b_pub):
+                      best_rel = top_version_rel
+                  else:
+                      best_rel = backup_rel
+              elif backup_rel:
+                  best_rel = backup_rel
+              elif top_version_rel:
+                  best_rel = top_version_rel
+              else:
+                  print("::error::Aucune sauvegarde ou release PR-Turbo trouvée dans ce dépôt.", file=sys.stderr)
+                  raise SystemExit(1)
 
-          candidates.sort(key=lambda item: item[0], reverse=True)
-          _, best_rel, best_asset = candidates[0]
+              best_asset = pick_best_source_asset(best_rel.get("assets") or [])
 
           best_tag = best_rel["tag_name"].replace("\n", " ").strip()
           best_name = (best_rel.get("name") or best_tag).replace("\n", " ").strip()
@@ -166,8 +221,8 @@ jobs:
                       sha_asset_name = expected_sha
                       break
 
-          print(f"Release sélectionnée    : {best_tag} ({best_name})")
-          print(f"Archive source détectée : {asset_name or '[Source code (zip) GitHub]'}")
+          print(f"Release/Sauvegarde PR-Turbo sélectionnée : {best_tag} ({best_name})")
+          print(f"Archive source détectée                 : {asset_name or '[Source code (zip) GitHub]'}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"release_tag={best_tag}\n")
@@ -244,7 +299,7 @@ jobs:
 
           base = "/tmp/prturbo_extract"
 
-          def looks_like_android_root(path: str) -> bool:
+          def is_prturbo_root(path: str) -> bool:
               has_settings = any(
                   os.path.isfile(os.path.join(path, f))
                   for f in ("settings.gradle.kts", "settings.gradle")
@@ -253,33 +308,35 @@ jobs:
                   os.path.isfile(os.path.join(path, "app", f))
                   for f in ("build.gradle.kts", "build.gradle")
               )
-              return has_settings and has_app_gradle
+              has_prturbo = os.path.isfile(os.path.join(path, "app/src/main/java/com/example/automation/BrowserTaskEngine.kt"))
+              has_afreebot = os.path.isfile(os.path.join(path, "app/src/main/java/com/example/afree/AFreeBotEngine.kt"))
+              return has_settings and has_app_gradle and has_prturbo and not has_afreebot
 
-          if looks_like_android_root(base):
+          if is_prturbo_root(base):
               print(base)
               raise SystemExit(0)
 
           entries = [e for e in os.listdir(base) if e != "__MACOSX"]
           if len(entries) == 1:
               candidate = os.path.join(base, entries[0])
-              if os.path.isdir(candidate) and looks_like_android_root(candidate):
+              if os.path.isdir(candidate) and is_prturbo_root(candidate):
                   print(candidate)
                   raise SystemExit(0)
 
           for root, dirs, _files in os.walk(base):
               dirs[:] = [d for d in dirs if d not in (".git", ".gradle", "build", "__MACOSX")]
-              if looks_like_android_root(root):
+              if is_prturbo_root(root):
                   print(root)
                   raise SystemExit(0)
 
-          print("::error::L'archive extraite ne contient pas de projet Android Gradle valide.", file=sys.stderr)
+          print("::error::L'archive extraite ne contient pas un projet PR-Turbo valide (BrowserTaskEngine.kt manquant).", file=sys.stderr)
           raise SystemExit(1)
           PY
           )
 
           echo "source_root=${SOURCE_ROOT}" >> "$GITHUB_OUTPUT"
           echo "SOURCE_ROOT=${SOURCE_ROOT}" >> "$GITHUB_ENV"
-          echo "Racine PR-Turbo extraite : ${SOURCE_ROOT}"
+          echo "Racine PR-Turbo vérifiée et extraite : ${SOURCE_ROOT}"
           ls -la "${SOURCE_ROOT}"
 
       - name: Create safety backup branch of current repository state
@@ -300,13 +357,9 @@ jobs:
           PRESERVE_WORKFLOWS: ${{ github.event_name == 'push' && 'true' || inputs.preserve_current_workflows }}
           SOURCE_ROOT: ${{ steps.unpack.outputs.source_root }}
           TARGET_BRANCH: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
+          SECRET_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SECRET_GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
-          rm -rf /tmp/saved_restore_wf
-          if [ -f ".github/workflows/restore-prturbo-from-prerelease.yml" ]; then
-            mkdir -p /tmp/saved_restore_wf
-            cp -a .github/workflows/restore-prturbo-from-prerelease.yml /tmp/saved_restore_wf/
-          fi
-
           RSYNC_EXCLUDES=(
             --exclude='.git'
             --exclude='.git/**'
@@ -319,11 +372,17 @@ jobs:
 
           rsync -a --delete "${RSYNC_EXCLUDES[@]}" "${SOURCE_ROOT}/" "./"
 
-          if [ "${PRESERVE_WORKFLOWS}" != "true" ] && [ -f "/tmp/saved_restore_wf/restore-prturbo-from-prerelease.yml" ]; then
-            mkdir -p .github/workflows
-            cp -a /tmp/saved_restore_wf/restore-prturbo-from-prerelease.yml .github/workflows/
+          # S'assurer que google-services.json appartient à PR-Turbo si le secret existe et qu'il était absent de l'archive
+          if [ ! -f "app/google-services.json" ]; then
+            if [ -n "${SECRET_GOOGLE_SERVICES_JSON}" ]; then
+              printf '%s\n' "${SECRET_GOOGLE_SERVICES_JSON}" > app/google-services.json
+            elif [ -n "${SECRET_GOOGLE_SERVICES_B64}" ]; then
+              echo "${SECRET_GOOGLE_SERVICES_B64}" | base64 --decode > app/google-services.json
+            fi
           fi
 
+          test -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt"
+          test ! -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt"
           if [ -f "gradlew" ]; then
             chmod +x gradlew
           fi
@@ -349,26 +408,27 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add -A
-          git commit -m "chore: restore PR-Turbo project from ${RELEASE_TAG}"
+          git commit -m "chore: backup A-Free-Bot and restore latest PR-Turbo from ${RELEASE_TAG}"
 
           if git push origin "HEAD:refs/heads/${TARGET_BRANCH}"; then
             echo "result=pushed_direct" >> "$GITHUB_OUTPUT"
             echo "Projet PR-Turbo restauré et poussé directement sur ${TARGET_BRANCH}."
           else
-            echo "::notice::Push direct sur ${TARGET_BRANCH} refusé (branche protégée ou permissions workflows). Création d'une branche et d'une Pull Request..."
+            echo "::notice::Push direct sur ${TARGET_BRANCH} refusé (branche protégée). Création d'une branche et d'une Pull Request..."
             PR_BRANCH="restore/prturbo-$(date -u +%Y%m%d-%H%M%S)"
             git push origin "HEAD:refs/heads/${PR_BRANCH}"
             PR_URL=$(gh pr create \
               --base "${TARGET_BRANCH}" \
               --head "${PR_BRANCH}" \
-              --title "Restauration complète du projet PR-Turbo (${RELEASE_TAG})" \
-              --body "Restauration automatique du code source **PR-Turbo** depuis \`${RELEASE_TAG}\` (\`${ASSET_NAME:-Source code (zip)}\`).")
+              --title "Restauration complète du dernier PR-Turbo (${RELEASE_TAG})" \
+              --body "Sauvegarde de A-Free-Bot effectuée et restauration automatique du dernier code source **PR-Turbo** depuis \`${RELEASE_TAG}\` (\`${ASSET_NAME:-Source code (zip)}\`).")
             echo "result=pull_request" >> "$GITHUB_OUTPUT"
             echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
             echo "Pull Request créée : ${PR_URL}"
           fi
 
       - name: Write workflow summary
+        if: always()
         env:
           SHOULD_RUN: ${{ steps.guard.outputs.should_run }}
           SUMMARY_TAG: ${{ steps.find_release.outputs.release_tag }}
@@ -381,11 +441,11 @@ jobs:
           SUMMARY_PR_URL: ${{ steps.push_changes.outputs.pr_url }}
         run: |
           {
-            echo "### Restauration PR-Turbo depuis release/pre-release"
+            echo "### Sauvegarde A-Free-Bot & Restauration dernier PR-Turbo"
             if [ "${SHOULD_RUN}" != "true" ]; then
-              echo "- **Statut** : Ignoré automatiquement (PR-Turbo est déjà en place sur \`${SUMMARY_BRANCH}\`)."
+              echo "- **Statut** : Ignoré automatiquement (PR-Turbo est déjà actif sur \`${SUMMARY_BRANCH}\`)."
             else
-              echo "- **Release utilisée** : \`${SUMMARY_TAG}\` (${SUMMARY_NAME})"
+              echo "- **Source PR-Turbo restaurée** : \`${SUMMARY_TAG}\` (${SUMMARY_NAME})"
               echo "- **Archive source** : \`${SUMMARY_ASSET:-Source code (zip)}\`"
               echo "- **Branche cible** : \`${SUMMARY_BRANCH}\`"
               echo "- **Workflows actuels préservés** : \`${SUMMARY_PRESERVE_WF}\`"
@@ -394,13 +454,13 @@ jobs:
                 echo "- **Branche de sauvegarde créée** : \`${BACKUP_BRANCH}\`"
               fi
               if [ "${SUMMARY_PUSH_RESULT}" = "pushed_direct" ]; then
-                echo "- **Statut** : Projet PR-Turbo décompressé et appliqué directement sur la branche cible."
+                echo "- **Statut** : A-Free-Bot sauvegardé et PR-Turbo appliqué directement sur \`${SUMMARY_BRANCH}\`."
               elif [ "${SUMMARY_PUSH_RESULT}" = "pull_request" ]; then
                 echo "- **Statut** : Pull Request ouverte : ${SUMMARY_PR_URL}"
               elif [ "${SUMMARY_DRY_RUN}" = "true" ]; then
                 echo "- **Statut** : Dry-run réussi (aucun commit poussé)."
               else
-                echo "- **Statut** : Aucun changement à pousser (le dépôt est déjà aligné)."
+                echo "- **Statut** : Aucun changement à pousser (le dépôt contient déjà cet état)."
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

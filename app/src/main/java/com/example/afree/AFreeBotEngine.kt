@@ -120,6 +120,7 @@ object AFreeBotEngine {
     screenW: Int,
     screenH: Int,
     pixelTab: AFreeScreenType?,
+    pixelVideoDetail: Boolean = false,
   ): AFreeScreenType {
     val texts = nodes.map { it.combinedLower }.filter { it.isNotBlank() }
 
@@ -134,7 +135,9 @@ object AFreeBotEngine {
     }
     val hasBottomTabs = texts.any { it == "shorts" } && texts.any { it == "vidéos" || it == "videos" }
 
-    if (hasCommentPrompt || (!hasBottomTabs && hasCloseTopRight && texts.any { LIKE_COUNT_REGEX.containsMatchIn(it) })) {
+    if (hasCommentPrompt || (!hasBottomTabs && pixelVideoDetail) ||
+      (!hasBottomTabs && hasCloseTopRight && texts.any { LIKE_COUNT_REGEX.containsMatchIn(it) })
+    ) {
       return AFreeScreenType.VIDEO_DETAIL
     }
 
@@ -303,6 +306,7 @@ object AFreeBotEngine {
     scaleX: Float,
     scaleY: Float,
     playButtons: List<PlayButtonDetection> = emptyList(),
+    extraPlayBands: List<Pair<VisualThumbnailBand, PlayButtonDetection>> = emptyList(),
   ): List<VideoCardTarget> {
     val metaNodes = nodes.filter { n ->
       LIKE_COUNT_REGEX.containsMatchIn(n.combinedLower) &&
@@ -336,20 +340,28 @@ object AFreeBotEngine {
       return Triple(baseKey, author, title)
     }
 
-    if (visualThumbnails.isNotEmpty()) {
-      return visualThumbnails.mapIndexed { idx, band ->
+    val mergedBands = ArrayList<Pair<VisualThumbnailBand, PlayButtonDetection?>>(visualThumbnails.size + extraPlayBands.size)
+    visualThumbnails.forEachIndexed { idx, band ->
+      mergedBands.add(band to playButtons.getOrNull(idx))
+    }
+    for ((extraBand, extraPlay) in extraPlayBands) {
+      mergedBands.add(extraBand to extraPlay)
+    }
+    mergedBands.sortBy { it.first.top }
+
+    if (mergedBands.isNotEmpty()) {
+      return mergedBands.mapIndexed { idx, (band, play) ->
         val left = (band.left / scaleX).toInt().coerceIn(0, screenW - 1)
         val top = (band.top / scaleY).toInt().coerceIn(0, screenH - 1)
         val right = (band.right / scaleX).toInt().coerceIn(left + 1, screenW)
         val bottom = (band.bottom / scaleY).toInt().coerceIn(top + 1, screenH)
         val heightPx = bottom - top
         val (baseKey, author, title) = attachMetadata(bottom, idx)
-        val isBoundedMidScreen = top >= (screenH * 0.085f).toInt() &&
+        val isBoundedMidScreen = top >= (screenH * 0.055f).toInt() &&
           bottom <= (screenH * 0.825f).toInt() &&
-          heightPx >= (screenH * 0.105f).toInt()
+          (heightPx >= (screenH * 0.105f).toInt() || play?.found == true)
         val full = isBoundedMidScreen ||
           (heightPx >= (screenH * 0.160f).toInt() && bottom <= (screenH * 0.835f).toInt())
-        val play = playButtons.getOrNull(idx)
         val tapX = if (play != null && play.found) (play.centerX / scaleX) else (left + right) / 2f
         val tapY = if (play != null && play.found) (play.centerY / scaleY) else (top + bottom) / 2f
         VideoCardTarget(

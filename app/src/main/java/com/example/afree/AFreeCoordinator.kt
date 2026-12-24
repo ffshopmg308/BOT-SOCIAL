@@ -709,15 +709,17 @@ object AFreeCoordinator {
       log(LogKind.INFO, detail)
     }
 
-    if (switchLog != null) {
+    val logSwitch = switchLog
+    if (logSwitch != null) {
       val nextMode = _state.value.mode
       prefs?.saveMode(nextMode)
       clearVisitedVideos()
-      log(LogKind.INFO, switchLog!!)
+      log(LogKind.INFO, logSwitch)
     }
 
-    if (shouldStopReason != null) {
-      stop(shouldStopReason!!)
+    val stopReason = shouldStopReason
+    if (stopReason != null) {
+      stop(stopReason)
     }
   }
 
@@ -760,7 +762,8 @@ object AFreeCoordinator {
 
   fun isVideoVisited(baseKey: String, thumbHash: String): Boolean = synchronized(visitedVideos) {
     visitedVideos.any { v ->
-      val sameThumb = !AFreePixelDetector.isDifferentHash(thumbHash, v.thumbHash)
+      val strict = baseKey.isBlank() || v.baseKey.isBlank()
+      val sameThumb = !AFreePixelDetector.isDifferentHash(thumbHash, v.thumbHash, strictMatch = strict)
       if (baseKey.isNotBlank() && v.baseKey.isNotBlank()) {
         v.baseKey == baseKey && sameThumb
       } else {

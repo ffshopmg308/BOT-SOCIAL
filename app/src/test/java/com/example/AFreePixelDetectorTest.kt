@@ -352,5 +352,91 @@ class AFreePixelDetectorTest {
     val hashACopy = AFreePixelDetector.computeRegionHash(thumbA, w, h, 10, 10, 190, 190)
     assertTrue(AFreePixelDetector.isDifferentHash(hashA, hashB))
     assertFalse(AFreePixelDetector.isDifferentHash(hashA, hashACopy))
+
+    // Distinct dark/colored thumbnails MUST NOT collide even in strictMatch mode
+    val darkBlue = IntArray(w * h) { rgb(8, 12, 42) }
+    val darkRed = IntArray(w * h) { rgb(44, 10, 8) }
+    val hBlue = AFreePixelDetector.computeRegionHash(darkBlue, w, h, 10, 10, 190, 190)
+    val hRed = AFreePixelDetector.computeRegionHash(darkRed, w, h, 10, 10, 190, 190)
+    assertTrue(AFreePixelDetector.isDifferentHash(hBlue, hRed, strictMatch = true))
+  }
+
+  @Test
+  fun `detectBottomNavOrangePlus and detectVideoDetailByPixels separate feed screens from Video Detail`() {
+    val w = 360
+    val h = 780
+
+    val feed = IntArray(w * h) { sheetBg }
+    // Centered bottom orange `+` button
+    for (y in (h * 0.91f).toInt()..(h * 0.955f).toInt()) {
+      for (x in (w * 0.45f).toInt()..(w * 0.55f).toInt()) {
+        feed[y * w + x] = afreeOrange
+      }
+    }
+    assertTrue(AFreePixelDetector.detectBottomNavOrangePlus(feed, w, h))
+    assertFalse(AFreePixelDetector.detectVideoDetailByPixels(feed, w, h))
+
+    // Video Detail: NO bottom orange `+`, NO bottom tab underline, edge-to-edge player + top-right X
+    val detail = IntArray(w * h) { sheetBg }
+    for (y in (h * 0.12f).toInt()..(h * 0.36f).toInt()) {
+      for (x in 0 until w) detail[y * w + x] = rgb(10, 10, 12)
+    }
+    for (y in (h * 0.08f).toInt()..(h * 0.095f).toInt()) {
+      for (x in (w * 0.91f).toInt()..(w * 0.94f).toInt()) detail[y * w + x] = darkIcon
+    }
+    assertFalse(AFreePixelDetector.detectBottomNavOrangePlus(detail, w, h))
+    assertTrue(AFreePixelDetector.detectVideoDetailByPixels(detail, w, h))
+  }
+
+  @Test
+  fun `detectPlayButtonsDirect finds white-background video cards missed by contrast band scan`() {
+    val w = 420
+    val h = 910
+    val pixels = IntArray(w * h) { pureWhite }
+    val cx = (w * 0.496f).toInt()
+    val cy = (h * 0.52f).toInt()
+    val r = 24
+    for (y in (cy - r)..(cy + r)) {
+      for (x in (cx - r)..(cx + r)) {
+        val dx = x - cx
+        val dy = y - cy
+        if (dx * dx + dy * dy <= r * r) {
+          val inTriangle = dx in -5..8 && kotlin.math.abs(dy) <= ((8 - dx) * 0.65f).toInt()
+          pixels[y * w + x] = if (inTriangle) pureWhite else rgb(48, 42, 46)
+        }
+      }
+    }
+    assertTrue(AFreePixelDetector.detectVideoThumbnailsFromPixels(pixels, w, h).isEmpty())
+    val direct = AFreePixelDetector.detectPlayButtonsDirect(pixels, w, h, emptyList())
+    assertEquals(1, direct.size)
+    assertTrue(direct[0].second.found)
+    assertTrue(kotlin.math.abs(direct[0].second.centerY - cy) <= 10)
+  }
+
+  @Test
+  fun `detectVideoDetailPillAuto handles narrow single-digit pill counts without fixed gap brittle assumptions`() {
+    val w = 420
+    val h = 910
+    val pixels = IntArray(w * h) { sheetBg }
+    val pillY0 = (h * 0.58f).toInt()
+    val pillY1 = (h * 0.625f).toInt()
+    // Narrow Like pill ("3"), Comment pill ("0"), Share pill, Flag pill (like real Screenshot_20261221-232337)
+    for (y in pillY0..pillY1) {
+      for (x in (w * 0.21f).toInt()..(w * 0.34f).toInt()) {
+        val isGlyph = x in (w * 0.24f).toInt()..(w * 0.31f).toInt() && y in (pillY0 + 10)..(pillY1 - 10)
+        pixels[y * w + x] = if (isGlyph) darkIcon else neutralGreyPill
+      }
+      for (x in (w * 0.38f).toInt()..(w * 0.50f).toInt()) {
+        val isGlyph = x in (w * 0.41f).toInt()..(w * 0.47f).toInt() && y in (pillY0 + 10)..(pillY1 - 10)
+        pixels[y * w + x] = if (isGlyph) darkIcon else neutralGreyPill
+      }
+      for (x in (w * 0.54f).toInt()..(w * 0.76f).toInt()) {
+        val isGlyph = x in (w * 0.60f).toInt()..(w * 0.70f).toInt() && y in (pillY0 + 10)..(pillY1 - 10)
+        pixels[y * w + x] = if (isGlyph) darkIcon else neutralGreyPill
+      }
+    }
+    val det = AFreePixelDetector.detectVideoDetailPillAuto(pixels, w, h)
+    assertEquals(LikeColorState.NOT_LIKED, det.state)
+    assertTrue(det.centerX in (w * 0.18f).toInt()..(w * 0.37f).toInt())
   }
 }

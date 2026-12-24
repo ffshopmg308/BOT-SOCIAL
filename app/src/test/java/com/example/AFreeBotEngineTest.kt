@@ -125,6 +125,35 @@ class AFreeBotEngineTest {
       AFreeScreenType.CHAINES_TAB,
       AFreeBotEngine.classifyScreen(tabNodes, 1080, 2400, pixelTab = AFreeScreenType.CHAINES_TAB),
     )
+
+    // Real-device regression: Accessibility omits comment prompt & X button while showing "30 mentions J'aime"
+    val sparseDetailNodes = listOf(
+      node(text = "user_42b25a27b5daa24db7c4", left = 40, top = 120, right = 600, bottom = 180),
+      node(text = "30 mentions J'aime • 0 commentaires", left = 40, top = 1210, right = 700, bottom = 1260),
+    )
+    assertEquals(
+      AFreeScreenType.VIDEO_DETAIL,
+      AFreeBotEngine.classifyScreen(sparseDetailNodes, 1080, 2340, pixelTab = null, pixelVideoDetail = true),
+    )
+    // Extra Play bands (e.g. white card) merge top-to-bottom with visual bands
+    val extraCards = AFreeBotEngine.findVideoCards(
+      nodes = emptyList(),
+      visualThumbnails = listOf(VisualThumbnailBand(left = 40, top = 400, right = 1040, bottom = 680)),
+      screenW = 1080,
+      screenH = 2340,
+      scaleX = 1f,
+      scaleY = 1f,
+      playButtons = listOf(PlayButtonDetection(found = true, centerX = 535, centerY = 540)),
+      extraPlayBands = listOf(
+        VisualThumbnailBand(left = 40, top = 165, right = 1040, bottom = 360) to
+          PlayButtonDetection(found = true, centerX = 535, centerY = 262, whiteGlyphPixels = 16, darkCircleRatio = 0.72f),
+      ),
+    )
+    assertEquals(2, extraCards.size)
+    assertTrue(extraCards[0].playDetected)
+    assertTrue(extraCards[0].isFullyVisible)
+    assertEquals(262f, extraCards[0].tapY, 1f)
+    assertEquals(540f, extraCards[1].tapY, 1f)
   }
 
   @Test
