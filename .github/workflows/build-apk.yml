@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - afree-bot
+      - main
+      - master
   workflow_dispatch:
     inputs:
       force_refresh_backups:
@@ -67,7 +69,7 @@ jobs:
     secrets: inherit
 
   build_afreebot_release:
-    name: "6. Build & Release Stable A-Free-Bot (Shorts & Vidéos)"
+    name: "6. Build & Release Stable A-Free-Bot (Moteur Strict)"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,7 +87,67 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Compute next A-Free-Bot stable version (v1.0.0+)
+      - name: Verify A-Free-Bot sources and Firebase config
+        env:
+          SECRET_AFREE_GS: ${{ secrets.AFREE_GOOGLE_SERVICES_JSON }}
+          SECRET_AFREE_GS_B64: ${{ secrets.AFREE_GOOGLE_SERVICES_JSON_B64 }}
+          SECRET_GENERIC_GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SECRET_GENERIC_GS_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          set -euo pipefail
+          test -f app/src/main/java/com/example/afree/AFreeBotEngine.kt
+          test -f app/src/main/java/com/example/afree/AFreePixelDetector.kt
+          test -f app/src/main/java/com/example/afree/AFreeAccessibilityService.kt
+          test -f app/src/main/java/com/example/afree/AFreeCoordinator.kt
+
+          if [ ! -f "app/google-services.json" ]; then
+            if [ -n "${SECRET_AFREE_GS}" ]; then
+              printf '%s\n' "${SECRET_AFREE_GS}" > app/google-services.json
+              echo "app/google-services.json restauré depuis AFREE_GOOGLE_SERVICES_JSON."
+            elif [ -n "${SECRET_AFREE_GS_B64}" ]; then
+              echo "${SECRET_AFREE_GS_B64}" | base64 --decode > app/google-services.json
+              echo "app/google-services.json restauré depuis AFREE_GOOGLE_SERVICES_JSON_B64."
+            elif [ -n "${SECRET_GENERIC_GS}" ]; then
+              python3 - << 'PY'
+          import json, os
+          raw = os.environ.get("SECRET_GENERIC_GS", "")
+          data = json.loads(raw)
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if "com.aistudio.afreebot.k8n3px" in pkgs:
+              with open("app/google-services.json", "w", encoding="utf-8") as f:
+                  f.write(raw)
+              print("app/google-services.json restauré depuis GOOGLE_SERVICES_JSON.")
+          else:
+              print(f"::warning::GOOGLE_SERVICES_JSON ne contient pas com.aistudio.afreebot.k8n3px ({pkgs}).")
+          PY
+            elif [ -n "${SECRET_GENERIC_GS_B64}" ]; then
+              python3 - << 'PY'
+          import base64, json, os
+          raw = base64.b64decode(os.environ.get("SECRET_GENERIC_GS_B64", "")).decode("utf-8")
+          data = json.loads(raw)
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if "com.aistudio.afreebot.k8n3px" in pkgs:
+              with open("app/google-services.json", "w", encoding="utf-8") as f:
+                  f.write(raw)
+              print("app/google-services.json restauré depuis GOOGLE_SERVICES_JSON_B64.")
+          PY
+            fi
+          fi
+
+          if [ -f "app/google-services.json" ]; then
+            echo "HAS_GOOGLE_SERVICES=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_GOOGLE_SERVICES=false" >> "$GITHUB_ENV"
+            echo "::warning::app/google-services.json absent — build sans config Firebase Support IA."
+          fi
+
+      - name: Compute next A-Free-Bot stable version (v1.0.3+)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -100,19 +162,19 @@ jobs:
               releases = json.loads(raw)
           except Exception:
               releases = []
-          max_patch = -1
+          max_patch = 2
           for r in releases:
               if r.get("isPrerelease"):
                   continue
               tname = (r.get("tagName") or "").strip().lower()
               rname = (r.get("name") or "").strip().lower()
-              if not (tname.startswith("afree-bot-v") or tname.startswith("v1.") or "a-free-bot" in rname):
+              if not (tname.startswith("afree-bot-v") or "a-free-bot" in rname):
                   continue
               for field in (tname, rname):
                   m = re.search(r"\bv?1\.0\.(\d+)\b", field)
                   if m:
                       max_patch = max(max_patch, int(m.group(1)))
-          next_patch = max(0, max_patch + 1)
+          next_patch = max(3, max_patch + 1)
           ver = f"1.0.{next_patch}"
           code = 100 + next_patch
           print(f"{ver}|{code}")
@@ -120,24 +182,14 @@ jobs:
           )
           VERSION_FULL="${META%%|*}"
           VERSION_CODE="${META##*|}"
-          VERSION_FULL="${VERSION_FULL:-1.0.0}"
-          VERSION_CODE="${VERSION_CODE:-100}"
+          VERSION_FULL="${VERSION_FULL:-1.0.3}"
+          VERSION_CODE="${VERSION_CODE:-103}"
           echo "VERSION_FULL=${VERSION_FULL}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=afree-bot-v${VERSION_FULL}" >> "$GITHUB_ENV"
           echo "APK_NAME=A-Free-Bot_v${VERSION_FULL}.apk" >> "$GITHUB_ENV"
-          echo "RELEASE_TITLE=A-Free-Bot v${VERSION_FULL} — Version Stable (Shorts & Vidéos)" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=A-Free-Bot v${VERSION_FULL} — Moteur Strict (Shorts & Vidéos)" >> "$GITHUB_ENV"
           echo "Version stable A-Free-Bot calculée : v${VERSION_FULL} (code ${VERSION_CODE}) -> A-Free-Bot_v${VERSION_FULL}.apk"
-
-      - name: Generate release keystore
-        env:
-          KEY_PASS: afreebot_release_key_2026
-        run: |
-          rm -f my-upload-key.jks
-          keytool -genkey -v -keystore my-upload-key.jks \
-            -storepass "$KEY_PASS" -alias upload -keypass "$KEY_PASS" \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=A-Free-Bot,O=A-Free-Bot,C=FR"
 
       - name: Run unit tests
         if: ${{ github.event_name == 'push' || inputs.run_tests != false }}
@@ -146,6 +198,7 @@ jobs:
           ./gradlew :app:testDebugUnitTest \
             --tests "com.example.AFreePixelDetectorTest" \
             --tests "com.example.AFreeBotEngineTest" \
+            --tests "com.example.AFreeExtendedFeaturesTest" \
             --tests "com.example.ExampleUnitTest" \
             --no-daemon \
             --no-configuration-cache \
@@ -156,9 +209,27 @@ jobs:
       - name: Build Stable Release APK (${{ env.APK_NAME }})
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: afreebot_release_key_2026
-          KEY_PASSWORD: afreebot_release_key_2026
+          SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          rm -f my-upload-key.jks
+          if [ -n "${SECRET_KEYSTORE_B64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
+            echo "${SECRET_KEYSTORE_B64}" | base64 --decode > my-upload-key.jks
+            export STORE_PASSWORD="${SECRET_STORE_PASSWORD}"
+            export KEY_PASSWORD="${SECRET_KEY_PASSWORD}"
+          else
+            FALLBACK_PASS="afreebot_release_key_2026"
+            keytool -genkey -v -keystore my-upload-key.jks \
+              -storepass "${FALLBACK_PASS}" -alias upload -keypass "${FALLBACK_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=A-Free-Bot,O=A-Free-Bot,C=FR"
+            export STORE_PASSWORD="${FALLBACK_PASS}"
+            export KEY_PASSWORD="${FALLBACK_PASS}"
+          fi
+
           chmod +x gradlew
           ./gradlew assembleRelease \
             -PAPP_VERSION_NAME="${VERSION_FULL}" \
@@ -175,6 +246,18 @@ jobs:
         run: |
           test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          if [ "${HAS_GOOGLE_SERVICES:-false}" = "true" ]; then
+            python3 - << 'PY'
+          import os, sys, zipfile
+          with zipfile.ZipFile(os.environ["APK_NAME"]) as z:
+              arsc = z.read("resources.arsc")
+          missing = [k for k in (b"google_app_id", b"recaptcha_site_key") if k not in arsc]
+          if missing:
+              print(f"::error::Ressources Firebase manquantes dans l'APK : {missing}")
+              sys.exit(1)
+          print("Ressources Firebase/App Check vérifiées dans resources.arsc.")
+          PY
+          fi
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
 
       - name: Upload APK Artifact
@@ -205,11 +288,11 @@ jobs:
           - **SHA-256** : \`${APK_SHA256}\`
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
 
-          ### Améliorations clés (v${VERSION_FULL})
-          - **Mode Shorts sans raté** : détection automatique du cœur translucide même sur vidéos très colorées ou lumineuses (alignement cœur + commentaire) et vérification orange rapide sans double-clic.
-          - **Mode Vidéos précis (zéro délike)** : scan complet prioritaire de la pilule orange et détection stricte de la rangée des 4 boutons d'action (ne confond jamais la ligne "mentions J'aime" avec la pilule).
-          - **Vitesse manuelle Ultra Max** : curseur continu de **50 % à 300 %** (+ paliers Prudent, Rapide, Éclair, Ultra Max) avec polling orange réactif.
-          - **Protection Applications récentes** : bloque instantanément tout tap ou swipe dès qu'AFree quitte le plein écran.
+          ### Règles strictes v${VERSION_FULL} (tous modes, y compris Rapide / 0 ms)
+          - **Reconnaissance Play ▶ & Pilule orange (#FF7A00)** : repère précisément le bouton Play ▶ sur chaque carte Vidéos et ignore l'avatar orange du créateur (`x < 0.155w`) pour ne jamais renvoyer de faux `UNKNOWN`.
+          - **Zéro délike + auto-récupération** : pré-vérification fraîche avant chaque tap, plancher de vérification sécurisé même à 0 ms, double-contrôle après passage orange, et **1 re-like automatique** en cas de délike accidentel ou rebond.
+          - **Navigation Vidéos stricte** : ouvre, like/vérifie, revient à la liste, enchaîne la vidéo suivante en bas et ne scrolle qu'une fois toutes les vidéos visibles traitées.
+          - **Objectifs Shorts / Vidéos & Alternance** : quotas configurables (limité ou illimité `0`) avec option **Rester sur 1 tâche** ou **Alterner Shorts ↔ Vidéos** automatiquement.
           EOF
 
           git tag -d "${RELEASE_TAG}" >/dev/null 2>&1 || true

@@ -3,8 +3,6 @@ name: Build & Release PR-Turbo APK
 on:
   push:
     branches:
-      - main
-      - master
       - pr-turbo
   workflow_dispatch:
     inputs:

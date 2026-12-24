@@ -21,6 +21,11 @@
 #-renamesourcefileattribute SourceFile
 
 -keep class com.example.MainActivity { *; }
+-keep class com.example.afree.AFreeAccessibilityService { *; }
+-keepclassmembers enum com.example.afree.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 -keep class com.example.automation.TaskPilotAccessibilityService { *; }
 -keep class com.example.automation.KeepAliveForegroundService { *; }
 -keepclassmembers enum com.example.automation.** {
@@ -31,14 +36,16 @@
 -keep class com.example.automation.AutomationState { *; }
 -keep class com.example.automation.ScreenDecision** { *; }
 
-# Keep Firebase initialization, App Check, and component registrars intact under R8
+# Keep ML Kit OCR, Firebase & App Check registrars/providers intact under R8
+-keep class com.google.mlkit.** { *; }
 -keep class com.google.firebase.provider.FirebaseInitProvider { *; }
 -keep class com.google.firebase.FirebaseApp { *; }
 -keep class com.google.firebase.FirebaseOptions { *; }
--keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.FirebaseOptions$Builder { *; }
 -keep class com.google.firebase.components.** { *; }
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
--keep class com.google.mlkit.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.ai.** { *; }
 -keepnames class com.google.mlkit.**
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**

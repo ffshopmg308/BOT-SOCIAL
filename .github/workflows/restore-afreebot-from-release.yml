@@ -1,0 +1,311 @@
+name: Backup PR-Turbo & Restore A-Free-Bot from Release
+
+on:
+  push:
+    paths:
+      - '.github/workflows/restore-afreebot-from-release.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de la release A-Free-Bot sauvegardée (défaut: afree-bot-v1.0.2)"
+        required: false
+        default: 'afree-bot-v1.0.2'
+        type: string
+      target_branch:
+        description: "Branche cible à remplacer par A-Free-Bot (vide = branche du déclenchement)"
+        required: false
+        default: ''
+        type: string
+      backup_prturbo:
+        description: "Sauvegarder PR-Turbo (branche + release backup-prturbo-latest) avant remplacement"
+        required: false
+        default: true
+        type: boolean
+      preserve_current_workflows:
+        description: "Conserver les workflows .github/workflows actuels (recommandé pour GITHUB_TOKEN)"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "Vérifier la sauvegarde, télécharger et tester sans pousser de commit"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: restore-afreebot-from-release
+  cancel-in-progress: false
+
+jobs:
+  backup_prturbo_before_restore:
+    name: "1. Sauvegarder le projet actuel PR-Turbo"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backup_prturbo != false && inputs.dry_run != true }}
+    uses: ./.github/workflows/backup-prturbo.yml
+    permissions:
+      contents: write
+    secrets: inherit
+
+  restore_afreebot:
+    name: "2. Vérifier & Restaurer A-Free-Bot depuis la release sauvegardée"
+    runs-on: ubuntu-latest
+    needs: [backup_prturbo_before_restore]
+    if: ${{ always() && (needs.backup_prturbo_before_restore.result == 'success' || needs.backup_prturbo_before_restore.result == 'skipped') }}
+
+    steps:
+      - name: Checkout target branch with full history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Check whether restoration should run
+        id: guard
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            if [ -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt" ] && [ ! -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt" ]; then
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "A-Free-Bot est déjà actif sur cette branche — restauration automatique ignorée pour préserver la version courante."
+              exit 0
+            fi
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify saved A-Free-Bot release in GitHub Releases
+        id: find_release
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_TAG: ${{ github.event_name == 'push' && 'afree-bot-v1.0.2' || inputs.release_tag }}
+        run: |
+          python3 - << 'PY'
+          import json, os, sys, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manual_tag = os.environ.get("INPUT_TAG", "").strip()
+
+          def gh_api(endpoint):
+              return json.loads(subprocess.check_output(["gh", "api", endpoint], text=True))
+
+          if manual_tag:
+              rel = gh_api(f"repos/{repo}/releases/tags/{manual_tag}")
+          else:
+              pages = json.loads(
+                  subprocess.check_output(
+                      ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"],
+                      text=True,
+                  )
+              )
+              releases = [r for page in pages if isinstance(page, list) for r in page]
+              afree = [
+                  r for r in releases
+                  if not r.get("draft")
+                  and ((r.get("tag_name") or "").lower().startswith("afree-bot-v"))
+              ]
+              if not afree:
+                  print("::error::Aucune release A-Free-Bot trouvée dans ce dépôt.", file=sys.stderr)
+                  raise SystemExit(1)
+              afree.sort(key=lambda r: r.get("published_at") or r.get("created_at") or "", reverse=True)
+              rel = afree[0]
+
+          tag = (rel.get("tag_name") or "").strip()
+          name = (rel.get("name") or tag).replace("\n", " ").strip()
+          target = (rel.get("target_commitish") or "").strip()
+          zipball_url = (rel.get("zipball_url") or "").strip()
+
+          assets = rel.get("assets") or []
+          source_asset = next(
+              (
+                  a for a in assets
+                  if (a.get("name") or "").lower().endswith((".zip", ".tar.gz", ".tgz"))
+                  and not (a.get("name") or "").lower().endswith((".apk", ".aab", ".sha256"))
+              ),
+              None,
+          )
+          asset_name = (source_asset.get("name") if source_asset else "").strip()
+
+          if not tag or (not zipball_url and not asset_name):
+              print(f"::error::Release {tag} invalide ou sans archive source.", file=sys.stderr)
+              raise SystemExit(1)
+
+          print(f"Release vérifiée       : {tag} ({name})")
+          print(f"Commit cible release   : {target}")
+          print(f"Archive source         : {asset_name or zipball_url}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"release_tag={tag}\n")
+              fh.write(f"release_name={name}\n")
+              fh.write(f"target_commit={target}\n")
+              fh.write(f"asset_name={asset_name}\n")
+              fh.write(f"zipball_url={zipball_url}\n")
+          PY
+
+      - name: Download, unpack and verify A-Free-Bot source project
+        id: unpack
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.find_release.outputs.release_tag }}
+          ASSET_NAME: ${{ steps.find_release.outputs.asset_name }}
+          ZIPBALL_URL: ${{ steps.find_release.outputs.zipball_url }}
+        run: |
+          rm -rf /tmp/afree_dl /tmp/afree_extract
+          mkdir -p /tmp/afree_dl /tmp/afree_extract
+
+          if [ -n "${ASSET_NAME}" ]; then
+            gh release download "${RELEASE_TAG}" --pattern "${ASSET_NAME}" --dir /tmp/afree_dl --clobber
+            ARCHIVE_PATH="/tmp/afree_dl/${ASSET_NAME}"
+          else
+            if ! gh release download "${RELEASE_TAG}" --archive=zip --dir /tmp/afree_dl --clobber; then
+              curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -L "${ZIPBALL_URL}" -o "/tmp/afree_dl/${RELEASE_TAG}.zip"
+            fi
+            ARCHIVE_PATH=$(find /tmp/afree_dl -maxdepth 1 -type f -name '*.zip' | head -n 1)
+          fi
+
+          test -n "${ARCHIVE_PATH}" && test -f "${ARCHIVE_PATH}"
+          case "${ARCHIVE_PATH}" in
+            *.zip) unzip -q "${ARCHIVE_PATH}" -d /tmp/afree_extract ;;
+            *.tar.gz|*.tgz) tar -xzf "${ARCHIVE_PATH}" -C /tmp/afree_extract ;;
+            *) echo "::error::Format non supporté : ${ARCHIVE_PATH}"; exit 1 ;;
+          esac
+
+          SOURCE_ROOT=$(python3 - << 'PY'
+          import os, sys
+
+          base = "/tmp/afree_extract"
+
+          def is_afreebot_root(path: str) -> bool:
+              has_settings = os.path.isfile(os.path.join(path, "settings.gradle.kts"))
+              has_app = os.path.isfile(os.path.join(path, "app", "build.gradle.kts"))
+              has_engine = os.path.isfile(os.path.join(path, "app/src/main/java/com/example/afree/AFreeBotEngine.kt"))
+              has_detector = os.path.isfile(os.path.join(path, "app/src/main/java/com/example/afree/AFreePixelDetector.kt"))
+              has_prturbo = os.path.isfile(os.path.join(path, "app/src/main/java/com/example/automation/BrowserTaskEngine.kt"))
+              return has_settings and has_app and has_engine and has_detector and not has_prturbo
+
+          if is_afreebot_root(base):
+              print(base)
+              raise SystemExit(0)
+
+          for entry in sorted(os.listdir(base)):
+              if entry == "__MACOSX":
+                  continue
+              candidate = os.path.join(base, entry)
+              if os.path.isdir(candidate) and is_afreebot_root(candidate):
+                  print(candidate)
+                  raise SystemExit(0)
+
+          print("::error::L'archive téléchargée ne contient pas un projet A-Free-Bot valide.", file=sys.stderr)
+          raise SystemExit(1)
+          PY
+          )
+
+          echo "source_root=${SOURCE_ROOT}" >> "$GITHUB_OUTPUT"
+          echo "Projet A-Free-Bot vérifié et extrait dans : ${SOURCE_ROOT}"
+
+      - name: Create safety backup branch of current state (PR-Turbo) before replacement
+        if: steps.guard.outputs.should_run == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STAMP=$(date -u +%Y%m%d-%H%M%S)
+          BACKUP_BRANCH="backup/before-afreebot-restore-${STAMP}"
+          git push origin "HEAD:refs/heads/${BACKUP_BRANCH}"
+          echo "BACKUP_BRANCH=${BACKUP_BRANCH}" >> "$GITHUB_ENV"
+          echo "Branche de sauvegarde créée : ${BACKUP_BRANCH}"
+
+      - name: Replace current workspace with verified A-Free-Bot source
+        id: apply_restore
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          PRESERVE_WORKFLOWS: ${{ github.event_name == 'push' && 'true' || inputs.preserve_current_workflows }}
+          SOURCE_ROOT: ${{ steps.unpack.outputs.source_root }}
+        run: |
+          rm -rf /tmp/saved_gs
+          if [ -f "app/google-services.json" ]; then
+            cp -a app/google-services.json /tmp/saved_gs
+          fi
+
+          RSYNC_EXCLUDES=(
+            --exclude='.git'
+            --exclude='.git/**'
+            --exclude='admin-panel'
+            --exclude='admin-panel/**'
+          )
+          if [ "${PRESERVE_WORKFLOWS}" = "true" ]; then
+            RSYNC_EXCLUDES+=(--exclude='.github/workflows' --exclude='.github/workflows/**')
+          fi
+
+          rsync -a --delete "${RSYNC_EXCLUDES[@]}" "${SOURCE_ROOT}/" "./"
+
+          if [ -f "/tmp/saved_gs" ] && [ ! -f "app/google-services.json" ]; then
+            cp -a /tmp/saved_gs app/google-services.json
+          fi
+
+          test -f "app/src/main/java/com/example/afree/AFreeBotEngine.kt"
+          test ! -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt"
+          [ -f "gradlew" ] && chmod +x gradlew || true
+
+          git status --short
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "Le dépôt contient déjà exactement cet état."
+          fi
+
+      - name: Commit and push restored A-Free-Bot project
+        id: push_changes
+        if: steps.guard.outputs.should_run == 'true' && steps.apply_restore.outputs.has_changes == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.find_release.outputs.release_tag }}
+          TARGET_BRANCH: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          git commit -m "chore: backup PR-Turbo and restore A-Free-Bot from ${RELEASE_TAG}"
+
+          if git push origin "HEAD:refs/heads/${TARGET_BRANCH}"; then
+            echo "result=pushed_direct" >> "$GITHUB_OUTPUT"
+            echo "Projet A-Free-Bot restauré et poussé sur ${TARGET_BRANCH}."
+          else
+            echo "::notice::Push direct refusé — création d'une Pull Request automatique..."
+            PR_BRANCH="restore/afreebot-$(date -u +%Y%m%d-%H%M%S)"
+            git push origin "HEAD:refs/heads/${PR_BRANCH}"
+            PR_URL=$(gh pr create \
+              --base "${TARGET_BRANCH}" \
+              --head "${PR_BRANCH}" \
+              --title "Restauration complète A-Free-Bot (${RELEASE_TAG})" \
+              --body "Sauvegarde de PR-Turbo effectuée et restauration automatique du projet **A-Free-Bot** depuis \`${RELEASE_TAG}\`.")
+            echo "result=pull_request" >> "$GITHUB_OUTPUT"
+            echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write workflow summary
+        if: always()
+        env:
+          SHOULD_RUN: ${{ steps.guard.outputs.should_run }}
+          SUMMARY_TAG: ${{ steps.find_release.outputs.release_tag }}
+          SUMMARY_BRANCH: ${{ inputs.target_branch != '' && inputs.target_branch || github.ref_name }}
+          SUMMARY_PUSH_RESULT: ${{ steps.push_changes.outputs.result }}
+          SUMMARY_PR_URL: ${{ steps.push_changes.outputs.pr_url }}
+        run: |
+          {
+            echo "### Sauvegarde PR-Turbo & Restauration A-Free-Bot"
+            if [ "${SHOULD_RUN}" != "true" ]; then
+              echo "- **Statut** : A-Free-Bot est déjà actif sur \`${SUMMARY_BRANCH}\` (aucun écrasement)."
+            else
+              echo "- **Release A-Free-Bot vérifiée** : \`${SUMMARY_TAG}\`"
+              echo "- **Branche cible** : \`${SUMMARY_BRANCH}\`"
+              if [ -n "${BACKUP_BRANCH:-}" ]; then
+                echo "- **Branche de sauvegarde PR-Turbo** : \`${BACKUP_BRANCH}\`"
+              fi
+              echo "- **Résultat** : \`${SUMMARY_PUSH_RESULT:-aucun changement}\` ${SUMMARY_PR_URL:-}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

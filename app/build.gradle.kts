@@ -40,7 +40,7 @@ android {
       ?: betaSuffix.isNotEmpty()
 
   defaultConfig {
-    applicationId = "com.aistudio.prturbo.w7k3nx"
+    applicationId = "com.aistudio.afreebot.k8n3px"
     minSdk = 25
     targetSdk = 36
     versionCode = appVersionCode
@@ -69,7 +69,7 @@ android {
     }
     buildConfigField("String", "SUPABASE_URL", resolveSecret("SUPABASE_URL"))
     buildConfigField("String", "SUPABASE_ANON_KEY", resolveSecret("SUPABASE_ANON_KEY"))
-    manifestPlaceholders["appLabel"] = "PR-Turbo"
+    manifestPlaceholders["appLabel"] = "A-Free-Bot"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -162,7 +162,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  implementation(libs.androidx.datastore.preferences)
+  // implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
