@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "A-Free-Bot"
+rootProject.name = "PR-Turbo"
 
 include(":app")

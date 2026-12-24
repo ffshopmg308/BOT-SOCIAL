@@ -1,10 +1,29 @@
 <resources>
-    <string name="app_name">A-Free-Bot</string>
-    <string name="accessibility_service_label">A-Free-Bot (AFree Auto-Like)</string>
-    <string name="accessibility_service_description">Automatise les Likes dans AFree (Modes Shorts et Vidéos) avec vérification stricte de la couleur orange du cœur pour éviter tout délike.</string>
+    <string name="app_name">PR-Turbo</string>
+    <string name="accessibility_service_label">PR-Turbo (Pont Instagram Lite)</string>
+    <string name="accessibility_service_description">Permet à PR-Turbo d\'exécuter uniquement les abonnements et likes Instagram demandés dans Instagram Lite puis de revenir instantanément au navigateur intégré PR Social &amp; TurboAbonnés.</string>
+
+    <string name="hero_subtitle">Navigateur PR Social &amp; TurboAbonnés • Pont IG Lite</string>
+    <string name="status_accessibility_active">Pont IG Lite actif</string>
+    <string name="status_accessibility_inactive">Accessibilité requise</string>
     <string name="action_start">Démarrer</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Reprendre</string>
     <string name="action_stop">Arrêter</string>
-    <string name="action_open_afree">Ouvrir AFree</string>
+    <string name="action_reset_stats">Réinitialiser</string>
+
+    <string name="beta_badge_label">PRÉ-RELEASE</string>
+    <string name="beta_pill_short">BÊTA</string>
+    <string name="beta_disclaimer_title">PR-Turbo — Version Bêta</string>
+    <string name="beta_disclaimer_body">Pré-release PR-Turbo : navigateur intégré dédié à PR Social &amp; TurboAbonnés avec ouverture automatique vers Instagram Lite, filtre strict Instagram et journal détaillé des crashs.</string>
+    <string name="beta_disclaimer_note">Confirmez pour ouvrir PR-Turbo. Vos mots de passe restent uniquement dans les cookies locaux du navigateur.</string>
+    <string name="beta_accept_enter">Accepter et entrer</string>
+    <string name="beta_decline_exit">Refuser et sortir</string>
+
+    <string name="keepalive_channel_name">PR-Turbo — Pont actif</string>
+    <string name="keepalive_channel_desc">Maintient le navigateur PR-Turbo, la fenêtre flottante et le retour automatique depuis Instagram Lite.</string>
+
+    <string name="donation_dialog_title">Soutenir le créateur</string>
+    <string name="donation_dialog_subtitle">PR-Turbo vous fait gagner du temps sur PR Social &amp; TurboAbonnés ? Un soutien aide à maintenir les mises à jour !</string>
+    <string name="support_creator_button">Faire un don</string>
 </resources>

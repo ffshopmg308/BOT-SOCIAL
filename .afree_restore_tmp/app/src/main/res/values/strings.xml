@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">A-Free-Bot</string>
+    <string name="accessibility_service_label">A-Free-Bot (AFree Auto-Like)</string>
+    <string name="accessibility_service_description">Automatise les Likes dans AFree (Modes Shorts et Vidéos) avec vérification stricte de la couleur orange du cœur pour éviter tout délike.</string>
+    <string name="action_start">Démarrer</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Reprendre</string>
+    <string name="action_stop">Arrêter</string>
+    <string name="action_open_afree">Ouvrir AFree</string>
+</resources>
