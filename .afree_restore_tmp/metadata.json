@@ -1,0 +1,6 @@
+{
+  "name": "A-Free-Bot",
+  "description": "Bot Android ultra-léger pour AFree : Mode Shorts et Mode Vidéos avec détection pixel orange stricte anti-délike et contrôle flottant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
