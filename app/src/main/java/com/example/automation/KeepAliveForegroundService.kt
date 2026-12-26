@@ -15,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.multiaccount.MultiAccountHubState
+import com.example.multiaccount.MultiSlotCoordinator
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -35,10 +38,12 @@ class KeepAliveForegroundService : Service() {
   private var stateObserverJob: Job? = null
   private var watchdogJob: Job? = null
   private var wakeLock: PowerManager.WakeLock? = null
+  private var overlay: FloatingCounterOverlay? = null
 
   override fun onCreate() {
     super.onCreate()
     AutomationCoordinator.init(applicationContext)
+    MultiSlotCoordinator.init(applicationContext)
     if (!AutomationCoordinator.state.value.isAccessibilityEnabled &&
       AutomationConfig.isAccessibilityServiceEnabledInSettings(
         applicationContext,
@@ -48,7 +53,9 @@ class KeepAliveForegroundService : Service() {
       AutomationCoordinator.refreshEnvironmentFlags(applicationContext)
     }
     ensureNotificationChannel()
-    if (!startForegroundCompat(buildNotification(AutomationCoordinator.state.value))) {
+    val initState = AutomationCoordinator.state.value
+    val initMulti = MultiSlotCoordinator.state.value
+    if (!startForegroundCompat(buildNotification(initState, initMulti))) {
       AutomationCoordinator.setKeepAliveServiceActive(false)
       AutomationCoordinator.log(
         LogLevel.WARNING,
@@ -59,17 +66,28 @@ class KeepAliveForegroundService : Service() {
       return
     }
     AutomationCoordinator.setKeepAliveServiceActive(true)
+    overlay = FloatingCounterOverlay(this)
+
     stateObserverJob = serviceScope.launch {
-      AutomationCoordinator.state.collectLatest { state ->
-        if (!shouldStayActive(state)) {
-          releaseWakeLock()
-          stopForegroundCompat()
-          stopSelf()
-          return@collectLatest
+      combine(AutomationCoordinator.state, MultiSlotCoordinator.state) { s, m -> s to m }
+        .collectLatest { (state, multi) ->
+          runCatching { overlay?.syncWithState(state, multi) }
+            .onFailure { CrashLogStore.recordThrowable("FLOATING_HUD", it) }
+
+          if (!shouldStayActive(state, multi)) {
+            overlay?.hide()
+            releaseWakeLock()
+            stopForegroundCompat()
+            stopSelf()
+            return@collectLatest
+          }
+          if ((state.isRunning && !state.isPaused) || multi.runningSlotsCount > 0) {
+            acquireWakeLock()
+          } else {
+            releaseWakeLock()
+          }
+          updateNotification(state, multi)
         }
-        if (state.isRunning && !state.isPaused) acquireWakeLock() else releaseWakeLock()
-        updateNotification(state)
-      }
     }
     watchdogJob = serviceScope.launch {
       while (isActive) {
@@ -84,13 +102,17 @@ class KeepAliveForegroundService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      overlay?.hide()
       releaseWakeLock()
       stopForegroundCompat()
       stopSelf()
       return START_NOT_STICKY
     }
     val state = AutomationCoordinator.state.value
-    if (!startForegroundCompat(buildNotification(state)) || !shouldStayActive(state)) {
+    val multi = MultiSlotCoordinator.state.value
+    runCatching { overlay?.syncWithState(state, multi) }
+    if (!startForegroundCompat(buildNotification(state, multi)) || !shouldStayActive(state, multi)) {
+      overlay?.hide()
       releaseWakeLock()
       stopForegroundCompat()
       stopSelf()
@@ -101,8 +123,9 @@ class KeepAliveForegroundService : Service() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     val state = AutomationCoordinator.state.value
-    if (shouldStayActive(state)) {
-      startForegroundCompat(buildNotification(state))
+    val multi = MultiSlotCoordinator.state.value
+    if (shouldStayActive(state, multi)) {
+      startForegroundCompat(buildNotification(state, multi))
     }
     super.onTaskRemoved(rootIntent)
   }
@@ -111,6 +134,8 @@ class KeepAliveForegroundService : Service() {
     AutomationCoordinator.setKeepAliveServiceActive(false)
     stateObserverJob?.cancel()
     watchdogJob?.cancel()
+    runCatching { overlay?.hide() }
+    overlay = null
     releaseWakeLock()
     serviceScope.cancel()
     super.onDestroy()
@@ -159,14 +184,14 @@ class KeepAliveForegroundService : Service() {
     }
   }
 
-  private fun updateNotification(state: AutomationState) {
+  private fun updateNotification(state: AutomationState, multi: MultiAccountHubState) {
     runCatching {
       val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-      manager.notify(NOTIFICATION_ID, buildNotification(state))
+      manager.notify(NOTIFICATION_ID, buildNotification(state, multi))
     }
   }
 
-  private fun buildNotification(state: AutomationState): Notification {
+  private fun buildNotification(state: AutomationState, multi: MultiAccountHubState): Notification {
     val openAppIntent = Intent(this, MainActivity::class.java).apply {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
@@ -179,19 +204,25 @@ class KeepAliveForegroundService : Service() {
     val openPendingIntent = PendingIntent.getActivity(this, 3001, openAppIntent, flags)
 
     val title = when {
+      multi.isAnySlotRunning ->
+        "PR-Turbo Multi (${multi.runningSlotsCount} actif(s)) • ${multi.totalFollows} ab. / ${multi.totalLikes} lk"
       state.isRunning && !state.isPaused ->
         "PR-Turbo actif (${state.activeSite.shortLabel}) • ${state.totalCompletedTasks} tâches"
       state.isRunning && state.isPaused ->
         "PR-Turbo en pause • ${state.totalCompletedTasks} tâches"
-      else -> "PR-Turbo prêt • Navigateur + Pont IG Lite"
+      else -> "PR-Turbo prêt • HUD Full Background"
     }
     val content = when {
+      multi.isAnySlotRunning ->
+        multi.slots.filter { it.isActiveInBackground || it.status == com.example.multiaccount.SlotRunStatus.PAUSED }
+          .joinToString(" | ") { "N${it.slotIndex}: ${it.phaseLabel}" }
+          .ifBlank { "Navigateurs isolés actifs en arrière-plan" }
       state.activeAlert != PageAlertType.NONE -> state.activeAlert.label
       state.isRunning && !state.isPaused ->
         "${state.phase.label} • ${state.followsDone} ab. / ${state.likesDone} likes"
       state.isRunning && state.isPaused ->
         "Appuie sur Play pour reprendre"
-      else -> "Connecte-toi sur PR Social ou TurboAbonnés"
+      else -> "Connecte-toi sur PR Social ou lance Espace Multi-Compte"
     }
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -229,13 +260,17 @@ class KeepAliveForegroundService : Service() {
     private const val NOTIFICATION_ID = 6201
     private const val ACTION_STOP = "com.example.automation.ACTION_STOP_KEEPALIVE"
 
-    fun shouldStayActive(state: AutomationState): Boolean =
+    fun shouldStayActive(
+      state: AutomationState,
+      multiState: MultiAccountHubState = MultiSlotCoordinator.state.value,
+    ): Boolean =
       state.isRunning ||
-        (state.isAccessibilityEnabled && state.showOverlayWhenIdle && !state.isHudClosedByUser)
+        multiState.isAnySlotRunning ||
+        ((state.isAccessibilityEnabled || state.isOverlayPermissionGranted) && state.showOverlayWhenIdle && !state.isHudClosedByUser)
 
     fun syncWithState(context: Context, state: AutomationState) {
       val appCtx = context.applicationContext
-      if (shouldStayActive(state)) {
+      if (shouldStayActive(state, MultiSlotCoordinator.state.value)) {
         runCatching {
           ContextCompat.startForegroundService(appCtx, Intent(appCtx, KeepAliveForegroundService::class.java))
         }.onFailure { err ->

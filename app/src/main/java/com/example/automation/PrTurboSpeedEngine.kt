@@ -16,6 +16,10 @@ data class CustomTimingsMs(
   val returnToBrowserDelayMs: Long = 1_200L,
   val preVerifyDelayMs: Long = 1_500L,
   val reverifyDelayMs: Long = 4_000L,
+  val cycleBreakDurationMs: Long = 30L * 60_000L,
+  val hourlyCapCooldownMs: Long = 60_000L,
+  val followStickyDwellMs: Long = 1_300L,
+  val followConfirmGapMs: Long = 450L,
 ) {
   fun toPrTurboTimings(
     speedPercent: Int,
@@ -37,6 +41,24 @@ data class CustomTimingsMs(
       PrTurboSpeedEngine.MAX_HOURLY_CAP,
     ),
   )
+
+  companion object {
+    fun zeroWaitsPreset(keepTimeoutMs: Long = 15_000L): CustomTimingsMs = CustomTimingsMs(
+      domScanIntervalMs = 0L,
+      domClickDelayMs = 0L,
+      igLoadWaitMs = 0L,
+      igPollIntervalMs = 0L,
+      igVerifyDelayMs = 0L,
+      igTimeoutMs = keepTimeoutMs.coerceAtLeast(0L),
+      returnToBrowserDelayMs = 0L,
+      preVerifyDelayMs = 0L,
+      reverifyDelayMs = 0L,
+      cycleBreakDurationMs = 0L,
+      hourlyCapCooldownMs = 0L,
+      followStickyDwellMs = 0L,
+      followConfirmGapMs = 0L,
+    )
+  }
 }
 
 data class PrTurboTimings(
@@ -55,6 +77,10 @@ data class PrTurboTimings(
   fun toCustomTimings(
     preVerifyDelayMs: Long = returnToBrowserDelayMs,
     reverifyDelayMs: Long = 4_000L,
+    cycleBreakDurationMs: Long = 30L * 60_000L,
+    hourlyCapCooldownMs: Long = 60_000L,
+    followStickyDwellMs: Long = 1_300L,
+    followConfirmGapMs: Long = 450L,
   ): CustomTimingsMs = CustomTimingsMs(
     domScanIntervalMs = domScanIntervalMs,
     domClickDelayMs = domClickDelayMs,
@@ -65,6 +91,10 @@ data class PrTurboTimings(
     returnToBrowserDelayMs = returnToBrowserDelayMs,
     preVerifyDelayMs = preVerifyDelayMs.coerceAtLeast(0L),
     reverifyDelayMs = reverifyDelayMs.coerceAtLeast(0L),
+    cycleBreakDurationMs = cycleBreakDurationMs.coerceAtLeast(0L),
+    hourlyCapCooldownMs = hourlyCapCooldownMs.coerceAtLeast(0L),
+    followStickyDwellMs = followStickyDwellMs.coerceAtLeast(0L),
+    followConfirmGapMs = followConfirmGapMs.coerceAtLeast(0L),
   )
 }
 

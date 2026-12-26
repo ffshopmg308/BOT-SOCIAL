@@ -63,6 +63,9 @@ import com.example.licensing.LicenseState
 import com.example.support.SupportViewModel
 import com.example.ui.theme.LocalPrTurboTheme
 
+import androidx.compose.material.icons.rounded.Layers
+import com.example.multiaccount.BaseSlotConnectActivity
+
 private enum class PrTurboTab(val label: String, val icon: ImageVector) {
   NAV("Nav", Icons.Rounded.Language),
   HOME("Accueil", Icons.Rounded.Dashboard),
@@ -72,6 +75,7 @@ private enum class PrTurboTab(val label: String, val icon: ImageVector) {
 
 private enum class MoreSubScreen {
   HUB,
+  MULTI_ACCOUNT,
   CHAT,
   THEMES,
   SUPPORT_AI,
@@ -87,6 +91,7 @@ fun TaskPilotDashboard(
 ) {
   val palette = LocalPrTurboTheme.current
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val multiState by viewModel.multiAccountState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var activeTab by rememberSaveable { mutableStateOf(PrTurboTab.NAV) }
   var moreSub by rememberSaveable { mutableStateOf(MoreSubScreen.HUB) }
@@ -180,6 +185,12 @@ fun TaskPilotDashboard(
             activeTab = PrTurboTab.MORE
             moreSub = MoreSubScreen.SUPPORT_AI
           },
+          onOpenMultiAccount = {
+            activeTab = PrTurboTab.MORE
+            moreSub = MoreSubScreen.MULTI_ACCOUNT
+          },
+          multiAccountReadyCount = multiState.readySlotsCount,
+          multiAccountActiveCount = multiState.runningSlotsCount,
           onResetStats = {
             viewModel.resetStats()
             Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
@@ -236,10 +247,36 @@ fun TaskPilotDashboard(
             MoreSubScreen.HUB -> MoreHubScreen(
               crashCount = state.crashReports.size,
               unreadNotifications = licenseState.unreadNotifications,
+              multiReadyCount = multiState.readySlotsCount,
+              onOpenMultiAccount = { moreSub = MoreSubScreen.MULTI_ACCOUNT },
               onOpenChat = { moreSub = MoreSubScreen.CHAT },
               onOpenThemes = { moreSub = MoreSubScreen.THEMES },
               onOpenSupportAi = { moreSub = MoreSubScreen.SUPPORT_AI },
               onOpenLogs = { moreSub = MoreSubScreen.LOGS },
+            )
+            MoreSubScreen.MULTI_ACCOUNT -> MultiAccountScreen(
+              hubState = multiState,
+              overlayPermissionGranted = state.isOverlayPermissionGranted,
+              onBack = { moreSub = MoreSubScreen.HUB },
+              onSelectSlot = viewModel::selectMultiSlot,
+              onConnectPr = { idx -> viewModel.openSlotConnect(idx, BaseSlotConnectActivity.TAB_PR) },
+              onConnectIg = { idx -> viewModel.openSlotConnect(idx, BaseSlotConnectActivity.TAB_IG) },
+              onLaunchAllReady = { viewModel.startAllMultiSlots() },
+              onPauseAll = { viewModel.pauseAllMultiSlots() },
+              onResumeAll = { viewModel.resumeAllMultiSlots() },
+              onStopAll = { viewModel.stopAllMultiSlots() },
+              onToggleSlot = viewModel::toggleMultiSlot,
+              onStopSlot = viewModel::stopMultiSlot,
+              onInspectMyTasks = { idx ->
+                viewModel.inspectSlotMyTasks(idx)
+                Toast.makeText(context, "Inspection Mes tâches lancée sur N$idx", Toast.LENGTH_SHORT).show()
+              },
+              onClearSlot = { idx ->
+                viewModel.clearMultiSlotSession(idx)
+                Toast.makeText(context, "Session N$idx réinitialisée", Toast.LENGTH_SHORT).show()
+              },
+              onOpenOverlaySettings = viewModel::openOverlaySettings,
+              modifier = Modifier.fillMaxSize(),
             )
             MoreSubScreen.CHAT -> ChatScreen(
               licenseState = licenseState,
@@ -301,6 +338,8 @@ fun TaskPilotDashboard(
 private fun MoreHubScreen(
   crashCount: Int,
   unreadNotifications: Int,
+  multiReadyCount: Int,
+  onOpenMultiAccount: () -> Unit,
   onOpenChat: () -> Unit,
   onOpenThemes: () -> Unit,
   onOpenSupportAi: () -> Unit,
@@ -316,8 +355,17 @@ private fun MoreHubScreen(
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Text("Plus de fonctionnalités", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = palette.textPrimary)
-    Text("Communauté, personnalisation, Support IA et diagnostics", fontSize = 12.sp, color = palette.textSecondary)
+    Text("Multi-compte isolé, communauté, Support IA et diagnostics", fontSize = 12.sp, color = palette.textSecondary)
 
+    HubActionTile(
+      icon = Icons.Rounded.Layers,
+      title = "Espace Multi-Compte (N1–N4)",
+      subtitle = "$multiReadyCount / 4 navigateurs prêts • exécution simultanée en Full Background",
+      accent = palette.primary,
+      badge = multiReadyCount,
+      onClick = onOpenMultiAccount,
+      tag = "hub_multi_account_tile",
+    )
     HubActionTile(
       icon = Icons.Rounded.ChatBubbleOutline,
       title = "Chat communautaire PR-Turbo",

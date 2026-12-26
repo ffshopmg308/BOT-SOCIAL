@@ -37,7 +37,6 @@ class TaskPilotAccessibilityService : AccessibilityService() {
   }
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
-  private var overlay: FloatingCounterOverlay? = null
   private var stateJob: Job? = null
   private var igActionJob: Job? = null
   private var activeTaskTimestampMs: Long = 0L
@@ -54,15 +53,8 @@ class TaskPilotAccessibilityService : AccessibilityService() {
       AutomationConfig.bringPrTurboToFront(applicationContext)
     }
 
-    overlay = FloatingCounterOverlay(this)
-
     stateJob = scope.launch {
       AutomationCoordinator.state.collectLatest { state ->
-        runCatching {
-          overlay?.syncWithState(state)
-        }.onFailure { err ->
-          CrashLogStore.recordThrowable("FLOATING_HUD", err)
-        }
         val task = state.pendingTask
         if (state.isRunning && !state.isPaused && task != null && !task.useInBrowser) {
           if (task.startedAtMs != activeTaskTimestampMs) {
@@ -99,8 +91,6 @@ class TaskPilotAccessibilityService : AccessibilityService() {
   override fun onDestroy() {
     igActionJob?.cancel()
     stateJob?.cancel()
-    runCatching { overlay?.hide() }
-    overlay = null
     ServiceControlBridge.onStartRequested = null
     ServiceControlBridge.onPauseToggled = null
     ServiceControlBridge.onStopRequested = null

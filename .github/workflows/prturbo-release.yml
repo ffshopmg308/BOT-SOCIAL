@@ -150,8 +150,8 @@ jobs:
                   if best is None or ver > best:
                       best = ver
 
-          if best is None:
-              print("pr-turbo-v1.0.0")
+          if best is None or best < (1, 0, 4):
+              print("pr-turbo-v1.0.5")
           else:
               print(f"pr-turbo-v{best[0]}.{best[1]}.{best[2] + 1}")
           PY
@@ -159,7 +159,7 @@ jobs:
 
           SAFE_VERSION="${RELEASE_TAG#pr-turbo-v}"
           SAFE_VERSION="${SAFE_VERSION#v}"
-          VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$(python3 -c "import os; rn = int(os.environ.get('GITHUB_RUN_NUMBER', '1') or '1'); print(max(105, rn))")
           APK_NAME="PR-Turbo-${RELEASE_TAG}.apk"
           RELEASE_TITLE="PR-Turbo ${SAFE_VERSION} — Release APK"
 

@@ -66,15 +66,21 @@ object InstagramWebEngine {
           }
 
           function clean(s) {
-            return String(s || '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+            return String(s || '').replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
           }
 
-          function isVisible(el) {
-            if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+          function isRenderedBox(el) {
+            if (!el) return false;
             var r = el.getBoundingClientRect();
             if (r.width < 12 || r.height < 12) return false;
             var st = window.getComputedStyle(el);
             return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.08;
+          }
+
+          function isVisible(el) {
+            if (!isRenderedBox(el)) return false;
+            if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+            return true;
           }
 
           function getEffectiveBgColor(el) {
@@ -469,13 +475,32 @@ object InstagramWebEngine {
             return false;
           }
 
-          var profileHeaderEl = document.querySelector('main header') || document.querySelector('header');
+          var mainHeaderEl = document.querySelector('main header');
+          var anyHeaderEl = document.querySelector('header');
+          var profileHeaderEl = mainHeaderEl || anyHeaderEl;
+          var urlPathSeg = '';
+          try {
+            var pParts = String(location.pathname || '').split('/').filter(Boolean);
+            if (pParts.length > 0 && ['p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'direct'].indexOf(pParts[0].toLowerCase()) < 0) {
+              urlPathSeg = pParts[0].toLowerCase();
+            }
+          } catch (e) {}
+
           var headerHandle = '';
-          if (profileHeaderEl) {
+          var handleSearchRoot = document.querySelector('main') || profileHeaderEl;
+          if (handleSearchRoot) {
             try {
-              var hEl = profileHeaderEl.querySelector('h1, h2, h3');
-              if (hEl) {
-                headerHandle = clean(hEl.innerText || hEl.textContent || '').replace(/^@+/, '').split(' ')[0];
+              var hCandidates = handleSearchRoot.querySelectorAll('header h1, header h2, header h3, h1, h2');
+              for (var hi = 0; hi < hCandidates.length && hi < 6; hi++) {
+                var rawH = String(hCandidates[hi].innerText || hCandidates[hi].textContent || '').trim();
+                if (!rawH || /\s/.test(rawH)) continue;
+                var strippedH = rawH.replace(/^@+/, '').toLowerCase();
+                if (/^[a-z0-9._]{2,32}$/.test(strippedH)) {
+                  if (!urlPathSeg || strippedH === urlPathSeg || rawH.charAt(0) === '@') {
+                    headerHandle = strippedH;
+                    break;
+                  }
+                }
               }
             } catch (e) {}
           }
@@ -523,6 +548,7 @@ object InstagramWebEngine {
 
             // 3b. Active Follow button FIRST within the isolated target profile header!
             var followBtn = targetBtns.find(function(b) {
+              if (!isVisible(b) || hasLoadingSpinner(b)) return false;
               var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
               if (isPromoIgLite(t) || isAlreadyFollowingLabel(t)) return false;
               var meta = getVisualMeta(b);
@@ -562,10 +588,13 @@ object InstagramWebEngine {
               return true;
             }
 
-            // 3c. Wait if an action button itself is currently spinning (Instagram saving Follow mutation)
+            // 3c. Wait if an action button itself is currently spinning or temporarily aria-disabled during mutation
             var spinningBtn = targetBtns.find(function(b) {
               var r = b.getBoundingClientRect();
-              return r.width >= 60 && r.height >= 26 && hasLoadingSpinner(b);
+              if (r.width < 54 || r.height < 24) return false;
+              if (hasLoadingSpinner(b)) return true;
+              var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
+              return (b.disabled || b.getAttribute('aria-disabled') === 'true') && isFollowActionLabel(t);
             });
             if (spinningBtn) {
               emit('ig_loading', { reason: 'Validation Instagram en cours…', headerHandle: headerHandle });
@@ -575,6 +604,7 @@ object InstagramWebEngine {
             // 3d. Strict anti-unfollow + neutral color check ONLY within the target profile header!
             if (allowFallbackAlready) {
               var alreadyBtn = targetBtns.find(function(b) {
+                if (!isRenderedBox(b)) return false;
                 var t = clean(b.innerText || b.textContent || b.getAttribute('aria-label') || '');
                 var meta = getVisualMeta(b);
                 if (isAlreadyFollowingLabel(t)) {
@@ -600,29 +630,34 @@ object InstagramWebEngine {
             return false;
           }
 
-          // STRICT TARGETING: When a profile <header> exists, ONLY inspect buttons inside it!
-          // NEVER fall through to allBtns on a profile page (prevents clicking "Suggestions pour vous"!).
+          // STRICT TARGETING: Inspect <main header> (or <header>) first, then safely inspect <main> profile buttons above Suggestions pour vous!
+          var btnSelector = 'button, [role="button"], a[role="button"], div[tabindex="0"]';
           if (profileHeaderEl) {
             var headerBtns = Array.prototype.slice.call(
-              profileHeaderEl.querySelectorAll('button, [role="button"], a[role="button"]')
+              profileHeaderEl.querySelectorAll(btnSelector)
             ).filter(function(b) {
-              if (!isVisible(b)) return false;
+              if (!isRenderedBox(b)) return false;
               var r = b.getBoundingClientRect();
               return r.width >= 48 && r.height >= 24 && r.top >= 0;
             });
             if (handleFollowMatch(headerBtns, true)) return;
-            emit('ig_loading', { reason: 'Attente bouton profil dans l\'en-tête IG…', headerHandle: headerHandle });
-            return;
           }
 
-          // Fallback ONLY when no <header> exists at all on the page (strictly top 55% + suggestion-filtered!)
-          var topBtns = allBtns.filter(function(b) {
+          // Fallback within <main> (or upper viewport if <main> absent), strictly above "Suggestions pour vous" and outside top sticky navbar
+          var mainRoot = document.querySelector('main') || document;
+          var vh = window.innerHeight || 800;
+          var maxTop = suggestionHeadingTop < Infinity ? Math.min(suggestionHeadingTop - 8, vh * 0.78) : (vh * 0.68);
+          var mainBtns = Array.prototype.slice.call(mainRoot.querySelectorAll(btnSelector)).filter(function(b) {
+            if (!isRenderedBox(b)) return false;
             var r = b.getBoundingClientRect();
-            return r.top >= 0 && r.top <= (window.innerHeight || 800) * 0.55 && r.width >= 48 && r.height >= 24;
+            return r.top >= 36 && r.top <= maxTop && r.width >= 48 && r.height >= 24;
           });
-          if (handleFollowMatch(topBtns, true)) return;
+          if (handleFollowMatch(mainBtns, true)) return;
 
-          emit('ig_loading', { reason: 'Recherche bouton S\'abonner / Suivre…', headerHandle: headerHandle });
+          emit('ig_loading', {
+            reason: profileHeaderEl ? 'Attente bouton profil dans l\'en-tête IG…' : 'Recherche bouton S\'abonner / Suivre…',
+            headerHandle: headerHandle
+          });
         } catch (err) {
           if (window.PrTurboBridge && window.PrTurboBridge.onJsError) {
             window.PrTurboBridge.onJsError(String(err && err.message ? err.message : err), location.href || '');

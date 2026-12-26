@@ -102,6 +102,10 @@ class AutomationRepository(private val context: Context) {
     val MS_RETURN_DELAY = longPreferencesKey("ms_return_delay")
     val MS_PRE_VERIFY = longPreferencesKey("ms_pre_verify")
     val MS_REVERIFY = longPreferencesKey("ms_reverify")
+    val MS_CYCLE_BREAK = longPreferencesKey("ms_cycle_break")
+    val MS_HOURLY_COOLDOWN = longPreferencesKey("ms_hourly_cooldown")
+    val MS_FOLLOW_DWELL = longPreferencesKey("ms_follow_dwell")
+    val MS_FOLLOW_GAP = longPreferencesKey("ms_follow_gap")
     val THEME_ID = stringPreferencesKey("theme_id")
     val DISPLAY_STYLE = stringPreferencesKey("display_style")
     val FONT_SCALE = floatPreferencesKey("font_scale")
@@ -130,6 +134,10 @@ class AutomationRepository(private val context: Context) {
           returnToBrowserDelayMs = (prefs[Keys.MS_RETURN_DELAY] ?: defMs.returnToBrowserDelayMs).coerceAtLeast(0L),
           preVerifyDelayMs = (prefs[Keys.MS_PRE_VERIFY] ?: defMs.preVerifyDelayMs).coerceAtLeast(0L),
           reverifyDelayMs = (prefs[Keys.MS_REVERIFY] ?: defMs.reverifyDelayMs).coerceAtLeast(0L),
+          cycleBreakDurationMs = (prefs[Keys.MS_CYCLE_BREAK] ?: defMs.cycleBreakDurationMs).coerceAtLeast(0L),
+          hourlyCapCooldownMs = (prefs[Keys.MS_HOURLY_COOLDOWN] ?: defMs.hourlyCapCooldownMs).coerceAtLeast(0L),
+          followStickyDwellMs = (prefs[Keys.MS_FOLLOW_DWELL] ?: defMs.followStickyDwellMs).coerceAtLeast(0L),
+          followConfirmGapMs = (prefs[Keys.MS_FOLLOW_GAP] ?: defMs.followConfirmGapMs).coerceAtLeast(0L),
         ),
         customization = CustomizationSettings(
           themeId = prefs[Keys.THEME_ID] ?: PrTurboThemes.DEFAULT_ID,
@@ -191,6 +199,10 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.MS_RETURN_DELAY] = s.customTimingsMs.returnToBrowserDelayMs.coerceAtLeast(0L)
       prefs[Keys.MS_PRE_VERIFY] = s.customTimingsMs.preVerifyDelayMs.coerceAtLeast(0L)
       prefs[Keys.MS_REVERIFY] = s.customTimingsMs.reverifyDelayMs.coerceAtLeast(0L)
+      prefs[Keys.MS_CYCLE_BREAK] = s.customTimingsMs.cycleBreakDurationMs.coerceAtLeast(0L)
+      prefs[Keys.MS_HOURLY_COOLDOWN] = s.customTimingsMs.hourlyCapCooldownMs.coerceAtLeast(0L)
+      prefs[Keys.MS_FOLLOW_DWELL] = s.customTimingsMs.followStickyDwellMs.coerceAtLeast(0L)
+      prefs[Keys.MS_FOLLOW_GAP] = s.customTimingsMs.followConfirmGapMs.coerceAtLeast(0L)
       prefs[Keys.THEME_ID] = s.customization.themeId
       prefs[Keys.DISPLAY_STYLE] = s.customization.displayStyle.id
       prefs[Keys.FONT_SCALE] = s.customization.fontScale.coerceIn(0.85f, 1.25f)

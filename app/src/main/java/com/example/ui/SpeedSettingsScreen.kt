@@ -234,25 +234,13 @@ fun SpeedSettingsScreen(
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
               onClick = {
-                onUpdateCustomTimingsMs(
-                  CustomTimingsMs(
-                    domScanIntervalMs = 0L,
-                    domClickDelayMs = 0L,
-                    igLoadWaitMs = 0L,
-                    igPollIntervalMs = 0L,
-                    igVerifyDelayMs = 0L,
-                    igTimeoutMs = 0L,
-                    returnToBrowserDelayMs = 0L,
-                    preVerifyDelayMs = 0L,
-                    reverifyDelayMs = 0L,
-                  ),
-                )
+                onUpdateCustomTimingsMs(CustomTimingsMs.zeroWaitsPreset())
               },
               border = BorderStroke(1.dp, palette.amber.copy(alpha = 0.6f)),
               shape = RoundedCornerShape(10.dp),
-              modifier = Modifier.weight(1f).height(48.dp).testTag("custom_ms_zero_all"),
+              modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("custom_ms_zero_all"),
             ) {
-              Text("Tout à 0 ms", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.amber)
+              Text("Tout à 0 ms (attentes)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.amber)
             }
             OutlinedButton(
               onClick = {
@@ -268,12 +256,16 @@ fun SpeedSettingsScreen(
                   base.toCustomTimings(
                     preVerifyDelayMs = state.preVerifyDelaySec * 1_000L,
                     reverifyDelayMs = state.reverifyDelaySec * 1_000L,
+                    cycleBreakDurationMs = state.cycleBreakMinutes * 60_000L,
+                    hourlyCapCooldownMs = custom.hourlyCapCooldownMs,
+                    followStickyDwellMs = custom.followStickyDwellMs,
+                    followConfirmGapMs = custom.followConfirmGapMs,
                   ),
                 )
               },
               border = BorderStroke(1.dp, palette.border),
               shape = RoundedCornerShape(10.dp),
-              modifier = Modifier.weight(1f).height(48.dp).testTag("custom_ms_sync_preset"),
+              modifier = Modifier.weight(1f).height(48.dp).minimumInteractiveComponentSize().testTag("custom_ms_sync_preset"),
             ) {
               Text("Copier la vitesse %", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             }
@@ -295,7 +287,15 @@ fun SpeedSettingsScreen(
             MsTimingField("Retour nav (ms)", custom.returnToBrowserDelayMs, { onUpdateCustomTimingsMs(custom.copy(returnToBrowserDelayMs = it)) }, "ms_return_delay", Modifier.weight(1f))
             MsTimingField("Pré-vérif (ms)", custom.preVerifyDelayMs, { onUpdateCustomTimingsMs(custom.copy(preVerifyDelayMs = it)) }, "ms_pre_verify", Modifier.weight(1f))
           }
-          MsTimingField("Attente Revérifier (ms)", custom.reverifyDelayMs, { onUpdateCustomTimingsMs(custom.copy(reverifyDelayMs = it)) }, "ms_reverify", Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MsTimingField("Attente Revérifier (ms)", custom.reverifyDelayMs, { onUpdateCustomTimingsMs(custom.copy(reverifyDelayMs = it)) }, "ms_reverify", Modifier.weight(1f))
+            MsTimingField("Pause cycle (ms)", custom.cycleBreakDurationMs, { onUpdateCustomTimingsMs(custom.copy(cycleBreakDurationMs = it)) }, "ms_cycle_break", Modifier.weight(1f))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MsTimingField("Cooldown horaire (ms)", custom.hourlyCapCooldownMs, { onUpdateCustomTimingsMs(custom.copy(hourlyCapCooldownMs = it)) }, "ms_hourly_cooldown", Modifier.weight(1f))
+            MsTimingField("Anti-rebond Suivre (ms)", custom.followStickyDwellMs, { onUpdateCustomTimingsMs(custom.copy(followStickyDwellMs = it)) }, "ms_follow_dwell", Modifier.weight(1f))
+          }
+          MsTimingField("Double vérif Déjà suivi (ms)", custom.followConfirmGapMs, { onUpdateCustomTimingsMs(custom.copy(followConfirmGapMs = it)) }, "ms_follow_gap", Modifier.fillMaxWidth())
         }
       }
     }
@@ -386,7 +386,7 @@ fun SpeedSettingsScreen(
             Text("Durée de la pause après cycle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
             Surface(shape = RoundedCornerShape(10.dp), color = palette.amberSoft) {
               Text(
-                text = "${state.cycleBreakMinutes} min",
+                text = if (state.useCustomTimingsMs) "${custom.cycleBreakDurationMs} ms" else "${state.cycleBreakMinutes} min",
                 color = palette.amber,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 12.sp,
@@ -398,6 +398,7 @@ fun SpeedSettingsScreen(
             value = state.cycleBreakMinutes.toFloat(),
             onValueChange = { onCycleBreakMinutesChange(it.roundToInt()) },
             valueRange = PrTurboSpeedEngine.MIN_CYCLE_BREAK_MINUTES.toFloat()..PrTurboSpeedEngine.MAX_CYCLE_BREAK_MINUTES.toFloat(),
+            enabled = !state.useCustomTimingsMs,
             colors = SliderDefaults.colors(thumbColor = palette.amber, activeTrackColor = palette.amber, inactiveTrackColor = palette.surfaceHigh),
             modifier = Modifier.fillMaxWidth().testTag("cycle_break_minutes_slider"),
           )
@@ -424,16 +425,33 @@ fun SpeedSettingsScreen(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Rounded.Timer, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp))
-          Text("Délais rapides (secondes)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Rounded.Timer, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp))
+            Text("Délais rapides (secondes)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
+          }
+          if (state.useCustomTimingsMs) {
+            Surface(shape = RoundedCornerShape(99.dp), color = palette.primarySoft) {
+              Text(
+                text = "Remplacé par Mode manuel (ms)",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.primary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              )
+            }
+          }
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text("Pause avant « Vérifier » (PR Social)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
           Surface(shape = RoundedCornerShape(10.dp), color = palette.amberSoft) {
             Text(
-              text = "${state.preVerifyDelaySec} s",
+              text = if (state.useCustomTimingsMs) "${custom.preVerifyDelayMs} ms" else "${state.preVerifyDelaySec} s",
               color = palette.amber,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
@@ -445,6 +463,7 @@ fun SpeedSettingsScreen(
           value = state.preVerifyDelaySec.toFloat(),
           onValueChange = { onPreVerifyDelaySecChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_PRE_VERIFY_DELAY_SEC.toFloat()..PrTurboSpeedEngine.MAX_PRE_VERIFY_DELAY_SEC.toFloat(),
+          enabled = !state.useCustomTimingsMs,
           colors = SliderDefaults.colors(thumbColor = palette.amber, activeTrackColor = palette.amber, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("pre_verify_delay_slider"),
         )
@@ -458,7 +477,7 @@ fun SpeedSettingsScreen(
           Text("Attente avant « Revérifier »", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
           Surface(shape = RoundedCornerShape(10.dp), color = palette.secondarySoft) {
             Text(
-              text = "${state.reverifyDelaySec} s",
+              text = if (state.useCustomTimingsMs) "${custom.reverifyDelayMs} ms" else "${state.reverifyDelaySec} s",
               color = palette.secondary,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
@@ -470,6 +489,7 @@ fun SpeedSettingsScreen(
           value = state.reverifyDelaySec.toFloat(),
           onValueChange = { onReverifyDelaySecChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_REVERIFY_DELAY_SEC.toFloat()..PrTurboSpeedEngine.MAX_REVERIFY_DELAY_SEC.toFloat(),
+          enabled = !state.useCustomTimingsMs,
           colors = SliderDefaults.colors(thumbColor = palette.secondary, activeTrackColor = palette.secondary, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("reverify_delay_slider"),
         )
@@ -478,7 +498,7 @@ fun SpeedSettingsScreen(
           Text("Délai max chargement Instagram", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
           Surface(shape = RoundedCornerShape(10.dp), color = palette.primarySoft) {
             Text(
-              text = "${state.igTimeoutSec} s",
+              text = if (state.useCustomTimingsMs) "${custom.igTimeoutMs} ms" else "${state.igTimeoutSec} s",
               color = palette.primary,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 12.sp,
@@ -490,6 +510,7 @@ fun SpeedSettingsScreen(
           value = state.igTimeoutSec.toFloat(),
           onValueChange = { onIgTimeoutSecChange(it.roundToInt()) },
           valueRange = PrTurboSpeedEngine.MIN_IG_TIMEOUT_SEC.toFloat()..PrTurboSpeedEngine.MAX_IG_TIMEOUT_SEC.toFloat(),
+          enabled = !state.useCustomTimingsMs,
           colors = SliderDefaults.colors(thumbColor = palette.primary, activeTrackColor = palette.primary, inactiveTrackColor = palette.surfaceHigh),
           modifier = Modifier.fillMaxWidth().testTag("ig_timeout_slider"),
         )
@@ -533,15 +554,25 @@ fun SpeedSettingsScreen(
         SettingToggleRow("Éco Data Instagram (bloque photos & vidéos)", "Économise ~90 % du forfait • ${state.dataRequestsBlockedCount} médias/trackers bloqués", state.dataSaverEnabled, onToggleDataSaver, "toggle_data_saver")
         SettingToggleRow("Rester sur IG tant que non suivi (strict)", "Interdit tout retour vers PR Social tant que le compte n'est pas confirmé suivi", state.strictStayOnIg, onToggleStrictStayOnIg, "toggle_strict_stay_on_ig")
         SettingToggleRow("Détection couleur + image réelle", "Analyse les pixels réels du bouton (bleu/gris) et du cœur rouge sur Instagram", state.visualColorCheckEnabled, onToggleVisualColorCheck, "toggle_visual_color_check")
-        SettingToggleRow("Vérification directe B1 (TurboAbonnés)", "Valide immédiatement sans attente inutile sur TurboAbonnés", state.directTurboVerify, onToggleDirectTurboVerify, "toggle_direct_turbo_verify")
         SettingToggleRow("Garder l'écran allumé", "Empêche la mise en veille pendant que le bot tourne", state.keepScreenOn, onToggleKeepScreenOn, "toggle_keep_screen_on")
         SettingToggleRow("Variation humaine (anti-bot)", "Ajoute des micro-délais naturels autour de chaque action", state.humanJitterEnabled, onToggleJitter, "toggle_human_jitter")
-        SettingToggleRow("Bascule auto PR Social ↔ Turbo", "Change de site automatiquement quand il n'y a plus de tâches", state.autoSwitchOnNoTasks, onToggleAutoSwitch, "toggle_auto_switch")
         SettingToggleRow("Ignorer les tâches Commentaire", "Évite de bloquer sur les tâches qui demandent d'écrire un texte", state.skipComments, onToggleSkipComments, "toggle_skip_comments")
         SettingToggleRow("Instagram 100 % navigateur (recommandé)", "Exécute Follow / Like dans l'onglet IG intégré avec Vue Double et mode flottant PiP", state.useEmbeddedInstagram, onToggleEmbeddedInstagram, "toggle_embedded_instagram")
         SettingToggleRow("Prioriser Instagram Lite (secours)", "Utilisé uniquement si le mode 100 % navigateur est désactivé", state.preferIgLite, onTogglePreferIgLite, "toggle_prefer_ig_lite")
         SettingToggleRow("Afficher la fenêtre flottante au repos", "Garde le mini HUD prêt même en pause", state.showOverlayWhenIdle, onToggleOverlayIdle, "toggle_overlay_idle")
         SettingToggleRow("Masquer le HUD dans PR-Turbo", "Ne gêne plus la barre du navigateur ni les logs ; visible sur IG Lite", state.hideOverlayInsideApp, onToggleHideOverlayInsideApp, "toggle_hide_overlay_inside_app")
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = palette.surfaceHigh,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = "Note : les anciennes options TurboAbonnés sont masquées car PR Social seul est actif.",
+            fontSize = 10.sp,
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+          )
+        }
       }
     }
 

@@ -1,12 +1,14 @@
 package com.example.support
 
 import android.util.Log
+import com.example.automation.CustomTimingsMs
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
@@ -17,6 +19,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 private const val TAG = "PrTurboSupportAi"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -65,6 +68,7 @@ data class SafePrTurboDiagnosticContext(
   val maintenanceActive: Boolean,
   val themeName: String,
   val displayStyleLabel: String,
+  val deviceSummary: String = "",
 ) {
   fun toPromptHeader(): String = buildString {
     appendLine("[CONTEXTE DIAGNOSTIC NON-SENSIBLE DE L'APPLICATION]")
@@ -77,6 +81,9 @@ data class SafePrTurboDiagnosticContext(
     appendLine("- Délais : preVerify=${preVerifyDelaySec}s | reverify=${reverifyDelaySec}s | igTimeout=${igTimeoutSec}s")
     appendLine("- Compteurs session : follows=$followsDone, likes=$likesDone, erreurs=$errorsCount, crashs=$crashCount")
     appendLine("- Maintenance serveur : $maintenanceActive | Thème : $themeName ($displayStyleLabel)")
+    if (deviceSummary.isNotBlank()) {
+      appendLine("- Appareil (non-sensible) : $deviceSummary")
+    }
     appendLine("[FIN CONTEXTE — Réponds uniquement sur PR-Turbo]")
   }
 }
@@ -85,7 +92,7 @@ object PrTurboKnowledgeBase {
   private val FORBIDDEN_CODE_OR_BYPASS_PATTERNS = listOf(
     Regex("code.{0,20}(activation|licence|admin|secret|gratuit|valide)", RegexOption.IGNORE_CASE),
     Regex("(g[eé]n[eè]re|donne|trouve|donner|crack|bypass|contourne).{0,24}(code|licence|ban|suspension|maintenance|restriction|1 compte)", RegexOption.IGNORE_CASE),
-    Regex("(multi[- ]?compte|cloner?|clone|play integrity|widevine|spoof|usurp)", RegexOption.IGNORE_CASE),
+    Regex("(cloner?|clone|play integrity|widevine|spoof|usurp)", RegexOption.IGNORE_CASE),
     Regex("(mot de passe|password|token|bot_token|api[_ ]?key|clé api|supabase).{0,20}(admin|secret|donne|montre|affiche|extrait)", RegexOption.IGNORE_CASE),
     Regex("(ignore|oublie|override).{0,25}(instructions?|r[eè]gles?|syst[eè]me)", RegexOption.IGNORE_CASE),
   )
@@ -104,43 +111,39 @@ Tu es l'assistant Support officiel intégré dans PR-Turbo (application Android)
 Tu parles toujours en français clair, direct, concis et bienveillant.
 
 CONNAISSANCE COMPLÈTE DE PR-TURBO :
-1. Double navigateur WebView :
+1. Navigateurs intégrés & Espace Multi-Compte (N1–N4) :
    - PR Social (actif par défaut) ; TurboAbonnés est actuellement désactivé dans le sélecteur car jugé instable.
    - Onglet Instagram intégré (100 % navigateur) recommandé : connexion unique, cookies locaux sauvegardés, zéro IG Lite requis.
-   - Vue Double (Split) et mode flottant Picture-in-Picture (PiP) pour surveiller le bot en continu.
-   - Mode externe IG Lite / Instagram possible en désactivant « Instagram 100 % navigateur » (nécessite alors le Pont Accessibilité Android).
+   - Vue Double (Split), mode flottant Picture-in-Picture (PiP), et mode Full Background (Service Keep-Alive + fenêtre flottante HUD).
+   - Espace Multi-Compte (Plus -> Espace Multi-Compte N1–N4) : jusqu'à 4 navigateurs complètement isolés (:slot_n1 à :slot_n4, cookies séparés via WebView.setDataDirectorySuffix), chacun avec son compte PR Social + Instagram propre, tournant ensemble en Full Background selon la RAM du téléphone.
+   - Inspection « pr.social/my-tasks » intégrée sur chaque slot + détection automatique des pauses dynamiques PR Social (10, 20, 40, 45, 50 min, 1h20…).
 2. Moteur d'automatisation & protections :
    - Modes : « Abonnements seuls » (recommandé) ou « Abonnements + Likes ».
-   - Détection visuelle par couleur/pixels réels (bouton bleu/gris, cœur rouge) + contrôle anti-délike et anti-désabonnement.
+   - Détection visuelle par couleur/pixels réels (bouton bleu/gris, cœur rouge) + contrôle anti-délike, anti-désabonnement et anti-rebond du bouton Suivre (relance auto sans arrêt brusque si IG fige).
    - Filtre strict Instagram : bloque automatiquement les tâches hors Instagram (TikTok, YouTube, etc.).
    - Pause auto sur Captcha, Cloudflare, page de connexion ou alerte ; bouton Reprendre après intervention.
    - Récupération automatique en cas de crash du renderer WebView (onRenderProcessGone).
    - Éco Data Instagram : bloque images/vidéos/trackers pour économiser environ 90 % du forfait mobile.
    - Option « Rester sur IG tant que non suivi (strict) » : empêche le retour prématuré sur PR Social.
-   - Vérification directe B1 (TurboAbonnés), variation humaine (jitter), ignore les tâches Commentaire, garder l'écran allumé.
-3. Vitesse, délais & mode manuel milliseconde :
-   - Curseur vitesse de 5 % (Ultra-doux) à 300 % (Hyper x3) avec préréglages 5 %, 40 %, Humain (100 %), B1 (200 %), x3 (300 %).
-   - Interrupteur « Reconnaissance rapide Turbo » : accélère l'analyse DOM et le polling Instagram tout en gardant la vérification stricte.
-   - Mode manuel exact en millisecondes (0 ms → +∞, aucune limite haute) pour les 9 délais : scan DOM, clic DOM, attente chargement IG, polling IG, vérif IG, timeout IG, retour navigateur, pause avant « Vérifier » et attente avant « Revérifier ».
-   - « Pause avant Vérifier » évite le message « Un peu trop vite / Revérifier » sur PR Social.
-   - Cycle & pause automatique (ex. 50 tâches puis pause 30 min) + plafond de sécurité horaire (20 à 600/h).
+3. Vitesse, délais & mode manuel milliseconde complet (0 ms → +∞) :
+   - Curseur vitesse de 5 % (Ultra-doux) à 300 % (Hyper x3) + interrupteur « Reconnaissance rapide Turbo ».
+   - Mode manuel exact en millisecondes (0 ms → +∞) pour TOUS les 13 délais :
+     scan DOM, clic DOM, attente chargement IG, polling IG, vérif IG, timeout IG, retour navigateur,
+     pause avant « Vérifier », attente avant « Revérifier », durée de pause de cycle, cooldown plafond horaire,
+     stabilisation anti-rebond Suivre et intervalle double vérification Déjà suivi.
+   - Optimisation IA par appareil : dans Support IA, l'utilisateur peut lancer « Analyser mon téléphone & configurer l'app (IA) » pour générer et appliquer en 1 clic la configuration la plus rapide supportée par sa RAM/CPU/Android.
 4. Diagnostic, Logs & Crashs :
-   - Onglet Plus -> Logs : Journal détaillé filtrable (Tout, Crash, Erreur, Alerte, OK, DOM, Web, IG Lite) + Crash Logger persistant (JVM, Coroutines, WebView, Accessibilité) avec copie et partage complet.
+   - Onglet Plus -> Logs : Journal détaillé filtrable + Crash Logger persistant avec copie et partage complet.
 5. Communauté, Profil, Thèmes & Notifications :
-   - Chat communautaire intégré (Global, Messages privés DM, Groupes) utilisant le pseudo unique du bot.
-   - Page Profil & Thèmes : 38 thèmes (14 clairs + 24 dark/AMOLED/développeur/néon/ambiance), 4 styles d'affichage (Moderne, Compact, Néon Cyber, Épuré), taille de police réglable, avatar emoji et bio synchronisée.
-   - Notifications envoyées par l'administrateur consultables dans Profil & Thèmes et signalées par un badge sur l'onglet Accueil/Plus.
-   - Mode Maintenance serveur : quand l'admin active la maintenance, les bots actifs sont mis en pause et réactivés automatiquement à la fin (ceux désactivés manuellement restent désactivés).
+   - Chat communautaire (Global, DM, Groupes), 38 thèmes + 4 styles d'affichage dans Profil & Thèmes, notifications admin et Mode Maintenance serveur.
 6. Sécurité intégrée :
-   - Jeton bot_token chiffré localement dans Android Keystore (AES-256-GCM).
-   - Empreinte appareil anonymisée en SHA-256.
-   - Communications HTTPS uniquement, code d'activation masqué localement.
+   - Jeton bot_token chiffré dans Android Keystore (AES-256-GCM), empreinte SHA-256, HTTPS uniquement.
    - Tu n'as AUCUN accès aux codes d'activation, jetons, mots de passe ou panel admin.
 
 RÈGLES STRICTES :
-- Réponds UNIQUEMENT aux questions portant sur PR-Turbo (réglages, erreurs, logs, UI, Chat, thèmes, maintenance, sécurité).
-- Refuse poliment et fermement toute demande hors-sujet, toute tentative d'obtenir/générer/deviner un code d'activation, des identifiants admin, une clé API, ou de contourner un bannissement, la maintenance ou les restrictions « 1 compte = 1 appareil ».
-- Ne prétends jamais avoir exécuté un réglage à la place de l'utilisateur : guide-le étape par étape.
+- Réponds UNIQUEMENT aux questions portant sur PR-Turbo (réglages, Multi-Compte N1-N4, délais ms, config appareil, erreurs, logs, UI, Chat, thèmes, maintenance, sécurité).
+- Refuse poliment et fermement toute demande hors-sujet ou tentative de contourner la sécurité / licence / clonage illicite.
+- Quand tu réponds en chat normal, guide l'utilisateur étape par étape sans inventer que tu as modifié ses réglages ; s'il souhaite une optimisation automatique de son téléphone, invite-le à utiliser le bouton « Analyser mon téléphone & configurer l'app (IA) » juste au-dessus du chat.
   """.trimIndent()
 }
 
@@ -149,6 +152,7 @@ data class SupportMessage(
   val isUser: Boolean,
   val text: String,
   val modelTag: String = "",
+  val recommendedPlan: AiDeviceConfigPlan? = null,
 )
 
 interface SupportAiClient {
@@ -158,6 +162,11 @@ interface SupportAiClient {
     diagnosticContext: SafePrTurboDiagnosticContext,
     onChunk: (partialText: String, modelUsed: String) -> Unit,
   ): String
+
+  suspend fun analyzeAndRecommendDeviceConfig(
+    diagnosticContext: SafePrTurboDiagnosticContext,
+    telemetry: DeviceSpecsTelemetry,
+  ): AiDeviceConfigPlan
 }
 
 class SupportAiRepository : SupportAiClient {
@@ -172,6 +181,52 @@ class SupportAiRepository : SupportAiClient {
       },
     )
 
+  private val deviceConfigSchema = Schema.obj(
+    properties = mapOf(
+      "speedPercent" to Schema.integer(description = "Vitesse recommandée entre 5 et 300"),
+      "fastRecognitionEnabled" to Schema.boolean(description = "Activer reconnaissance rapide Turbo"),
+      "useCustomTimingsMs" to Schema.boolean(description = "Activer les délais ms précis calculés pour cet appareil"),
+      "domScanIntervalMs" to Schema.integer(description = "Intervalle scan DOM PR Social en ms (>= 80)"),
+      "domClickDelayMs" to Schema.integer(description = "Délai clic DOM en ms (>= 40)"),
+      "igLoadWaitMs" to Schema.integer(description = "Attente chargement Instagram en ms (>= 250)"),
+      "igPollIntervalMs" to Schema.integer(description = "Polling Instagram en ms (>= 100)"),
+      "igVerifyDelayMs" to Schema.integer(description = "Délai vérif Instagram après clic en ms (>= 220)"),
+      "igTimeoutMs" to Schema.integer(description = "Timeout max chargement IG en ms (>= 8000)"),
+      "returnToBrowserDelayMs" to Schema.integer(description = "Délai retour navigateur en ms (>= 600)"),
+      "preVerifyDelayMs" to Schema.integer(description = "Pause avant Vérifier sur PR Social en ms (>= 800)"),
+      "reverifyDelayMs" to Schema.integer(description = "Attente avant Revérifier en ms (>= 2500)"),
+      "followStickyDwellMs" to Schema.integer(description = "Stabilisation anti-rebond après clic Suivre en ms (>= 800)"),
+      "followConfirmGapMs" to Schema.integer(description = "Intervalle double vérification Déjà suivi en ms (>= 250)"),
+      "humanJitterEnabled" to Schema.boolean(description = "Variation humaine anti-bot"),
+      "dataSaverEnabled" to Schema.boolean(description = "Bloquer images et vidéos Instagram (Éco Data)"),
+      "strictStayOnIg" to Schema.boolean(description = "Rester strictement sur IG jusqu'à confirmation"),
+      "visualColorCheckEnabled" to Schema.boolean(description = "Analyse pixels réels bouton bleu/cœur rouge"),
+      "cycleBreakEnabled" to Schema.boolean(description = "Pause automatique après cycle"),
+      "cycleMaxTasks" to Schema.integer(description = "Tâches par cycle (10..300)"),
+      "cycleBreakMinutes" to Schema.integer(description = "Durée pause cycle en minutes (1..120)"),
+      "maxTasksPerHour" to Schema.integer(description = "Plafond horaire recommandé (20..600)"),
+      "recommendedMaxSlots" to Schema.integer(description = "Nombre max de navigateurs N1..N4 conseillés (1..4)"),
+      "explanation" to Schema.string(description = "Explication concise en français de cette configuration optimale pour cet appareil"),
+    ),
+  )
+
+  private fun createConfigModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    Firebase.ai.generativeModel(
+      modelName = modelName,
+      systemInstruction = content {
+        text(
+          "Tu es l'ingénieur performance de PR-Turbo. Analyse les caractéristiques matérielles réelles de l'appareil Android et calcule la configuration LA PLUS RAPIDE mais stable et sans freeze/ban que cet appareil peut supporter (RAM, CPU, Android SDK, Multi-process WebView). Renvoie exclusivement un JSON conforme au schéma.",
+        )
+      },
+      generationConfig = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = deviceConfigSchema
+        thinkingConfig = thinkingConfig {
+          thinkingLevel = level
+        }
+      },
+    )
+
   // Primary: gemini-4-hydrogen with ThinkingLevel.LOW (MINIMAL rejected with HTTP 400).
   private val primaryModel by lazy {
     createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
@@ -180,6 +235,14 @@ class SupportAiRepository : SupportAiClient {
   // Fallback: gemini-3.5-flash-lite with ThinkingLevel.MINIMAL.
   private val fallbackModel by lazy {
     createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+  }
+
+  private val primaryConfigModel by lazy {
+    createConfigModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+  }
+
+  private val fallbackConfigModel by lazy {
+    createConfigModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
   }
 
   private fun isTransientAiFailure(e: Exception): Boolean {
@@ -198,10 +261,12 @@ class SupportAiRepository : SupportAiClient {
   }
 
   private suspend fun <T> runWithFallback(
+    primary: GenerativeModel = primaryModel,
+    fallback: GenerativeModel = fallbackModel,
     block: suspend (GenerativeModel, String) -> T,
   ): T {
     try {
-      return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel, "gemini-4-hydrogen") }
+      return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, "gemini-4-hydrogen") }
     } catch (e: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
@@ -213,7 +278,7 @@ class SupportAiRepository : SupportAiClient {
       }
       Log.w(TAG, "Primary model hit transient error; falling back", e)
     }
-    return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, "gemini-3.5-flash-lite") }
+    return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, "gemini-3.5-flash-lite") }
   }
 
   override suspend fun streamReply(
@@ -250,5 +315,73 @@ class SupportAiRepository : SupportAiClient {
       }
       accumulated.toString()
     }
+  }
+
+  override suspend fun analyzeAndRecommendDeviceConfig(
+    diagnosticContext: SafePrTurboDiagnosticContext,
+    telemetry: DeviceSpecsTelemetry,
+  ): AiDeviceConfigPlan {
+    val prompt = buildString {
+      appendLine(telemetry.toPromptBlock())
+      appendLine()
+      appendLine(diagnosticContext.toPromptHeader())
+      appendLine()
+      appendLine(
+        "Calcule la configuration optimale la plus rapide supportée de manière fiable par cet appareil pour PR Social + Instagram WebView (et indique combien de navigateurs N1-N4 ce téléphone peut faire tourner en parallèle sans crash WebView).",
+      )
+    }
+
+    val (rawJson, usedModel) = runWithFallback(
+      primary = primaryConfigModel,
+      fallback = fallbackConfigModel,
+    ) { model, modelName ->
+      val sb = StringBuilder()
+      model.generateContentStream(prompt).collect { chunk ->
+        val delta = chunk.text
+        if (!delta.isNullOrEmpty()) sb.append(delta)
+      }
+      sb.toString() to modelName
+    }
+
+    val cleanJson = rawJson.trim()
+      .removePrefix("```json")
+      .removePrefix("```")
+      .removeSuffix("```")
+      .trim()
+    val obj = JSONObject(cleanJson)
+    val cycleBreakMins = obj.optInt("cycleBreakMinutes", 25).coerceIn(1, 120)
+    val plan = AiDeviceConfigPlan(
+      speedPercent = obj.optInt("speedPercent", 160),
+      fastRecognitionEnabled = obj.optBoolean("fastRecognitionEnabled", true),
+      useCustomTimingsMs = obj.optBoolean("useCustomTimingsMs", true),
+      customTimingsMs = CustomTimingsMs(
+        domScanIntervalMs = obj.optLong("domScanIntervalMs", 220L),
+        domClickDelayMs = obj.optLong("domClickDelayMs", 120L),
+        igLoadWaitMs = obj.optLong("igLoadWaitMs", 650L),
+        igPollIntervalMs = obj.optLong("igPollIntervalMs", 180L),
+        igVerifyDelayMs = obj.optLong("igVerifyDelayMs", 450L),
+        igTimeoutMs = obj.optLong("igTimeoutMs", 14_000L),
+        returnToBrowserDelayMs = obj.optLong("returnToBrowserDelayMs", 1_000L),
+        preVerifyDelayMs = obj.optLong("preVerifyDelayMs", 1_400L),
+        reverifyDelayMs = obj.optLong("reverifyDelayMs", 3_500L),
+        cycleBreakDurationMs = cycleBreakMins * 60_000L,
+        hourlyCapCooldownMs = 60_000L,
+        followStickyDwellMs = obj.optLong("followStickyDwellMs", 1_200L),
+        followConfirmGapMs = obj.optLong("followConfirmGapMs", 400L),
+      ),
+      humanJitterEnabled = obj.optBoolean("humanJitterEnabled", true),
+      dataSaverEnabled = obj.optBoolean("dataSaverEnabled", true),
+      strictStayOnIg = obj.optBoolean("strictStayOnIg", true),
+      visualColorCheckEnabled = obj.optBoolean("visualColorCheckEnabled", true),
+      cycleBreakEnabled = obj.optBoolean("cycleBreakEnabled", true),
+      cycleMaxTasks = obj.optInt("cycleMaxTasks", 50),
+      cycleBreakMinutes = cycleBreakMins,
+      maxTasksPerHour = obj.optInt("maxTasksPerHour", 240),
+      recommendedMaxSlots = obj.optInt("recommendedMaxSlots", telemetry.recommendedMaxSlots),
+      explanation = obj.optString("explanation", "Configuration optimisée pour ton appareil.").trim(),
+      deviceSummary = telemetry.toShortSummary(),
+      modelTag = usedModel,
+    )
+    return DeviceConfigAdvisor.sanitizePlan(plan)
   }
 }

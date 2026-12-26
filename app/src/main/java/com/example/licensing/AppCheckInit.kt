@@ -29,13 +29,42 @@ object AppCheckInitStatus {
     internal set
 
   @Volatile
+  var buildMode: String = if (BuildConfig.DEBUG) "DEBUG" else "RELEASE"
+    internal set
+
+  @Volatile
+  var hasDebugIntentToken: Boolean = false
+    internal set
+
+  @Volatile
   var diagnosticError: String? = null
     internal set
+
+  @Volatile
+  var tokenPreflightError: String? = null
+    internal set
+
+  fun formatAppCheckDiagnosticSuffix(): String {
+    val preflight = tokenPreflightError
+    return buildString {
+      if (!preflight.isNullOrBlank()) {
+        append(" (Pré-vérif SDK : ").append(preflight).append(')')
+      }
+      if (buildMode == "DEBUG" && !hasDebugIntentToken) {
+        append(" — APK Debug sans jeton FIREBASE_APPCHECK_DEBUG_TOKEN enregistré dans Firebase Console.")
+      } else if (buildMode == "RELEASE") {
+        append(" — En APK Release installé manuellement (GitHub APK), Play Integrity / reCAPTCHA Enterprise exige soit une signature/clé reCAPTCHA liée au projet Firebase, soit l'aperçu AI Studio.")
+      }
+    }
+  }
 }
 
 fun configureAppCheck(context: Context, intent: Intent?) {
   try {
     val appCtx = context.applicationContext ?: context
+    AppCheckInitStatus.buildMode = if (BuildConfig.DEBUG) "DEBUG" else "RELEASE"
+    AppCheckInitStatus.tokenPreflightError = null
+
     val firebaseApp = if (FirebaseApp.getApps(appCtx).isEmpty()) {
       FirebaseApp.initializeApp(appCtx)
     } else {
@@ -61,8 +90,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     AppCheckInitStatus.isFirebaseInitialized = true
     AppCheckInitStatus.diagnosticError = null
 
+    val appCheck = FirebaseAppCheck.getInstance()
     if (BuildConfig.DEBUG) {
       val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+      AppCheckInitStatus.hasDebugIntentToken = !debugToken.isNullOrBlank()
       if (!debugToken.isNullOrEmpty()) {
         val persistenceKey = firebaseApp.persistenceKey
         val prefs = appCtx.getSharedPreferences(
@@ -78,21 +109,32 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.w(TAG, "No debug token found in Intent extra.")
       }
 
-      FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+      appCheck.installAppCheckProviderFactory(
         DebugAppCheckProviderFactory.getInstance(),
       )
       AppCheckInitStatus.isAppCheckConfigured = true
       Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+      runAppCheckPreflight(appCheck)
     } else {
-      val siteKey = runCatching { appCtx.getString(R.string.recaptcha_site_key) }.getOrDefault("").trim()
-      if (siteKey.isNotEmpty()) {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+      val resId = appCtx.resources.getIdentifier("recaptcha_site_key", "string", appCtx.packageName)
+      val siteKey = if (resId != 0) {
+        runCatching { appCtx.getString(resId) }.getOrDefault("").trim()
+      } else {
+        runCatching { appCtx.getString(R.string.recaptcha_site_key) }.getOrDefault("").trim()
+      }
+      if (siteKey.isNotEmpty() && siteKey != "recaptcha-site-key-pending-publish") {
+        appCheck.installAppCheckProviderFactory(
           RecaptchaAppCheckProviderFactory.getInstance(siteKey),
         )
         AppCheckInitStatus.isAppCheckConfigured = true
         Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+        runAppCheckPreflight(appCheck)
       } else {
-        val reason = "Clé reCAPTCHA App Check introuvable ou vide dans l'APK (recaptcha_site_key)."
+        val reason = if (siteKey == "recaptcha-site-key-pending-publish") {
+          "Clé reCAPTCHA App Check en attente de publication (recaptcha-site-key-pending-publish)."
+        } else {
+          "Clé reCAPTCHA App Check introuvable ou vide dans l'APK (recaptcha_site_key)."
+        }
         AppCheckInitStatus.isAppCheckConfigured = false
         AppCheckInitStatus.diagnosticError = reason
         Log.e(TAG, reason)
@@ -107,3 +149,23 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     CrashLogStore.recordThrowable("FIREBASE_INIT", e)
   }
 }
+
+private fun runAppCheckPreflight(appCheck: FirebaseAppCheck) {
+  runCatching {
+    appCheck.getAppCheckToken(false)
+      .addOnSuccessListener { tokenResult ->
+        if (tokenResult.token.isBlank()) {
+          AppCheckInitStatus.tokenPreflightError = "Jeton App Check vide renvoyé par le fournisseur local."
+        } else {
+          AppCheckInitStatus.tokenPreflightError = null
+        }
+      }
+      .addOnFailureListener { err ->
+        val msg = err.localizedMessage ?: err.javaClass.simpleName
+        AppCheckInitStatus.tokenPreflightError = msg
+        Log.w(TAG, "App Check token preflight failed: $msg", err)
+        CrashLogStore.appendSessionLine(LogLevel.WARNING, LogCategory.SYSTEM, "App Check preflight error", msg)
+      }
+  }
+}
+

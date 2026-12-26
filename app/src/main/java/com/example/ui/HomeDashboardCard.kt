@@ -80,6 +80,9 @@ fun HomeDashboardCard(
   onOpenChat: () -> Unit = {},
   onOpenThemes: () -> Unit = {},
   onOpenSupportAi: () -> Unit = {},
+  onOpenMultiAccount: () -> Unit = {},
+  multiAccountReadyCount: Int = 0,
+  multiAccountActiveCount: Int = 0,
   onResetStats: () -> Unit,
   onOpenDonation: () -> Unit,
   onSkipBreak: () -> Unit = {},
@@ -336,6 +339,53 @@ fun HomeDashboardCard(
             Text("Flottant (PiP)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
           }
         }
+      }
+    }
+
+    // Espace Multi-Compte (N1-N4) Full Background entry banner
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = palette.primarySoft,
+      border = BorderStroke(1.dp, palette.primary),
+      modifier = Modifier
+        .fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(16.dp))
+        .clickable { onOpenMultiAccount() }
+        .testTag("home_open_multi_account"),
+    ) {
+      Row(
+        modifier = Modifier.padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(Icons.Rounded.Layers, contentDescription = null, tint = palette.primary, modifier = Modifier.size(22.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Espace Multi-Compte (N1–N4)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = palette.textPrimary)
+          Text(
+            if (multiAccountActiveCount > 0) "$multiAccountActiveCount navigateur(s) actif(s) en Full Background"
+            else "$multiAccountReadyCount / 4 navigateurs isolés prêts",
+            fontSize = 11.sp,
+            color = palette.textSecondary,
+          )
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = palette.primary)
+      }
+    }
+
+    if (state.isRunning && multiAccountActiveCount > 0) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.amberSoft,
+        border = BorderStroke(1.dp, palette.amber.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().testTag("home_solo_multi_overlap_warning"),
+      ) {
+        Text(
+          text = "Attention : le Bot Solo et $multiAccountActiveCount navigateur(s) N1–N4 tournent en même temps. Vérifie qu'ils n'utilisent pas le même compte PR Social / Instagram.",
+          fontSize = 11.sp,
+          color = palette.textPrimary,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+        )
       }
     }
 

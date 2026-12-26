@@ -15,8 +15,7 @@ object AutomationConfig {
   val IS_BETA_RELEASE: Boolean = BuildConfig.BETA_DISCLAIMER_ENABLED
   val BETA_BUILD_TAG: String = BuildConfig.BETA_BUILD_TAG
 
-  fun appDisplayTitle(): String =
-    if (BETA_BUILD_TAG.isNotBlank()) "PR-Turbo 0.0.1-$BETA_BUILD_TAG" else "PR-Turbo 0.0.1"
+  fun appDisplayTitle(): String = "PR-Turbo ${BuildConfig.VERSION_NAME}"
 
   fun isOverlayPermissionSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     sdkInt >= Build.VERSION_CODES.O

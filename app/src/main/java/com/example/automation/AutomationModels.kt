@@ -144,6 +144,22 @@ data class AutomationState(
     get() = if (useCustomTimingsMs) customTimingsMs.reverifyDelayMs.coerceAtLeast(0L)
     else reverifyDelaySec * 1_000L
 
+  val effectiveCycleBreakMs: Long
+    get() = if (useCustomTimingsMs) customTimingsMs.cycleBreakDurationMs.coerceAtLeast(0L)
+    else cycleBreakMinutes * 60_000L
+
+  val effectiveHourlyCooldownMs: Long
+    get() = if (useCustomTimingsMs) customTimingsMs.hourlyCapCooldownMs.coerceAtLeast(0L)
+    else 60_000L
+
+  val effectiveFollowStickyDwellMs: Long
+    get() = if (useCustomTimingsMs) customTimingsMs.followStickyDwellMs.coerceAtLeast(0L)
+    else 1_300L
+
+  val effectiveFollowConfirmGapMs: Long
+    get() = if (useCustomTimingsMs) customTimingsMs.followConfirmGapMs.coerceAtLeast(0L)
+    else 450L
+
   val formattedCooldown: String
     get() {
       val s = cooldownRemainingSec.coerceAtLeast(0)

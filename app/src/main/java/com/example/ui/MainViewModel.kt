@@ -20,21 +20,38 @@ import com.example.automation.LogCategory
 import com.example.automation.LogLevel
 import com.example.automation.SiteMode
 import com.example.automation.TaskSite
+import com.example.multiaccount.MultiAccountHubState
+import com.example.multiaccount.MultiSlotCoordinator
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   val state: StateFlow<AutomationState> = AutomationCoordinator.state
+  val multiAccountState: StateFlow<MultiAccountHubState> = MultiSlotCoordinator.state
   val browserCommands: SharedFlow<BrowserCommand> = AutomationCoordinator.browserCommands
 
   init {
     AutomationCoordinator.init(application.applicationContext)
+    MultiSlotCoordinator.init(application.applicationContext)
   }
+
+  fun selectMultiSlot(slotIndex: Int) = MultiSlotCoordinator.selectSlot(slotIndex)
+  fun openSlotConnect(slotIndex: Int, tab: String) =
+    MultiSlotCoordinator.openConnectScreen(getApplication(), slotIndex, tab)
+  fun startAllMultiSlots() = MultiSlotCoordinator.startAllReadySlots()
+  fun toggleMultiSlot(slotIndex: Int) = MultiSlotCoordinator.startOrToggleSlot(slotIndex)
+  fun pauseAllMultiSlots() = MultiSlotCoordinator.pauseAllSlots()
+  fun resumeAllMultiSlots() = MultiSlotCoordinator.resumeAllSlots()
+  fun stopMultiSlot(slotIndex: Int) = MultiSlotCoordinator.stopSlot(slotIndex)
+  fun stopAllMultiSlots() = MultiSlotCoordinator.stopAllSlots()
+  fun inspectSlotMyTasks(slotIndex: Int) = MultiSlotCoordinator.inspectMyTasks(slotIndex)
+  fun clearMultiSlotSession(slotIndex: Int) = MultiSlotCoordinator.clearSlotSession(slotIndex)
 
   fun refreshEnvironmentStatus() {
     AutomationCoordinator.refreshEnvironmentFlags(getApplication())
     AutomationCoordinator.refreshCrashReports()
+    MultiSlotCoordinator.refreshDeviceProfile(getApplication())
   }
 
   fun onAppResumed() {

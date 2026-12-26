@@ -1007,6 +1007,13 @@ private fun InstagramWebViewHost(
               return false
             }
 
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+              if (request?.isForMainFrame == true) {
+                val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.description?.toString().orEmpty() else "Erreur réseau IG"
+                AutomationCoordinator.onIgPageError(desc, request.url?.toString().orEmpty())
+              }
+            }
+
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
               handler?.cancel()
               AutomationCoordinator.onBrowserSslError(error?.url.orEmpty())

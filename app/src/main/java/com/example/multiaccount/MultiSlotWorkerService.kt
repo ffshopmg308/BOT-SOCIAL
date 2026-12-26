@@ -1,0 +1,393 @@
+package com.example.multiaccount
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Presentation
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.view.Surface
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.automation.BrowserTaskEngine
+import com.example.automation.CrashLogStore
+import com.example.automation.DataSaverInterceptor
+import com.example.automation.InstagramWebEngine
+import com.example.automation.PrTurboWebBridge
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
+
+/**
+ * Isolated background worker hosting a dedicated PR.SOCIAL + Instagram WebView pair
+ * inside an offscreen VirtualDisplay + Presentation (`390x844`) so React DOM layout
+ * and `getBoundingClientRect()` run reliably in Full Background.
+ */
+open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) : Service(), SlotWebExecutor {
+
+  private var slotIndex: Int = defaultSlotIndex
+  private val handler = Handler(Looper.getMainLooper())
+  private val errHandler = CoroutineExceptionHandler { _, t ->
+    CrashLogStore.recordThrowable("SLOT_N$slotIndex", t)
+  }
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errHandler)
+
+  private var wakeLock: PowerManager.WakeLock? = null
+  private var surfaceTexture: SurfaceTexture? = null
+  private var virtualSurface: Surface? = null
+  private var virtualDisplay: VirtualDisplay? = null
+  private var presentation: Presentation? = null
+  private var offscreenRoot: FrameLayout? = null
+  private var prWebView: WebView? = null
+  private var igWebView: WebView? = null
+  private var engine: SlotAutomationEngine? = null
+  private var notifJob: Job? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    slotIndex = defaultSlotIndex.coerceIn(1, MultiAccountHubState.MAX_SLOTS)
+    ensureChannel()
+    startForegroundCompat(buildNotification("Initialisation N$slotIndex…"))
+    acquireWakeLock()
+    setupOffscreenContainerAndWebViews()
+    engine = SlotAutomationEngine(slotIndex, applicationContext, serviceScope, this)
+    notifJob = serviceScope.launch {
+      while (isActive) {
+        delay(2_500L)
+        val e = engine ?: continue
+        val txt = "AB ${e.currentFollows()} • LK ${e.currentLikes()} • ${e.currentTelemetry()}"
+        updateNotification(txt)
+      }
+    }
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val action = intent?.action ?: ACTION_START
+    val e = engine ?: return START_NOT_STICKY
+    when (action) {
+      ACTION_START -> e.start()
+      ACTION_PAUSE_RESUME -> e.togglePauseResume()
+      ACTION_PAUSE_ONLY -> e.pause()
+      ACTION_RESUME_ONLY -> e.resume()
+      ACTION_INSPECT_MY_TASKS -> e.requestMyTasksInspection()
+      ACTION_CLEAR_SESSION -> {
+        e.clearSession()
+        stopSelf()
+        return START_NOT_STICKY
+      }
+      ACTION_STOP -> {
+        e.stop("Arrêt demandé")
+        stopSelf()
+        return START_NOT_STICKY
+      }
+    }
+    return START_STICKY
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onDestroy() {
+    notifJob?.cancel()
+    runCatching { presentation?.dismiss() }
+    presentation = null
+    runCatching { virtualDisplay?.release() }
+    virtualDisplay = null
+    runCatching { virtualSurface?.release() }
+    virtualSurface = null
+    runCatching { surfaceTexture?.release() }
+    surfaceTexture = null
+    destroyWebView(prWebView)
+    destroyWebView(igWebView)
+    prWebView = null
+    igWebView = null
+    releaseWakeLock()
+    serviceScope.cancel()
+    super.onDestroy()
+  }
+
+  override fun loadPrUrl(url: String) {
+    handler.post { prWebView?.loadUrl(url) }
+  }
+
+  override fun loadIgUrl(url: String) {
+    handler.post { igWebView?.loadUrl(url) }
+  }
+
+  override fun reloadPr() {
+    handler.post { prWebView?.reload() }
+  }
+
+  override fun evaluatePrJs(script: String) {
+    handler.post { prWebView?.evaluateJavascript(script, null) }
+  }
+
+  override fun evaluateIgJs(script: String) {
+    handler.post { igWebView?.evaluateJavascript(script, null) }
+  }
+
+  override fun clearSlotCookies() {
+    handler.post {
+      runCatching {
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies { cm.flush() }
+        prWebView?.clearCache(true)
+        prWebView?.clearHistory()
+        igWebView?.clearCache(true)
+        igWebView?.clearHistory()
+      }
+    }
+  }
+
+  @SuppressLint("SetJavaScriptEnabled")
+  private fun setupOffscreenContainerAndWebViews() {
+    val widthPx = 390
+    val heightPx = 844
+    val root = FrameLayout(this).apply {
+      layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+    }
+    offscreenRoot = root
+
+    val createdPresentation = runCatching {
+      val tex = SurfaceTexture(0).apply { setDefaultBufferSize(widthPx, heightPx) }
+      val surf = Surface(tex)
+      val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+      val vd = dm.createVirtualDisplay(
+        "prturbo_slot_n$slotIndex",
+        widthPx,
+        heightPx,
+        160,
+        surf,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+      )
+      surfaceTexture = tex
+      virtualSurface = surf
+      virtualDisplay = vd
+      Presentation(applicationContext, vd.display).apply {
+        setContentView(root)
+        show()
+      }
+    }.getOrNull()
+
+    if (createdPresentation != null) {
+      presentation = createdPresentation
+    } else {
+      // Fallback: synthetic measure/layout if VirtualDisplay cannot be allocated
+      val wSpec = android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY)
+      val hSpec = android.view.View.MeasureSpec.makeMeasureSpec(heightPx, android.view.View.MeasureSpec.EXACTLY)
+      root.measure(wSpec, hSpec)
+      root.layout(0, 0, widthPx, heightPx)
+    }
+
+    val bridge = PrTurboWebBridge(
+      onDomEventCallback = { json -> handler.post { engine?.onPrDomEventJson(json) } },
+      onInstagramUrlCallback = { url, label -> handler.post { engine?.onInstantIgUrlFromJs(url, label) } },
+      onInstagramDomEventCallback = { json -> handler.post { engine?.onIgDomEventJson(json) } },
+      onJsErrorCallback = { _, _ -> },
+    )
+
+    val taskWv = createConfiguredWebView(bridge, isInstagram = false)
+    val igWv = createConfiguredWebView(bridge, isInstagram = true)
+    root.addView(igWv, FrameLayout.LayoutParams(widthPx, heightPx))
+    root.addView(taskWv, FrameLayout.LayoutParams(widthPx, heightPx))
+    prWebView = taskWv
+    igWebView = igWv
+  }
+
+  @SuppressLint("SetJavaScriptEnabled")
+  private fun createConfiguredWebView(bridge: PrTurboWebBridge, isInstagram: Boolean): WebView {
+    return WebView(this).apply {
+      val cm = CookieManager.getInstance()
+      cm.setAcceptCookie(true)
+      cm.setAcceptThirdPartyCookies(this, true)
+      settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        databaseEnabled = true
+        userAgentString = BrowserTaskEngine.cleanChromeUserAgent(userAgentString)
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        mediaPlaybackRequiresUserGesture = true
+        if (isInstagram) {
+          loadsImagesAutomatically = !(engine?.dataSaverEnabled ?: true)
+        }
+      }
+      addJavascriptInterface(bridge, "PrTurboBridge")
+      webChromeClient = WebChromeClient()
+      webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+          val u = request?.url?.toString().orEmpty()
+          if (isInstagram) {
+            return !BrowserTaskEngine.isInstagramUrl(u)
+          }
+          if (BrowserTaskEngine.isAllowedBrowserHost(u)) return false
+          return engine?.onExternalUrl(u) ?: true
+        }
+
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+          val reqUrl = request?.url?.toString()
+          val saver = engine?.dataSaverEnabled ?: true
+          val blocked = if (isInstagram) {
+            DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, saver)
+          } else {
+            DataSaverInterceptor.shouldBlockTaskSiteRequest(reqUrl, saver)
+          }
+          return if (blocked) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
+        }
+
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+          val u = url.orEmpty()
+          if (isInstagram) engine?.onIgPageStarted(u) else engine?.onPrPageStarted(u)
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+          val u = url.orEmpty()
+          if (isInstagram) {
+            view?.evaluateJavascript(DataSaverInterceptor.buildInstagramMediaKillerScript(engine?.dataSaverEnabled ?: true), null)
+            engine?.onIgPageFinished(u)
+          } else {
+            view?.evaluateJavascript(BrowserTaskEngine.buildInstantPopupHookScript(), null)
+            engine?.onPrPageFinished(u)
+          }
+        }
+
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+          if (request?.isForMainFrame == true) {
+            val desc = error?.description?.toString().orEmpty()
+            val u = request.url?.toString().orEmpty()
+            if (isInstagram) engine?.onIgPageError(desc, u) else engine?.onPrPageError(desc, u)
+          }
+        }
+
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+          if (isInstagram) igWebView?.reload() else prWebView?.reload()
+          return true
+        }
+      }
+    }
+  }
+
+  private fun destroyWebView(wv: WebView?) {
+    runCatching {
+      wv?.stopLoading()
+      (wv?.parent as? ViewGroup)?.removeView(wv)
+      wv?.destroy()
+    }
+  }
+
+  private fun acquireWakeLock() {
+    runCatching {
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PRTurbo:SlotN$slotIndex").apply {
+        setReferenceCounted(false)
+        acquire(60L * 60L * 1000L)
+      }
+    }
+  }
+
+  private fun releaseWakeLock() {
+    runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+    wakeLock = null
+  }
+
+  private fun ensureChannel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val nm = getSystemService(NotificationManager::class.java) ?: return
+      if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+        val ch = NotificationChannel(CHANNEL_ID, "PR-Turbo Multi-Compte", NotificationManager.IMPORTANCE_LOW).apply {
+          setShowBadge(false)
+          enableVibration(false)
+          setSound(null, null)
+        }
+        runCatching { nm.createNotificationChannel(ch) }
+      }
+    }
+  }
+
+  private fun startForegroundCompat(notification: Notification) {
+    runCatching {
+      val notifId = BASE_NOTIF_ID + slotIndex
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      } else {
+        startForeground(notifId, notification)
+      }
+    }
+  }
+
+  private fun updateNotification(body: String) {
+    runCatching {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      nm.notify(BASE_NOTIF_ID + slotIndex, buildNotification(body))
+    }
+  }
+
+  private fun buildNotification(body: String): Notification {
+    val openIntent = Intent(this, MainActivity::class.java).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    } else {
+      PendingIntent.FLAG_UPDATE_CURRENT
+    }
+    val pi = PendingIntent.getActivity(this, 4100 + slotIndex, openIntent, flags)
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setContentTitle("PR-Turbo • Navigateur $slotIndex (Isolé)")
+      .setContentText(body)
+      .setContentIntent(pi)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setSilent(true)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .build()
+  }
+
+  companion object {
+    private const val CHANNEL_ID = "prturbo_multi_slot_channel"
+    private const val BASE_NOTIF_ID = 7200
+    const val EXTRA_SLOT_INDEX = "slot_index"
+    const val ACTION_START = "com.example.multiaccount.ACTION_SLOT_START"
+    const val ACTION_PAUSE_RESUME = "com.example.multiaccount.ACTION_SLOT_PAUSE_RESUME"
+    const val ACTION_PAUSE_ONLY = "com.example.multiaccount.ACTION_SLOT_PAUSE_ONLY"
+    const val ACTION_RESUME_ONLY = "com.example.multiaccount.ACTION_SLOT_RESUME_ONLY"
+    const val ACTION_STOP = "com.example.multiaccount.ACTION_SLOT_STOP"
+    const val ACTION_INSPECT_MY_TASKS = "com.example.multiaccount.ACTION_SLOT_INSPECT_MY_TASKS"
+    const val ACTION_CLEAR_SESSION = "com.example.multiaccount.ACTION_SLOT_CLEAR_SESSION"
+  }
+}
+
+class SlotWorkerServiceN1 : BaseSlotWorkerService(defaultSlotIndex = 1)
+class SlotWorkerServiceN2 : BaseSlotWorkerService(defaultSlotIndex = 2)
+class SlotWorkerServiceN3 : BaseSlotWorkerService(defaultSlotIndex = 3)
+class SlotWorkerServiceN4 : BaseSlotWorkerService(defaultSlotIndex = 4)

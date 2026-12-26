@@ -78,5 +78,80 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Maintient actif le pont navigateur PR-Turbo, la fenêtre flottante et le service d'accessibilité vers Instagram Lite" />
         </service>
+
+        <provider
+            android:name=".multiaccount.SlotStateProvider"
+            android:authorities="${applicationId}.multiaccount.state"
+            android:exported="false" />
+
+        <activity
+            android:name=".multiaccount.SlotConnectActivityN1"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:process=":slot_n1"
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".multiaccount.SlotConnectActivityN2"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:process=":slot_n2"
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".multiaccount.SlotConnectActivityN3"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:process=":slot_n3"
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".multiaccount.SlotConnectActivityN4"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:process=":slot_n4"
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".multiaccount.SlotWorkerServiceN1"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":slot_n1"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Exécute de manière isolée le navigateur multi-compte N1 en arrière-plan" />
+        </service>
+        <service
+            android:name=".multiaccount.SlotWorkerServiceN2"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":slot_n2"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Exécute de manière isolée le navigateur multi-compte N2 en arrière-plan" />
+        </service>
+        <service
+            android:name=".multiaccount.SlotWorkerServiceN3"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":slot_n3"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Exécute de manière isolée le navigateur multi-compte N3 en arrière-plan" />
+        </service>
+        <service
+            android:name=".multiaccount.SlotWorkerServiceN4"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":slot_n4"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Exécute de manière isolée le navigateur multi-compte N4 en arrière-plan" />
+        </service>
     </application>
 </manifest>

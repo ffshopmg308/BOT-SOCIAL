@@ -17,19 +17,19 @@ android {
     (project.findProperty("BETA_SUFFIX") as? String ?: System.getenv("BETA_SUFFIX"))
       ?.trim()
       ?.replace("\"", "")
-      ?: "beta01"
+      ?: ""
 
   val appVersionName =
     (project.findProperty("APP_VERSION_NAME") as? String ?: System.getenv("APP_VERSION_NAME"))
       ?.trim()
       ?.takeIf { it.isNotEmpty() }
-      ?: "0.0.1"
+      ?: "1.0.5"
 
   val appVersionCode =
     (project.findProperty("APP_VERSION_CODE") as? String ?: System.getenv("APP_VERSION_CODE"))
       ?.trim()
       ?.toIntOrNull()
-      ?: 1
+      ?: 105
 
   val betaDisclaimerEnabled =
     (project.findProperty("BETA_DISCLAIMER_ENABLED") as? String

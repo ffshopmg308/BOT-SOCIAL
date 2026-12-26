@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,10 +28,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,11 +48,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.AutomationState
 import com.example.licensing.LicenseState
+import com.example.support.AiDeviceConfigPlan
+import com.example.support.DeviceConfigAdvisor
+import com.example.support.DeviceSpecsTelemetry
 import com.example.support.SafePrTurboDiagnosticContext
 import com.example.support.SupportMessage
 import com.example.support.SupportUiState
@@ -64,6 +74,7 @@ import com.example.ui.theme.LocalPrTurboTheme
 import com.example.ui.theme.PrTurboThemes
 
 private val QUICK_PROMPTS = listOf(
+  "Comment configurer Espace Multi-Compte N1-N4 ?",
   "Pourquoi PR Social dit « Un peu trop vite » ?",
   "Comment régler le mode manuel ms (0 ms → +∞) ?",
   "Comment activer Éco Data et la détection couleur ?",
@@ -80,6 +91,7 @@ fun SupportScreen(
   onBack: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val palette = LocalPrTurboTheme.current
   val customization = LocalPrTurboCustomization.current
   val messages by supportViewModel.messages.collectAsStateWithLifecycle()
@@ -88,6 +100,12 @@ fun SupportScreen(
   val listState = rememberLazyListState()
 
   val isBusy = uiState is SupportUiState.Loading || uiState is SupportUiState.Streaming
+  val deviceTelemetry = remember(
+    automationState.isBatteryOptimizationIgnored,
+    automationState.isOverlayPermissionGranted,
+  ) {
+    DeviceSpecsTelemetry.collect(context, automationState)
+  }
 
   val diagnosticContext = SafePrTurboDiagnosticContext(
     activeSiteLabel = automationState.activeSite.label,
@@ -114,6 +132,7 @@ fun SupportScreen(
     maintenanceActive = licenseState.maintenanceActive,
     themeName = PrTurboThemes.byId(customization.themeId).name,
     displayStyleLabel = customization.displayStyle.label,
+    deviceSummary = deviceTelemetry.toShortSummary(),
   )
 
   LaunchedEffect(messages.size, (uiState as? SupportUiState.Streaming)?.partialText?.length) {
@@ -197,12 +216,67 @@ fun SupportScreen(
       }
     }
 
+    // One-tap AI Device Analyzer card
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = palette.primarySoft,
+      border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.65f)),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 6.dp)
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(enabled = !isBusy) {
+          supportViewModel.analyzeAndOptimizeForDevice(diagnosticContext, deviceTelemetry)
+        }
+        .testTag("support_analyze_device_button"),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(palette.primary.copy(alpha = 0.16f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(Icons.Rounded.Bolt, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Analyser mon téléphone & configurer l'app (IA)",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = palette.textPrimary,
+          )
+          Text(
+            text = deviceTelemetry.toShortSummary(),
+            fontSize = 10.sp,
+            color = palette.textSecondary,
+            maxLines = 2,
+          )
+        }
+        Surface(shape = RoundedCornerShape(99.dp), color = palette.primary) {
+          Text(
+            text = if (isBusy) "…" else "Optimiser",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.onPrimary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+    }
+
     // Quick suggestion chips
     Row(
       modifier = Modifier
         .fillMaxWidth()
         .horizontalScroll(rememberScrollState())
-        .padding(horizontal = 12.dp, vertical = 8.dp),
+        .padding(horizontal = 12.dp, vertical = 4.dp),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       QUICK_PROMPTS.forEachIndexed { idx, prompt ->
@@ -270,7 +344,18 @@ fun SupportScreen(
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       items(messages, key = { it.id }) { msg ->
-        SupportBubble(msg)
+        SupportBubble(
+          msg = msg,
+          onApplyPlan = { plan ->
+            DeviceConfigAdvisor.applyPlanToCoordinator(plan)
+            supportViewModel.markPlanApplied(msg.id)
+            Toast.makeText(
+              context,
+              "Configuration IA appliquée (${plan.speedPercent}% • ${plan.recommendedMaxSlots} nav. max)",
+              Toast.LENGTH_SHORT,
+            ).show()
+          },
+        )
       }
       when (val s = uiState) {
         is SupportUiState.Loading -> item(key = "loading_bubble") {
@@ -370,7 +455,10 @@ fun SupportScreen(
 }
 
 @Composable
-private fun SupportBubble(msg: SupportMessage) {
+private fun SupportBubble(
+  msg: SupportMessage,
+  onApplyPlan: (AiDeviceConfigPlan) -> Unit = {},
+) {
   val palette = LocalPrTurboTheme.current
   Row(
     modifier = Modifier.fillMaxWidth(),
@@ -385,11 +473,11 @@ private fun SupportBubble(msg: SupportMessage) {
       ),
       color = if (msg.isUser) palette.primary else palette.surface,
       border = if (msg.isUser) null else BorderStroke(1.dp, palette.border),
-      modifier = Modifier.widthIn(max = 310.dp),
+      modifier = Modifier.widthIn(max = 315.dp),
     ) {
       Column(
         modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Text(
           text = msg.text,
@@ -397,6 +485,38 @@ private fun SupportBubble(msg: SupportMessage) {
           lineHeight = 19.sp,
           color = if (msg.isUser) palette.onPrimary else palette.textPrimary,
         )
+        val plan = msg.recommendedPlan
+        if (!msg.isUser && plan != null) {
+          Button(
+            onClick = { onApplyPlan(plan) },
+            enabled = !plan.applied,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (plan.applied) palette.secondarySoft else palette.primary,
+              contentColor = if (plan.applied) palette.secondary else palette.onPrimary,
+              disabledContainerColor = palette.secondarySoft,
+              disabledContentColor = palette.secondary,
+            ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .minimumInteractiveComponentSize()
+              .testTag("support_apply_plan_button_${msg.id}"),
+          ) {
+            Icon(
+              imageVector = if (plan.applied) Icons.Rounded.CheckCircle else Icons.Rounded.Bolt,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = if (plan.applied) "Configuration appliquée ✓" else "Appliquer cette config sur PR-Turbo",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
+        }
         if (!msg.isUser && msg.modelTag.isNotBlank()) {
           Text(
             text = msg.modelTag,

@@ -31,11 +31,30 @@
 -keep class com.example.automation.AutomationState { *; }
 -keep class com.example.automation.ScreenDecision** { *; }
 
-# Keep Firebase initialization, App Check, and component registrars intact under R8
+# Keep Firebase initialization, App Check, reCAPTCHA Enterprise, Firebase AI, and component registrars intact under R8
+-keep class com.example.BuildConfig { *; }
 -keep class com.google.firebase.provider.FirebaseInitProvider { *; }
 -keep class com.google.firebase.FirebaseApp { *; }
 -keep class com.google.firebase.FirebaseOptions { *; }
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.appcheck.recaptcha.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-keepnames class com.google.android.recaptcha.**
+-dontwarn com.google.android.recaptcha.**
+-keep class com.google.android.gms.tasks.** { *; }
+-keep class com.google.android.play.** { *; }
+-dontwarn com.google.android.play.**
+-keep class com.example.support.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class kotlinx.serialization.** { *; }
+-keep,includedescriptorclasses class com.google.firebase.ai.**$$serializer { *; }
+-keepclassmembers class * {
+    @kotlinx.serialization.Serializable <fields>;
+}
+-keep class io.ktor.** { *; }
+-dontwarn io.ktor.**
+-dontwarn kotlinx.serialization.**
 -keep class com.google.firebase.components.** { *; }
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -keep class com.google.mlkit.** { *; }

@@ -36,7 +36,7 @@ object CrashLogStore {
   private var cachedDeviceSummary: String = "Android ?"
 
   @Volatile
-  private var cachedAppVersion: String = "0.0.1"
+  private var cachedAppVersion: String = "1.0.5"
 
   @Volatile
   private var contextProvider: (() -> Triple<String, String, String>)? = null
