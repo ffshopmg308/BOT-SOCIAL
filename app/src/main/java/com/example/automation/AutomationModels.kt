@@ -105,6 +105,8 @@ data class AutomationState(
   val lastTaskLatencyMs: Long = 0L,
   val liveBalanceUsd: Double = -1.0,
   val verifiedRewardsUsd: Double = 0.0,
+  val debugLoggingEnabled: Boolean = true,
+  val igHostDebugStatus: String = "Initialisation…",
   val hudTelemetry: String = "Connecte-toi sur PR Social et Instagram puis Play",
   val crashReports: List<CrashReport> = emptyList(),
   val logs: List<AutomationLogEntry> = emptyList(),

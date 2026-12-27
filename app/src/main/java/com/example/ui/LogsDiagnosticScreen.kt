@@ -34,6 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -80,6 +82,7 @@ import com.example.ui.theme.PrTextSecondary
 private enum class LogsTab { JOURNAL, CRASHES }
 private enum class LogFilter(val label: String) {
   ALL("Tout"),
+  DEBUG("Debug"),
   CRASH("Crash"),
   ERROR("Erreur"),
   WARNING("Alerte"),
@@ -92,6 +95,7 @@ private enum class LogFilter(val label: String) {
 @Composable
 fun LogsDiagnosticScreen(
   state: AutomationState,
+  onToggleDebugLogging: (Boolean) -> Unit,
   onCopyFullReport: () -> Unit,
   onShareFullReport: () -> Unit,
   onCopyCrash: (CrashReport) -> Unit,
@@ -107,6 +111,7 @@ fun LogsDiagnosticScreen(
   val filteredLogs = remember(state.logs, filter) {
     when (filter) {
       LogFilter.ALL -> state.logs
+      LogFilter.DEBUG -> state.logs.filter { it.level == LogLevel.DEBUG || it.category == LogCategory.DEBUG }
       LogFilter.CRASH -> state.logs.filter { it.level == LogLevel.CRASH || it.category == LogCategory.CRASH }
       LogFilter.ERROR -> state.logs.filter { it.level == LogLevel.ERROR || it.level == LogLevel.CRASH }
       LogFilter.WARNING -> state.logs.filter { it.level == LogLevel.WARNING }
@@ -182,6 +187,47 @@ fun LogsDiagnosticScreen(
     Spacer(Modifier.height(10.dp))
 
     if (tab == LogsTab.JOURNAL) {
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = PrSurface,
+        border = BorderStroke(1.dp, if (state.debugLoggingEnabled) Color(0xFF7C3AED).copy(alpha = 0.45f) else PrBorder),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = "Mode Debug détaillé (IG / WebView / DOM)",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = PrTextPrimary,
+            )
+            Text(
+              text = "Hôte IG : ${state.igHostDebugStatus}",
+              fontSize = 10.sp,
+              fontFamily = FontFamily.Monospace,
+              color = PrTextSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Switch(
+            checked = state.debugLoggingEnabled,
+            onCheckedChange = onToggleDebugLogging,
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = Color(0xFF7C3AED),
+            ),
+            modifier = Modifier.testTag("debug_logging_switch"),
+          )
+        }
+      }
+
+      Spacer(Modifier.height(8.dp))
+
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -298,6 +344,7 @@ private fun LogEntryCard(entry: AutomationLogEntry) {
     LogLevel.SUCCESS -> PrEmerald to PrEmeraldSoft
     LogLevel.WARNING -> PrAmber to PrAmberSoft
     LogLevel.ERROR, LogLevel.CRASH -> PrRed to PrRedSoft
+    LogLevel.DEBUG -> Color(0xFF6D28D9) to Color(0xFFF3E8FF)
     LogLevel.INFO -> PrCyanDark to PrCyanSoft
   }
 
@@ -342,7 +389,7 @@ private fun LogEntryCard(entry: AutomationLogEntry) {
           fontSize = 10.sp,
           fontFamily = FontFamily.Monospace,
           color = PrTextSecondary,
-          maxLines = 2,
+          maxLines = if (entry.level == LogLevel.DEBUG) 3 else 2,
           overflow = TextOverflow.Ellipsis,
         )
       }

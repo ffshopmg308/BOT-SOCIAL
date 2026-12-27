@@ -68,6 +68,10 @@ class SlotAutomationEngine(
   @Volatile private var igUrl = InstagramWebEngine.INSTAGRAM_HOME_URL
   private var isPrLoading = false
   private var isIgLoading = false
+  private var igProgress = 0
+  private var igPageStartedSeen = false
+  private var igNudged = false
+  @Volatile private var igRecoveryBypassDataSaver = false
   private var phaseLabel = "Session isolée"
   private var telemetry = "Prêt en arrière-plan"
   private var alertMessage: String? = null
@@ -144,6 +148,7 @@ class SlotAutomationEngine(
   fun currentTelemetry(): String = telemetry
   fun isRunningActive(): Boolean = isRunning
   fun currentIgUrl(): String = igUrl
+  fun shouldBypassDataSaverForRecovery(): Boolean = igRecoveryBypassDataSaver
 
   fun start() {
     refreshConfigFromMain()
@@ -292,11 +297,17 @@ class SlotAutomationEngine(
   fun onIgPageStarted(url: String) {
     igUrl = url
     isIgLoading = true
+    igPageStartedSeen = true
+  }
+
+  fun onIgProgressChanged(progress: Int) {
+    igProgress = progress.coerceIn(0, 100)
   }
 
   fun onIgPageFinished(url: String) {
     igUrl = url
     isIgLoading = false
+    igProgress = 100
     if (isRunning && !isPaused && pendingIgUrl.isNotBlank()) {
       emitIgScan()
     }
@@ -311,11 +322,7 @@ class SlotAutomationEngine(
   fun onExternalUrl(rawUrl: String): Boolean {
     if (BrowserTaskEngine.isAllowedBrowserHost(rawUrl)) return false
     if (BrowserTaskEngine.isInstagramUrl(rawUrl)) {
-      val resolved = if (rawUrl.lowercase().startsWith("intent://")) {
-        BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: rawUrl
-      } else {
-        rawUrl
-      }
+      val resolved = BrowserTaskEngine.resolveInstagramDeepLink(rawUrl) ?: rawUrl
       val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, "")
       if (isRunning && !isPaused) {
         launchInstagramTask(resolved, action, extractHandleFromUrl(resolved))
@@ -328,11 +335,7 @@ class SlotAutomationEngine(
   fun onInstantIgUrlFromJs(rawUrl: String, label: String) {
     if (!isRunning || isPaused || isInspectingMyTasks) return
     if (phase == AutomationPhase.VERIFYING_TASK || phase == AutomationPhase.NEXT_TASK || shouldCancelModal) return
-    val resolved = if (rawUrl.lowercase().startsWith("intent://")) {
-      BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: return
-    } else {
-      rawUrl
-    }
+    val resolved = BrowserTaskEngine.resolveInstagramDeepLink(rawUrl) ?: return
     if (!BrowserTaskEngine.isInstagramUrl(resolved)) return
     val h = extractHandleFromUrl(resolved)
     if (isRecentlySkipped(resolved, h)) return
@@ -645,13 +648,15 @@ class SlotAutomationEngine(
 
       val eventUrl = obj.optString("url", "")
       if (event in setOf("ig_already_done", "ig_clicked", "ig_still_not_followed")) {
-        if (isIgLoading) return@runCatching
+        val elapsedMs = System.currentTimeMillis() - pendingStartedAtMs
+        val normEvent = normalizeUrlKey(eventUrl)
+        val normTask = normalizeUrlKey(pendingIgUrl)
+        val eventMatchesTarget = normEvent.isNotBlank() && normEvent == normTask
+        if (isIgLoading && igProgress < 45 && elapsedMs < 1_500L && !eventMatchesTarget) return@runCatching
         val lower = eventUrl.lowercase().trimEnd('/')
         if (lower == "https://www.instagram.com" || lower == "https://instagram.com" || lower.contains("/explore/")) {
           return@runCatching
         }
-        val normEvent = normalizeUrlKey(eventUrl)
-        val normTask = normalizeUrlKey(pendingIgUrl)
         val normLast = normalizeUrlKey(lastCompletedIgUrl)
         if (normEvent.isNotBlank() && normLast.isNotBlank() && normEvent == normLast && normTask != normLast) {
           return@runCatching
@@ -750,12 +755,13 @@ class SlotAutomationEngine(
 
   private fun launchInstagramTask(url: String, action: IgActionType, handle: String) {
     if (!isRunning || isPaused) return
+    val targetUrl = BrowserTaskEngine.normalizeInstagramTargetUrl(url)
     val now = System.currentTimeMillis()
-    pendingIgUrl = url
+    pendingIgUrl = targetUrl
     pendingAction = action
     pendingHandle = handle
     pendingStartedAtMs = now
-    lastTaskIgUrl = url
+    lastTaskIgUrl = targetUrl
     igClickedForTask = false
     igHadAttemptForTask = false
     igClickedAtMs = 0L
@@ -765,6 +771,10 @@ class SlotAutomationEngine(
     igStillBlueChecks = 0
     igConfirmedDone = false
     igRecoveryReloadCount = 0
+    igProgress = 5
+    igPageStartedSeen = false
+    igNudged = false
+    igRecoveryBypassDataSaver = false
     isIgLoading = true
     igLinkClickPendingHandle = ""
     igLinkFallbackTicks = 0
@@ -773,7 +783,7 @@ class SlotAutomationEngine(
     phase = AutomationPhase.OPENING_IG_WEB
     phaseLabel = "Action IG (${action.label})"
     telemetry = "${action.label} ${handle.ifBlank { "IG" }}…"
-    web.loadIgUrl(url)
+    web.loadIgUrl(targetUrl)
     startIgLoop(now)
     scheduleIgTimeout(now)
     pushState(force = true)
@@ -855,6 +865,10 @@ class SlotAutomationEngine(
       if (pendingStartedAtMs == taskStartedAtMs && pendingIgUrl.isNotBlank() && !igConfirmedDone) {
         if (igRecoveryReloadCount == 0) {
           igRecoveryReloadCount = 1
+          igRecoveryBypassDataSaver = true
+          igPageStartedSeen = false
+          igNudged = true
+          igProgress = 5
           igClickedForTask = false
           igAlreadyDoneCount = 0
           igAlreadyDoneFirstMs = 0L
@@ -893,8 +907,15 @@ class SlotAutomationEngine(
         delay(PrTurboSpeedEngine.applyJitter(initialWait, timings.jitterPercent))
       }
       while (isActive && isRunning && !isPaused && pendingStartedAtMs == taskStartedAtMs && pendingIgUrl.isNotBlank()) {
-        if (!isIgLoading) {
-          emitIgScan()
+        val elapsedMs = System.currentTimeMillis() - taskStartedAtMs
+        if (elapsedMs >= 4_500L && !igNudged && (!igPageStartedSeen || igProgress <= 20)) {
+          igNudged = true
+          isIgLoading = true
+          igProgress = 5
+          web.loadIgUrl(pendingIgUrl)
+        }
+        if (!isIgLoading || igProgress >= 45 || elapsedMs >= 1_500L) {
+          emitIgScan(forceAllowDuringLoad = true)
         }
         val rawPoll = if (igClickedForTask) timings.igVerifyDelayMs else timings.igPollIntervalMs
         val minSafe = if (useCustomTimingsMs) 16L else if (igClickedForTask) 280L else 160L
@@ -981,8 +1002,8 @@ class SlotAutomationEngine(
     }
   }
 
-  private fun emitIgScan() {
-    if (!isRunning || isPaused || pendingIgUrl.isBlank() || isIgLoading) return
+  private fun emitIgScan(forceAllowDuringLoad: Boolean = false) {
+    if (!isRunning || isPaused || pendingIgUrl.isBlank() || (isIgLoading && !forceAllowDuringLoad)) return
     val stepCooldown = if (useCustomTimingsMs) {
       (timings.domClickDelayMs * 2L).coerceAtLeast(0L)
     } else {
@@ -1186,6 +1207,10 @@ class SlotAutomationEngine(
     igStillBlueChecks = 0
     igConfirmedDone = false
     igRecoveryReloadCount = 0
+    igProgress = 0
+    igPageStartedSeen = false
+    igNudged = false
+    igRecoveryBypassDataSaver = false
     igLinkClickPendingHandle = ""
     igLinkFallbackTicks = 0
     shouldCancelModal = false

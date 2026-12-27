@@ -296,6 +296,7 @@ fun TaskPilotDashboard(
             )
             MoreSubScreen.LOGS -> LogsDiagnosticScreen(
               state = state,
+              onToggleDebugLogging = viewModel::setDebugLoggingEnabled,
               onCopyFullReport = {
                 val ok = viewModel.copyTextToClipboard("Diagnostic PR-Turbo", viewModel.buildFullReport())
                 Toast.makeText(context, if (ok) "Journal complet copié ✓" else "Échec copie", Toast.LENGTH_SHORT).show()

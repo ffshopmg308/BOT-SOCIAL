@@ -111,5 +111,31 @@ class DataSaverInterceptorTest {
         pageUrl = "https://www.instagram.com/some_creator/",
       ),
     )
+
+    // Recovery reload bypasses image/font blocks while keeping heavy video/trackers blocked!
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://scontent-cdg4-2.cdninstagram.com/v/t51.2885-15/photo.jpg",
+        dataSaverEnabled = true,
+        pageUrl = "https://www.instagram.com/some_creator/",
+        bypassMediaForRecovery = true,
+      ),
+    )
+    assertFalse(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://static.cdninstagram.com/rsrc.php/font.woff2",
+        dataSaverEnabled = true,
+        pageUrl = "https://www.instagram.com/some_creator/",
+        bypassMediaForRecovery = true,
+      ),
+    )
+    assertTrue(
+      DataSaverInterceptor.shouldBlockInstagramRequest(
+        "https://scontent-cdg4-1.cdninstagram.com/v/t50.2886-16/reel.mp4",
+        dataSaverEnabled = true,
+        pageUrl = "https://www.instagram.com/some_creator/",
+        bypassMediaForRecovery = true,
+      ),
+    )
   }
 }

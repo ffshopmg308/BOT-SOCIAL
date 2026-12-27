@@ -122,6 +122,7 @@ object DataSaverInterceptor {
     rawUrl: String?,
     dataSaverEnabled: Boolean,
     pageUrl: String = "",
+    bypassMediaForRecovery: Boolean = false,
   ): Boolean {
     if (rawUrl.isNullOrBlank()) return false
     val lower = rawUrl.trim().lowercase()
@@ -153,7 +154,7 @@ object DataSaverInterceptor {
       return true
     }
 
-    if (!dataSaverEnabled) return false
+    if (!dataSaverEnabled || bypassMediaForRecovery) return false
 
     // Data Saver ON: block webfonts
     if (FONT_EXTENSIONS.any { pathNoQuery.endsWith(it) }) return true

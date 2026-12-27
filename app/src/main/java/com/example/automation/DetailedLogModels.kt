@@ -6,6 +6,7 @@ enum class LogLevel(val label: String) {
   WARNING("Alerte"),
   ERROR("Erreur"),
   CRASH("Crash"),
+  DEBUG("Debug"),
 }
 
 enum class LogCategory(val shortLabel: String) {
@@ -16,6 +17,7 @@ enum class LogCategory(val shortLabel: String) {
   SPEED("Vitesse"),
   ANTI_BOT("Anti-bot"),
   CRASH("Crash"),
+  DEBUG("Debug"),
 }
 
 data class AutomationLogEntry(

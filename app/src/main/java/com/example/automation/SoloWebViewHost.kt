@@ -150,6 +150,7 @@ object SoloWebViewHost {
     if (!isAttachedToBackground) {
       attachWebViewsToForeground()
     }
+    reportIgHostStatus()
   }
 
   fun detachForeground(taskContainer: FrameLayout, igContainer: FrameLayout) {
@@ -185,6 +186,7 @@ object SoloWebViewHost {
         }
       }
     }
+    reportIgHostStatus()
   }
 
   fun attachBackground(root: FrameLayout, presentationWindow: Window?) {
@@ -207,6 +209,7 @@ object SoloWebViewHost {
     val st = AutomationCoordinator.state.value
     syncBackgroundZOrder(st.browserPane)
     applyResumeAndPriority(st)
+    reportIgHostStatus()
   }
 
   fun detachBackground() {
@@ -230,6 +233,19 @@ object SoloWebViewHost {
         }
       }
     }
+    reportIgHostStatus()
+  }
+
+  private fun reportIgHostStatus() {
+    val wv = igWebView
+    val mode = when {
+      isAttachedToBackground && bgWindow != null -> "BG Presentation"
+      isAttachedToBackground -> "BG Fallback Layout"
+      fgIgContainer != null -> "Foreground"
+      else -> "Détaché"
+    }
+    val dims = if (wv != null) "${wv.width}x${wv.height} vis=${wv.visibility == View.VISIBLE} att=${wv.isAttachedToWindow}" else "wv=null"
+    AutomationCoordinator.updateIgHostDebugStatus("$mode ($dims)")
   }
 
   fun retryTaskWebView() {
@@ -343,13 +359,19 @@ object SoloWebViewHost {
   }
 
   private fun handleBrowserCommand(cmd: BrowserCommand) {
-    val taskWv = if (cmd !is BrowserCommand.LoadInstagramUrl && cmd !is BrowserCommand.InjectInstagramScan) {
+    val taskWv = if (
+      cmd !is BrowserCommand.LoadInstagramUrl &&
+      cmd !is BrowserCommand.HardReloadInstagram &&
+      cmd !is BrowserCommand.InjectInstagramScan
+    ) {
       taskWebView ?: ensureTaskWebView()
     } else {
       taskWebView
     }
     val igWv = when (cmd) {
       is BrowserCommand.LoadInstagramUrl,
+      is BrowserCommand.HardReloadInstagram,
+      -> igWebView ?: ensureIgWebView(loadInitialUrl = false)
       is BrowserCommand.InjectInstagramScan,
       BrowserCommand.ReloadInstagram,
       BrowserCommand.GoBackInstagram,
@@ -368,8 +390,49 @@ object SoloWebViewHost {
         lastIgUrl = cmd.url
         igWv?.let { wv ->
           wv.visibility = View.VISIBLE
+          wv.onResume()
+          wv.resumeTimers()
           if (isAttachedToBackground) syncBackgroundZOrder(BrowserPane.INSTAGRAM)
+          reportIgHostStatus()
+          AutomationCoordinator.debugLog(
+            "LoadInstagramUrl exécuté",
+            details = "${cmd.url} | ${wv.width}x${wv.height} att=${wv.isAttachedToWindow} bg=$isAttachedToBackground",
+          )
           wv.loadUrl(cmd.url)
+        } ?: AutomationCoordinator.debugLog("LoadInstagramUrl : igWebView NULL", details = cmd.url)
+      }
+      is BrowserCommand.HardReloadInstagram -> {
+        lastIgUrl = cmd.url
+        val current = igWv
+        if (current == null || !current.isAttachedToWindow || current.width <= 0) {
+          AutomationCoordinator.debugLog(
+            "HardReload → Recréation igWebView",
+            details = "null=${current == null} att=${current?.isAttachedToWindow} w=${current?.width} | ${cmd.url}",
+          )
+          destroyIgWebView()
+          val rebuilt = ensureIgWebView(loadInitialUrl = false)
+          reattachToActiveHost()
+          rebuilt?.let { wv ->
+            wv.visibility = View.VISIBLE
+            wv.onResume()
+            wv.resumeTimers()
+            if (isAttachedToBackground) syncBackgroundZOrder(BrowserPane.INSTAGRAM)
+            reportIgHostStatus()
+            wv.loadUrl(cmd.url)
+          }
+        } else {
+          AutomationCoordinator.debugLog(
+            "HardReload → stop+clearCache+loadUrl",
+            details = "${cmd.url} | ${current.width}x${current.height} bg=$isAttachedToBackground",
+          )
+          current.visibility = View.VISIBLE
+          current.stopLoading()
+          current.clearCache(false)
+          current.onResume()
+          current.resumeTimers()
+          if (isAttachedToBackground) syncBackgroundZOrder(BrowserPane.INSTAGRAM)
+          reportIgHostStatus()
+          current.loadUrl(cmd.url)
         }
       }
       BrowserCommand.Reload -> taskWv?.reload()
@@ -588,7 +651,7 @@ object SoloWebViewHost {
   }
 
   @SuppressLint("SetJavaScriptEnabled")
-  private fun ensureIgWebView(): WebView? {
+  private fun ensureIgWebView(loadInitialUrl: Boolean = true): WebView? {
     igWebView?.let { return it }
     if (_uiState.value.igRendererFailed) return null
     val app = appContext ?: return null
@@ -611,8 +674,15 @@ object SoloWebViewHost {
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
           val reqUrl = request?.url?.toString()
           val igState = AutomationCoordinator.state.value
-          if (DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, igState.dataSaverEnabled, igState.igCurrentUrl)) {
-            AutomationCoordinator.recordDataRequestBlocked()
+          if (
+            DataSaverInterceptor.shouldBlockInstagramRequest(
+              rawUrl = reqUrl,
+              dataSaverEnabled = igState.dataSaverEnabled,
+              pageUrl = igState.igCurrentUrl,
+              bypassMediaForRecovery = AutomationCoordinator.shouldBypassDataSaverForRecovery(),
+            )
+          ) {
+            AutomationCoordinator.recordDataRequestBlocked(reqUrl, isInstagram = true)
             return emptyWebResourceResponse()
           }
           return super.shouldInterceptRequest(view, request)
@@ -623,6 +693,7 @@ object SoloWebViewHost {
             lastIgUrl = url
             AutomationCoordinator.onIgPageStarted(url)
           }
+          reportIgHostStatus()
           view?.evaluateJavascript(
             DataSaverInterceptor.buildInstagramMediaKillerScript(AutomationCoordinator.state.value.dataSaverEnabled),
             null,
@@ -637,15 +708,42 @@ object SoloWebViewHost {
             null,
           )
           runCatching { CookieManager.getInstance().flush() }
+          reportIgHostStatus()
           AutomationCoordinator.onIgPageFinished(safeUrl, view?.title.orEmpty())
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
           val target = request?.url?.toString() ?: return false
           val lower = target.lowercase()
-          if (lower.startsWith("intent://") || lower.startsWith("instagram://") || lower.startsWith("market://")) {
-            val extracted = BrowserTaskEngine.extractInstagramUrlFromIntentUri(target)
-            if (extracted != null) view?.loadUrl(extracted)
+          if (
+            lower.startsWith("intent://") ||
+            lower.startsWith("instagram://") ||
+            lower.startsWith("market://") ||
+            lower.contains("l.instagram.com/")
+          ) {
+            val resolved = BrowserTaskEngine.resolveInstagramDeepLink(target)
+            AutomationCoordinator.debugLog(
+              "IG deep link intercepté",
+              details = "raw=${target.take(80)} -> resolved=$resolved",
+            )
+            if (resolved != null) view?.loadUrl(resolved)
+            return true
+          }
+          val isHttp = lower.startsWith("http://") || lower.startsWith("https://")
+          if (!isHttp) {
+            AutomationCoordinator.debugLog("IG schéma bloqué", details = target.take(90))
+            return true
+          }
+          val isAllowed = BrowserTaskEngine.isInstagramUrl(target) ||
+            lower.contains("facebook.com") ||
+            lower.contains("meta.com") ||
+            lower.contains("fbcdn.net") ||
+            lower.contains("accounts.google.com") ||
+            lower.contains("recaptcha") ||
+            lower.contains("hcaptcha") ||
+            lower.contains("arkoselabs")
+          if (!isAllowed) {
+            AutomationCoordinator.debugLog("IG redirection externe bloquée", details = target.take(90))
             return true
           }
           return false
@@ -656,6 +754,18 @@ object SoloWebViewHost {
             val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.description?.toString().orEmpty() else "Erreur réseau IG"
             AutomationCoordinator.onIgPageError(desc, request.url?.toString().orEmpty())
           }
+        }
+
+        override fun onReceivedHttpError(
+          view: WebView?,
+          request: WebResourceRequest?,
+          errorResponse: WebResourceResponse?,
+        ) {
+          AutomationCoordinator.onIgHttpError(
+            statusCode = errorResponse?.statusCode ?: 0,
+            url = request?.url?.toString().orEmpty(),
+            isMainFrame = request?.isForMainFrame == true,
+          )
         }
 
         override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
@@ -687,9 +797,23 @@ object SoloWebViewHost {
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
           AutomationCoordinator.onIgProgressChanged(newProgress)
         }
+
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+          if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+            AutomationCoordinator.debugLog(
+              "IG Console Error: ${consoleMessage.message().take(120)}",
+              details = "${consoleMessage.sourceId()}:${consoleMessage.lineNumber()}",
+              throttledKey = "ig_console_${consoleMessage.message().take(32)}",
+              minIntervalMs = 2_500L,
+            )
+          }
+          return true
+        }
       }
-      val startUrl = lastIgUrl.ifBlank { AutomationCoordinator.state.value.igCurrentUrl.ifBlank { InstagramWebEngine.INSTAGRAM_HOME_URL } }
-      loadUrl(startUrl)
+      if (loadInitialUrl) {
+        val startUrl = lastIgUrl.ifBlank { AutomationCoordinator.state.value.igCurrentUrl.ifBlank { InstagramWebEngine.INSTAGRAM_HOME_URL } }
+        loadUrl(startUrl)
+      }
     }
     igWebView = wv
     if (isAttachedToBackground) {
@@ -697,6 +821,7 @@ object SoloWebViewHost {
     } else {
       fgIgContainer?.let { moveWebViewToContainer(wv, it) }
     }
+    reportIgHostStatus()
     return wv
   }
 
@@ -762,6 +887,8 @@ object SoloWebViewHost {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
       cm.setAcceptThirdPartyCookies(wv, true)
     }
+    wv.onResume()
+    wv.resumeTimers()
     return wv
   }
 

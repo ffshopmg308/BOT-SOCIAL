@@ -99,5 +99,9 @@ class InstagramWebEngineTest {
     val followIdx = verifyFollow.indexOf("var followBtn = targetBtns.find")
     val alreadyIdx = verifyFollow.indexOf("var alreadyBtn = targetBtns.find")
     assertTrue("Active Follow button must be checked BEFORE alreadyBtn!", followIdx in 1 until alreadyIdx)
+    assertTrue(verifyFollow.contains("collectBtnPreview"))
+    assertTrue(verifyFollow.contains("btnCount: allBtns.length"))
+    assertTrue(verifyFollow.contains("btnLabels: collectBtnPreview(allBtns)"))
+    assertTrue(verifyFollow.contains("readyState: document.readyState"))
   }
 }

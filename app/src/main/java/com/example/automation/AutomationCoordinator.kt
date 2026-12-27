@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong
 sealed class BrowserCommand {
   data class LoadUrl(val url: String) : BrowserCommand()
   data class LoadInstagramUrl(val url: String) : BrowserCommand()
+  data class HardReloadInstagram(val url: String) : BrowserCommand()
   data object Reload : BrowserCommand()
   data object ReloadInstagram : BrowserCommand()
   data object GoBack : BrowserCommand()
@@ -74,7 +75,7 @@ object ServiceControlBridge {
  * Optional fallback to external Instagram Lite remains available in settings.
  */
 object AutomationCoordinator {
-  private const val MAX_LOGS = 260
+  private const val MAX_LOGS = 500
   private const val DONATION_POPUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
   private const val FAILED_HANDLE_TTL_MS = 90_000L
   private const val COMPLETED_HANDLE_TTL_MS = 5 * 60_000L
@@ -158,6 +159,15 @@ object AutomationCoordinator {
   private var lastLoggedBalanceUsd = -1.0
   private var currentTaskRewardUsd = 0.0
   private var currentTaskRewardCounted = false
+  private val debugThrottleTimestamps = HashMap<String, Long>()
+  private var igPageStartedSeenForTask = false
+  private var igPageStartedAtMsForTask = 0L
+  private var igLastProgressLogged = -1
+  private var igNudgedForCurrentTask = false
+  @Volatile private var igRecoveryBypassDataSaver = false
+  private var igBlockedSampleLoggedForTask = false
+
+  fun shouldBypassDataSaverForRecovery(): Boolean = igRecoveryBypassDataSaver
 
   /**
    * Optional real-bitmap pixel probe registered by BrowserScreen on the Instagram WebView.
@@ -211,6 +221,7 @@ object AutomationCoordinator {
             strictStayOnIg = saved.strictStayOnIg,
             visualColorCheckEnabled = saved.visualColorCheckEnabled,
             dataSaverEnabled = saved.dataSaverEnabled,
+            debugLoggingEnabled = saved.debugLoggingEnabled,
             useEmbeddedInstagram = saved.useEmbeddedInstagram,
             preferIgLite = saved.preferIgLite,
             maxTasksPerHour = saved.maxTasksPerHour,
@@ -741,10 +752,64 @@ object AutomationCoordinator {
     )
   }
 
-  fun recordDataRequestBlocked() {
+  fun setDebugLoggingEnabled(enabled: Boolean) {
+    _state.update { it.copy(debugLoggingEnabled = enabled) }
+    persistPreferences()
+    log(
+      LogLevel.INFO,
+      if (enabled) "Mode Debug détaillé activé" else "Mode Debug détaillé désactivé",
+      category = if (enabled) LogCategory.DEBUG else LogCategory.SYSTEM,
+    )
+  }
+
+  fun updateIgHostDebugStatus(status: String) {
+    val clean = BrowserTaskEngine.normalizeCompactText(status, 120)
+    if (clean.isBlank()) return
+    val prev = _state.value.igHostDebugStatus
+    if (prev != clean) {
+      _state.update { it.copy(igHostDebugStatus = clean) }
+      debugLog("Hôte IG : $clean", throttledKey = "ig_host_$clean", minIntervalMs = 2_500L)
+    }
+  }
+
+  fun debugLog(
+    message: String,
+    details: String? = null,
+    throttledKey: String? = null,
+    minIntervalMs: Long = 1_500L,
+  ) {
+    if (!_state.value.debugLoggingEnabled) return
+    if (throttledKey != null) {
+      val now = System.currentTimeMillis()
+      val allowed = synchronized(debugThrottleTimestamps) {
+        val last = debugThrottleTimestamps[throttledKey] ?: 0L
+        if (now - last < minIntervalMs) {
+          false
+        } else {
+          debugThrottleTimestamps[throttledKey] = now
+          if (debugThrottleTimestamps.size > 120) {
+            debugThrottleTimestamps.keys.firstOrNull()?.let { debugThrottleTimestamps.remove(it) }
+          }
+          true
+        }
+      }
+      if (!allowed) return
+    }
+    log(LogLevel.DEBUG, message, details = details, category = LogCategory.DEBUG)
+  }
+
+  fun recordDataRequestBlocked(sampleUrl: String? = null, isInstagram: Boolean = false) {
     val next = dataBlockedCounter.incrementAndGet()
     if (next <= 5 || next % 10 == 0) {
       _state.update { it.copy(dataRequestsBlockedCount = next) }
+    }
+    if (isInstagram && !sampleUrl.isNullOrBlank()) {
+      if (!igBlockedSampleLoggedForTask && _state.value.pendingTask != null) {
+        igBlockedSampleLoggedForTask = true
+        debugLog("Éco Data IG bloqué (ex: #$next)", details = sampleUrl.take(120))
+      } else if (next % 15 == 0) {
+        debugLog("Éco Data IG bloqué (#$next)", details = sampleUrl.take(120), throttledKey = "ds_ig", minIntervalMs = 4_000L)
+      }
     }
   }
 
@@ -843,12 +908,34 @@ object AutomationCoordinator {
   }
 
   fun onIgPageStarted(url: String) {
+    igPageStartedSeenForTask = true
+    igPageStartedAtMsForTask = System.currentTimeMillis()
+    igLastProgressLogged = -1
     _state.update { it.copy(igCurrentUrl = url, isIgPageLoading = true) }
     CrashLogStore.addBreadcrumb("IG_START", url)
+    debugLog("IG Started", details = url, throttledKey = "ig_start_$url", minIntervalMs = 1_200L)
   }
 
   fun onIgProgressChanged(progress: Int) {
-    _state.update { it.copy(igPageProgress = progress.coerceIn(0, 100)) }
+    val clamped = progress.coerceIn(0, 100)
+    _state.update { it.copy(igPageProgress = clamped) }
+    val tier = when {
+      clamped >= 100 -> 100
+      clamped >= 75 -> 75
+      clamped >= 50 -> 50
+      clamped >= 25 -> 25
+      clamped >= 10 -> 10
+      else -> -1
+    }
+    if (tier > igLastProgressLogged) {
+      igLastProgressLogged = tier
+      debugLog(
+        "IG Progress: $clamped%",
+        details = _state.value.igCurrentUrl,
+        throttledKey = "ig_prog_$tier",
+        minIntervalMs = 800L,
+      )
+    }
   }
 
   fun onIgPageFinished(url: String, title: String) {
@@ -856,6 +943,7 @@ object AutomationCoordinator {
       it.copy(igCurrentUrl = url, igPageTitle = title, isIgPageLoading = false, igPageProgress = 100)
     }
     CrashLogStore.addBreadcrumb("IG_DONE", url)
+    debugLog("IG Finished (100%)", details = "title='${title.take(60)}' | $url")
     val task = _state.value.pendingTask
     if (task != null && task.useInBrowser && _state.value.isRunning && !_state.value.isPaused) {
       emitImmediateInstagramScan(task.actionType, verifyOnly = igWebClickedForCurrentTask)
@@ -865,6 +953,16 @@ object AutomationCoordinator {
   fun onIgPageError(description: String, url: String) {
     _state.update { it.copy(isIgPageLoading = false) }
     logDomThrottled(LogLevel.WARNING, "Erreur réseau IG : $description", details = url, category = LogCategory.WEB)
+    debugLog("IG Error: $description", details = url)
+  }
+
+  fun onIgHttpError(statusCode: Int, url: String, isMainFrame: Boolean) {
+    if (isMainFrame) {
+      logDomThrottled(LogLevel.WARNING, "HTTP IG $statusCode", details = url, category = LogCategory.WEB)
+      debugLog("IG HTTP $statusCode (main)", details = url)
+    } else {
+      debugLog("IG HTTP $statusCode (sub)", details = url, throttledKey = "ig_http_$statusCode", minIntervalMs = 2_500L)
+    }
   }
 
   fun onBrowserError(description: String, url: String) {
@@ -925,12 +1023,7 @@ object AutomationCoordinator {
     val s = _state.value
     if (!s.isRunning || s.isPaused) return
     if (s.phase == AutomationPhase.VERIFYING_TASK || s.phase == AutomationPhase.NEXT_TASK || shouldCancelCurrentModal) return
-    val resolved =
-      if (rawUrl.lowercase().startsWith("intent://")) {
-        BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: return
-      } else {
-        rawUrl
-      }
+    val resolved = BrowserTaskEngine.resolveInstagramDeepLink(rawUrl) ?: return
     if (!BrowserTaskEngine.isInstagramUrl(resolved)) return
     if (isTargetRecentlySkipped(resolved, "")) return
     val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, label)
@@ -946,12 +1039,7 @@ object AutomationCoordinator {
     if (BrowserTaskEngine.isAllowedBrowserHost(rawUrl)) return false
 
     if (BrowserTaskEngine.isInstagramUrl(rawUrl)) {
-      val resolved =
-        if (rawUrl.lowercase().startsWith("intent://")) {
-          BrowserTaskEngine.extractInstagramUrlFromIntentUri(rawUrl) ?: rawUrl
-        } else {
-          rawUrl
-        }
+      val resolved = BrowserTaskEngine.resolveInstagramDeepLink(rawUrl) ?: rawUrl
       val action = BrowserTaskEngine.inferActionFromUrlAndText(resolved, s.currentPageTitle)
       launchInstagramTask(resolved, action, label = "Lien externe IG", handle = "")
       return true
@@ -1005,11 +1093,20 @@ object AutomationCoordinator {
       if (!task.useInBrowser) return
 
       val eventUrl = obj.optString("url", "")
-      // STALE-PAGE GUARD: Never trust Follow/Already-done events while page is still loading
-      // or while the WebView is still showing the homepage / a different previous profile or post!
+      // STALE-PAGE GUARD: Only block early blind reads when page hasn't reached 45% / 1.5s AND URL hasn't matched target;
+      // never deadlock permanently if a background tracker prevents WebView.onPageFinished()!
       if (event in setOf("ig_already_done", "ig_clicked", "ig_still_not_followed")) {
-        if (_state.value.isIgPageLoading) {
-          logDomThrottled(LogLevel.INFO, "Événement IG ignoré (chargement en cours)", category = LogCategory.ANTI_BOT)
+        val elapsedMs = System.currentTimeMillis() - task.startedAtMs
+        val normEventUrl = normalizeUrlKey(eventUrl)
+        val normTaskUrl = normalizeUrlKey(task.url)
+        val eventMatchesTarget = normEventUrl.isNotBlank() && normEventUrl == normTaskUrl
+        if (_state.value.isIgPageLoading && _state.value.igPageProgress < 45 && elapsedMs < 1_500L && !eventMatchesTarget) {
+          debugLog(
+            "Événement $event ignoré (chargement ${_state.value.igPageProgress}% @${elapsedMs}ms)",
+            details = eventUrl,
+            throttledKey = "ig_early_$event",
+            minIntervalMs = 1_200L,
+          )
           return@runCatching
         }
         val lowerEventUrl = eventUrl.lowercase()
@@ -1022,8 +1119,6 @@ object AutomationCoordinator {
           logDomThrottled(LogLevel.WARNING, "Événement IG ignoré (accueil Instagram affiché)", category = LogCategory.ANTI_BOT)
           return@runCatching
         }
-        val normEventUrl = normalizeUrlKey(eventUrl)
-        val normTaskUrl = normalizeUrlKey(task.url)
         val normLastCompleted = normalizeUrlKey(lastCompletedIgUrl)
         if (normEventUrl.isNotBlank() && normLastCompleted.isNotBlank() &&
           normEventUrl == normLastCompleted && normTaskUrl != normLastCompleted
@@ -1299,6 +1394,18 @@ object AutomationCoordinator {
           // STRICT RULE: NEVER return to PR Social on ig_loading!
           // Stay on Instagram until the button is actually confirmed Followed/Liked by text+color+image.
           igWebVerifyChecks++
+          val rs = obj.optString("readyState", "?")
+          val vw = obj.optInt("vw", 0)
+          val vh = obj.optInt("vh", 0)
+          val bodyLen = obj.optInt("bodyLen", -1)
+          val btnCount = obj.optInt("btnCount", -1)
+          val btnLabels = obj.optString("btnLabels", "")
+          debugLog(
+            "IG DOM Probe: ${reason.ifBlank { "attente" }}",
+            details = "rs=$rs ${vw}x${vh} body=$bodyLen btns=$btnCount [$btnLabels] url=${eventUrl.take(70)}",
+            throttledKey = "ig_dom_${reason}_${rs}_$btnCount",
+            minIntervalMs = 2_000L,
+          )
           _state.update {
             it.copy(hudTelemetry = reason.ifBlank { "Attente confirmation Instagram…" })
           }
@@ -1908,8 +2015,9 @@ object AutomationCoordinator {
     val s = _state.value
     if (!s.isRunning || s.isPaused) return
 
+    val targetUrl = BrowserTaskEngine.normalizeInstagramTargetUrl(url)
     val now = System.currentTimeMillis()
-    if (url == lastLaunchedUrl && (now - lastLaunchedAtMs) < 2_400L) return
+    if (targetUrl == lastLaunchedUrl && (now - lastLaunchedAtMs) < 2_400L) return
     if (s.cycleBreakEnabled && s.tasksInCurrentCycle >= s.cycleMaxTasks) {
       val breakMs = s.effectiveCycleBreakMs
       val breakLabel = if (breakMs >= 60_000L) "${breakMs / 60_000L} min" else "${breakMs} ms"
@@ -1931,9 +2039,9 @@ object AutomationCoordinator {
       return
     }
 
-    lastLaunchedUrl = url
+    lastLaunchedUrl = targetUrl
     lastLaunchedAtMs = now
-    lastTaskIgUrl = url
+    lastTaskIgUrl = targetUrl
     igLinkClickPendingHandle = ""
     igLinkClickFallbackTicks = 0
     reverifyCheckPendingOnIg = false
@@ -1954,6 +2062,12 @@ object AutomationCoordinator {
     igHadAttemptForCurrentTask = false
     igConfirmedDoneForCurrentTask = false
     igRecoveryReloadCount = 0
+    igPageStartedSeenForTask = false
+    igPageStartedAtMsForTask = 0L
+    igLastProgressLogged = -1
+    igNudgedForCurrentTask = false
+    igRecoveryBypassDataSaver = false
+    igBlockedSampleLoggedForTask = false
     currentTaskRewardCounted = false
     allowVerifyForCurrentTask = false
     shouldCancelCurrentModal = false
@@ -1961,7 +2075,7 @@ object AutomationCoordinator {
     val useWeb = s.useEmbeddedInstagram
     val task = PendingIgTask(
       site = s.activeSite,
-      url = url,
+      url = targetUrl,
       actionType = actionType,
       startedAtMs = now,
       label = label,
@@ -1975,14 +2089,18 @@ object AutomationCoordinator {
           pendingTask = task,
           phase = AutomationPhase.OPENING_IG_WEB,
           browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.INSTAGRAM,
-          igCurrentUrl = url,
+          igCurrentUrl = targetUrl,
           isIgPageLoading = true,
           igPageProgress = 5,
           hudTelemetry = "Instagram Web : ${actionType.label} ${handle.ifBlank { "" }}…",
         )
       }
-      log(LogLevel.INFO, "Ouverture ${actionType.label} dans l'onglet Instagram", details = url, category = LogCategory.WEB)
-      _browserCommands.tryEmit(BrowserCommand.LoadInstagramUrl(url))
+      log(LogLevel.INFO, "Ouverture ${actionType.label} dans l'onglet Instagram", details = targetUrl, category = LogCategory.WEB)
+      debugLog(
+        "IG Dispatch ${actionType.label}",
+        details = "url=$targetUrl | host=${s.igHostDebugStatus} | dataSaver=${s.dataSaverEnabled} | fg=${s.isAppInForeground}",
+      )
+      _browserCommands.tryEmit(BrowserCommand.LoadInstagramUrl(targetUrl))
       startInBrowserInstagramLoop(task)
     } else {
       val ctx = appContext ?: return
@@ -1993,10 +2111,10 @@ object AutomationCoordinator {
           hudTelemetry = "Ouverture ${actionType.label} dans IG Lite…",
         )
       }
-      log(LogLevel.INFO, "Lancement ${actionType.label} dans ${s.activeInstagramPackageLabel}", details = url, category = LogCategory.IG_LITE)
-      val (ok, detail) = AutomationConfig.launchInstagramUrl(ctx, url, preferLite = s.preferIgLite)
+      log(LogLevel.INFO, "Lancement ${actionType.label} dans ${s.activeInstagramPackageLabel}", details = targetUrl, category = LogCategory.IG_LITE)
+      val (ok, detail) = AutomationConfig.launchInstagramUrl(ctx, targetUrl, preferLite = s.preferIgLite)
       if (!ok) {
-        incrementError("Échec ouverture IG : $detail", details = url, category = LogCategory.IG_LITE)
+        incrementError("Échec ouverture IG : $detail", details = targetUrl, category = LogCategory.IG_LITE)
         if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
         _state.update { it.copy(pendingTask = null, phase = AutomationPhase.NEXT_TASK, hudTelemetry = detail) }
         return
@@ -2019,8 +2137,12 @@ object AutomationCoordinator {
       val currentTask = _state.value.pendingTask
       if (currentTask != null && currentTask.startedAtMs == task.startedAtMs && !igConfirmedDoneForCurrentTask) {
         if (currentTask.useInBrowser && igRecoveryReloadCount == 0) {
-          // NEVER abruptly stop the bot when Instagram lags or freezes: verify/reload cleanly once!
+          // NEVER abruptly stop the bot when Instagram lags or freezes: hard-reload cleanly once with DataSaver media bypass!
           igRecoveryReloadCount = 1
+          igRecoveryBypassDataSaver = true
+          igPageStartedSeenForTask = false
+          igLastProgressLogged = -1
+          igNudgedForCurrentTask = true
           igWebClickedForCurrentTask = false
           igAlreadyDoneConfirmCount = 0
           igAlreadyDoneFirstSeenAtMs = 0L
@@ -2030,6 +2152,10 @@ object AutomationCoordinator {
             details = currentTask.url,
             category = LogCategory.WEB,
           )
+          debugLog(
+            "Timeout IG (${timeoutMs}ms) → HardReload + Bypass DataSaver",
+            details = "url=${currentTask.url} | prog=${_state.value.igPageProgress}% | host=${_state.value.igHostDebugStatus}",
+          )
           _state.update {
             it.copy(
               isIgPageLoading = true,
@@ -2037,7 +2163,7 @@ object AutomationCoordinator {
               hudTelemetry = "Relance IG pour finaliser la vérification…",
             )
           }
-          _browserCommands.tryEmit(BrowserCommand.LoadInstagramUrl(currentTask.url))
+          _browserCommands.tryEmit(BrowserCommand.HardReloadInstagram(currentTask.url))
           schedulePendingTimeout(currentTask)
           return@launch
         }
@@ -2047,6 +2173,10 @@ object AutomationCoordinator {
           "Tâche IG toujours bloquée après relance → annulation propre sur PR Social",
           details = currentTask.url,
           category = LogCategory.ANTI_BOT,
+        )
+        debugLog(
+          "Abandon IG après relance",
+          details = "prog=${_state.value.igPageProgress}% started=$igPageStartedSeenForTask | host=${_state.value.igHostDebugStatus}",
         )
         completePendingTask(IgScreenOutcome.BLOCKED_OR_ERROR, "Page IG bloquée après relance")
       }
@@ -2061,11 +2191,30 @@ object AutomationCoordinator {
         delay(PrTurboSpeedEngine.applyJitter(initialWait, _state.value.timings.jitterPercent))
       }
       while (_state.value.isRunning && !_state.value.isPaused) {
-        val current = _state.value.pendingTask
+        val stateSnap = _state.value
+        val current = stateSnap.pendingTask
         if (current == null || current.startedAtMs != task.startedAtMs || !current.useInBrowser) return@launch
-        if (!_state.value.isIgPageLoading) {
-          emitImmediateInstagramScan(task.actionType, verifyOnly = igWebClickedForCurrentTask)
+
+        val elapsedMs = System.currentTimeMillis() - task.startedAtMs
+        if (elapsedMs >= 4_500L && !igNudgedForCurrentTask && (!igPageStartedSeenForTask || stateSnap.igPageProgress <= 20)) {
+          igNudgedForCurrentTask = true
+          debugLog(
+            "Stall IG détecté @${elapsedMs}ms (started=$igPageStartedSeenForTask, prog=${stateSnap.igPageProgress}%) → HardReload",
+            details = "${task.url} | host=${stateSnap.igHostDebugStatus}",
+          )
+          _browserCommands.tryEmit(BrowserCommand.HardReloadInstagram(task.url))
         }
+
+        if (!stateSnap.isIgPageLoading || stateSnap.igPageProgress >= 45 || elapsedMs >= 1_500L) {
+          emitImmediateInstagramScan(task.actionType, verifyOnly = igWebClickedForCurrentTask)
+        } else {
+          debugLog(
+            "Attente démarrage IG (${stateSnap.igPageProgress}%, ${elapsedMs}ms)",
+            throttledKey = "ig_loop_wait_${task.startedAtMs}",
+            minIntervalMs = 2_000L,
+          )
+        }
+
         val stateNow = _state.value
         val rawPoll =
           if (igWebClickedForCurrentTask) stateNow.timings.igVerifyDelayMs
@@ -2615,9 +2764,11 @@ object AutomationCoordinator {
     appendLine("Version: ${AutomationConfig.appDisplayTitle()}")
     appendLine("Android: ${s.androidRelease} (API ${s.androidSdkInt})")
     appendLine("Mode IG: ${s.activeInstagramPackageLabel} (embedded=${s.useEmbeddedInstagram})")
+    appendLine("Hôte IG: ${s.igHostDebugStatus} • Foreground=${s.isAppInForeground} • Debug=${s.debugLoggingEnabled}")
     appendLine("Site actif: ${s.activeSite.label} • Mode: ${s.siteMode.label}")
-    appendLine("URL Tâches: ${s.currentUrl}")
-    appendLine("URL Instagram: ${s.igCurrentUrl}")
+    appendLine("URL Tâches: ${s.currentUrl} (loading=${s.isPageLoading}, prog=${s.pageProgress}%)")
+    appendLine("URL Instagram: ${s.igCurrentUrl} (loading=${s.isIgPageLoading}, prog=${s.igPageProgress}%, dataSaver=${s.dataSaverEnabled})")
+    appendLine("Pending IG: ${s.pendingTask?.let { "${it.actionType.name} ${it.url} (${System.currentTimeMillis() - it.startedAtMs}ms)" } ?: "aucun"}")
     appendLine("Vitesse: ${s.speedPercent}% (${s.timings.modeLabel}) • Jitter: ${s.humanJitterEnabled} • Plafond/h: ${s.maxTasksPerHour}")
     appendLine("Stats: Follow=${s.followsDone}, Like=${s.likesDone}, Déjà faits=${s.alreadyDoneSkipped}, Non-IG=${s.nonIgBlockedCount}, Err=${s.errorsCount}, Recoveries=${s.webViewRecoveriesCount}")
     appendLine("Crashs enregistrés: ${s.crashReports.size}")
@@ -2626,7 +2777,7 @@ object AutomationCoordinator {
       appendLine(CrashLogStore.formatSingleReport(s.crashReports.first()))
     }
     appendLine("\n--- JOURNAL RÉCENT (${s.logs.size}) ---")
-    s.logs.take(120).forEach { e ->
+    s.logs.take(250).forEach { e ->
       appendLine("[${CrashLogStore.formatTime(e.timestampMs)}][${e.level.name}][${e.category.shortLabel}] ${e.message}${if (!e.details.isNullOrBlank()) " | ${e.details}" else ""}")
     }
   }
@@ -2663,6 +2814,7 @@ object AutomationCoordinator {
             strictStayOnIg = s.strictStayOnIg,
             visualColorCheckEnabled = s.visualColorCheckEnabled,
             dataSaverEnabled = s.dataSaverEnabled,
+            debugLoggingEnabled = s.debugLoggingEnabled,
             useEmbeddedInstagram = s.useEmbeddedInstagram,
             preferIgLite = s.preferIgLite,
             maxTasksPerHour = s.maxTasksPerHour,

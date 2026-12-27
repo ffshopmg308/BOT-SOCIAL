@@ -55,6 +55,7 @@ data class PersistedSettings(
   val lastDonationPopupAtMs: Long = 0L,
   val liveBalanceUsd: Double = -1.0,
   val verifiedRewardsUsd: Double = 0.0,
+  val debugLoggingEnabled: Boolean = true,
 )
 
 class AutomationRepository(private val context: Context) {
@@ -111,6 +112,7 @@ class AutomationRepository(private val context: Context) {
     val FONT_SCALE = floatPreferencesKey("font_scale")
     val AVATAR_EMOJI = stringPreferencesKey("avatar_emoji")
     val PROFILE_BIO = stringPreferencesKey("profile_bio")
+    val DEBUG_LOGGING_ENABLED = booleanPreferencesKey("debug_logging_enabled")
   }
 
   val settingsFlow: Flow<PersistedSettings> =
@@ -181,6 +183,7 @@ class AutomationRepository(private val context: Context) {
         lastDonationPopupAtMs = prefs[Keys.LAST_DONATION_MS] ?: 0L,
         liveBalanceUsd = prefs[Keys.LIVE_BALANCE_USD] ?: -1.0,
         verifiedRewardsUsd = prefs[Keys.VERIFIED_REWARDS_USD] ?: 0.0,
+        debugLoggingEnabled = prefs[Keys.DEBUG_LOGGING_ENABLED] ?: true,
       )
     }
 
@@ -228,6 +231,7 @@ class AutomationRepository(private val context: Context) {
       prefs[Keys.MAX_TASKS_PER_HOUR] = s.maxTasksPerHour.coerceIn(PrTurboSpeedEngine.MIN_HOURLY_CAP, PrTurboSpeedEngine.MAX_HOURLY_CAP)
       prefs[Keys.SHOW_OVERLAY] = s.showOverlayWhenIdle
       prefs[Keys.HIDE_OVERLAY_INSIDE_APP] = s.hideOverlayInsideApp
+      prefs[Keys.DEBUG_LOGGING_ENABLED] = s.debugLoggingEnabled
     }
   }
 

@@ -38,6 +38,19 @@ class BrowserTaskEngineTest {
 
     val fallbackIntent = "intent://profile#Intent;package=com.instagram.lite;S.browser_fallback_url=https%3A%2F%2Fwww.instagram.com%2Fabc%2F;end"
     assertEquals("https://www.instagram.com/abc/", BrowserTaskEngine.extractInstagramUrlFromIntentUri(fallbackIntent))
+
+    assertEquals(
+      "https://www.instagram.com/homebyraee/",
+      BrowserTaskEngine.resolveInstagramDeepLink("instagram://user?username=homebyraee"),
+    )
+    assertEquals(
+      "https://www.instagram.com/homebyraee/",
+      BrowserTaskEngine.resolveInstagramDeepLink("https://l.instagram.com/?u=https%3A%2F%2Fm.instagram.com%2Fhomebyraee"),
+    )
+    assertEquals(
+      "https://www.instagram.com/homebyraee/?igsh=abc",
+      BrowserTaskEngine.normalizeInstagramTargetUrl("http://m.instagram.com/homebyraee?igsh=abc"),
+    )
   }
 
   @Test

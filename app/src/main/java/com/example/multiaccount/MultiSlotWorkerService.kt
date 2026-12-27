@@ -10,15 +10,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.SurfaceTexture
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.view.Surface
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -64,8 +65,9 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errHandler)
 
   private var wakeLock: PowerManager.WakeLock? = null
-  private var surfaceTexture: SurfaceTexture? = null
-  private var virtualSurface: Surface? = null
+  private var bgImageReader: ImageReader? = null
+  private var bgDrainThread: HandlerThread? = null
+  private var bgDrainHandler: Handler? = null
   private var virtualDisplay: VirtualDisplay? = null
   private var presentation: Presentation? = null
   private var offscreenRoot: FrameLayout? = null
@@ -123,10 +125,12 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
     presentation = null
     runCatching { virtualDisplay?.release() }
     virtualDisplay = null
-    runCatching { virtualSurface?.release() }
-    virtualSurface = null
-    runCatching { surfaceTexture?.release() }
-    surfaceTexture = null
+    runCatching { bgImageReader?.setOnImageAvailableListener(null, null) }
+    runCatching { bgImageReader?.close() }
+    bgImageReader = null
+    runCatching { bgDrainThread?.quitSafely() }
+    bgDrainThread = null
+    bgDrainHandler = null
     destroyWebView(prWebView)
     destroyWebView(igWebView)
     prWebView = null
@@ -179,19 +183,25 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
     offscreenRoot = root
 
     val createdPresentation = runCatching {
-      val tex = SurfaceTexture(0).apply { setDefaultBufferSize(widthPx, heightPx) }
-      val surf = Surface(tex)
+      val drainThread = HandlerThread("PrTurboSlotDrainN$slotIndex").apply { start() }
+      val drainHandler = Handler(drainThread.looper)
+      val reader = ImageReader.newInstance(widthPx, heightPx, PixelFormat.RGBA_8888, 3).apply {
+        setOnImageAvailableListener({ r ->
+          runCatching { r.acquireLatestImage()?.close() }
+        }, drainHandler)
+      }
       val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
       val vd = dm.createVirtualDisplay(
         "prturbo_slot_n$slotIndex",
         widthPx,
         heightPx,
         160,
-        surf,
+        reader.surface,
         DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
       )
-      surfaceTexture = tex
-      virtualSurface = surf
+      bgDrainThread = drainThread
+      bgDrainHandler = drainHandler
+      bgImageReader = reader
       virtualDisplay = vd
       Presentation(applicationContext, vd.display).apply {
         setContentView(root)
@@ -248,18 +258,23 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         blockNetworkImage = false
       }
       addJavascriptInterface(bridge, "PrTurboBridge")
-      webChromeClient = WebChromeClient()
+      webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+          if (isInstagram) engine?.onIgProgressChanged(newProgress)
+        }
+      }
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
           val u = request?.url?.toString().orEmpty()
           if (isInstagram) {
             val lower = u.lowercase()
             if (lower.startsWith("intent://") || lower.startsWith("instagram://") || lower.startsWith("market://")) {
-              val extracted = BrowserTaskEngine.extractInstagramUrlFromIntentUri(u)
+              val extracted = BrowserTaskEngine.resolveInstagramDeepLink(u)
               if (extracted != null) view?.loadUrl(extracted)
               return true
             }
-            return !BrowserTaskEngine.isInstagramUrl(u)
+            val allowAuthHop = lower.contains("meta.com") || lower.contains("facebook.com") || lower.contains("fbcdn.net")
+            return !BrowserTaskEngine.isInstagramUrl(u) && !allowAuthHop
           }
           if (BrowserTaskEngine.isAllowedBrowserHost(u)) return false
           return engine?.onExternalUrl(u) ?: true
@@ -268,8 +283,14 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
           val reqUrl = request?.url?.toString()
           val saver = engine?.dataSaverEnabled ?: true
+          val bypass = isInstagram && (engine?.shouldBypassDataSaverForRecovery() == true)
           val blocked = if (isInstagram) {
-            DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, saver, engine?.currentIgUrl().orEmpty())
+            DataSaverInterceptor.shouldBlockInstagramRequest(
+              reqUrl,
+              saver,
+              engine?.currentIgUrl().orEmpty(),
+              bypassMediaForRecovery = bypass,
+            )
           } else {
             DataSaverInterceptor.shouldBlockTaskSiteRequest(reqUrl, saver)
           }

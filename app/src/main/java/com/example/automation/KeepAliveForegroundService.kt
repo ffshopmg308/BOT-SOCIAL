@@ -9,13 +9,15 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.SurfaceTexture
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
-import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -48,12 +50,13 @@ class KeepAliveForegroundService : Service() {
   private var wakeLock: PowerManager.WakeLock? = null
   private var overlay: FloatingCounterOverlay? = null
 
-  // Offscreen VirtualDisplay + Presentation so Solo Mode PR Social & Instagram WebViews
-  // keep real mobile viewport layout, rendering, and DOM hydration when MainActivity is in background.
+  // Offscreen VirtualDisplay (backed by an actively-drained ImageReader) + Presentation so Solo Mode
+  // PR Social & Instagram WebViews keep real mobile viewport layout & GPU frames flowing in background.
   private var bgPresentation: Presentation? = null
   private var bgVirtualDisplay: VirtualDisplay? = null
-  private var bgSurface: Surface? = null
-  private var bgSurfaceTexture: SurfaceTexture? = null
+  private var bgImageReader: ImageReader? = null
+  private var bgDrainThread: HandlerThread? = null
+  private var bgDrainHandler: Handler? = null
   private var bgOffscreenRoot: FrameLayout? = null
 
   override fun onCreate() {
@@ -139,31 +142,45 @@ class KeepAliveForegroundService : Service() {
     bgOffscreenRoot = root
 
     val createdPresentation = runCatching {
-      val tex = SurfaceTexture(0).apply { setDefaultBufferSize(widthPx, heightPx) }
-      val surf = Surface(tex)
+      val drainThread = HandlerThread("PrTurboSoloSurfaceDrain").apply { start() }
+      val drainHandler = Handler(drainThread.looper)
+      val reader = ImageReader.newInstance(widthPx, heightPx, PixelFormat.RGBA_8888, 3).apply {
+        setOnImageAvailableListener({ r ->
+          runCatching { r.acquireLatestImage()?.close() }
+        }, drainHandler)
+      }
       val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
       val vd = dm.createVirtualDisplay(
         "prturbo_solo_background",
         widthPx,
         heightPx,
         160,
-        surf,
+        reader.surface,
         DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
       )
-      bgSurfaceTexture = tex
+      bgDrainThread = drainThread
+      bgDrainHandler = drainHandler
+      bgImageReader = reader
       bgVirtualDisplay = vd
-      bgSurface = surf
       Presentation(applicationContext, vd.display).apply {
         setContentView(root)
         show()
       }
     }.getOrElse { err ->
       CrashLogStore.recordThrowable("SOLO_BG_PRESENTATION", err)
+      AutomationCoordinator.debugLog(
+        "BG Presentation échec → fallback layout synthétique",
+        details = "${err.javaClass.simpleName}: ${err.message}",
+      )
       null
     }
 
     if (createdPresentation != null) {
       bgPresentation = createdPresentation
+      AutomationCoordinator.debugLog(
+        "Hôte background actif : Presentation + ImageReader (${widthPx}x${heightPx})",
+        details = "Drain frames actif pour éviter tout gel GPU",
+      )
     } else {
       val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
       val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
@@ -175,17 +192,20 @@ class KeepAliveForegroundService : Service() {
   }
 
   private fun releaseBackgroundPresentation() {
-    if (bgOffscreenRoot == null && bgPresentation == null && bgVirtualDisplay == null) return
+    if (bgOffscreenRoot == null && bgPresentation == null && bgVirtualDisplay == null && bgImageReader == null) return
     SoloWebViewHost.detachBackground()
     runCatching { bgPresentation?.dismiss() }
     runCatching { bgVirtualDisplay?.release() }
-    runCatching { bgSurface?.release() }
-    runCatching { bgSurfaceTexture?.release() }
+    runCatching { bgImageReader?.setOnImageAvailableListener(null, null) }
+    runCatching { bgImageReader?.close() }
+    runCatching { bgDrainThread?.quitSafely() }
     bgPresentation = null
     bgVirtualDisplay = null
-    bgSurface = null
-    bgSurfaceTexture = null
+    bgImageReader = null
+    bgDrainHandler = null
+    bgDrainThread = null
     bgOffscreenRoot = null
+    AutomationCoordinator.debugLog("Hôte background libéré → retour foreground")
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

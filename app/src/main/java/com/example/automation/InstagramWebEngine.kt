@@ -60,6 +60,10 @@ object InstagramWebEngine {
               event: evt,
               actionType: effectiveAction,
               url: url,
+              readyState: document.readyState || '',
+              vw: window.innerWidth || 0,
+              vh: window.innerHeight || 0,
+              bodyLen: bodyText.length,
               sample: sample.slice(0, 220)
             }, extra || {});
             window.PrTurboBridge.onInstagramDomEvent(JSON.stringify(payload));
@@ -211,6 +215,15 @@ object InstagramWebEngine {
             el.click();
           }
 
+          function collectBtnPreview(list) {
+            var arr = [];
+            for (var bi = 0; bi < list.length && arr.length < 5; bi++) {
+              var lbl = clean(list[bi].innerText || list[bi].textContent || list[bi].getAttribute('aria-label') || '');
+              if (lbl) arr.push(lbl.slice(0, 24));
+            }
+            return arr.join(' | ');
+          }
+
           // 0. Dismiss common Instagram mobile web popups ("Pas maintenant", cookies, etc.) — NEVER click "Utiliser Instagram Lite"!
           var allBtns = Array.prototype.slice.call(document.querySelectorAll('button, [role="button"], a[role="button"]')).filter(isVisible);
           var dismissPopupWords = ['pas maintenant', 'not now', 'continuer sur le web', 'continue on web', 'plus tard', 'autoriser tous les cookies', 'allow all cookies', 'accepter tout', 'refuser les cookies optionnels'];
@@ -226,12 +239,21 @@ object InstagramWebEngine {
           }
 
           // 1. Login wall detection (user logs in ONCE in the Instagram tab!)
+          var isAuthWallText = (lowerSample.indexOf('se connecter') >= 0 || lowerSample.indexOf('log in') >= 0) &&
+            (lowerSample.indexOf('mot de passe') >= 0 ||
+             lowerSample.indexOf('password') >= 0 ||
+             lowerSample.indexOf('créer un nouveau compte') >= 0 ||
+             lowerSample.indexOf('create new account') >= 0 ||
+             !!document.querySelector('input[type="password"]'));
           if (lowerUrl.indexOf('/accounts/login') >= 0 ||
               lowerUrl.indexOf('/accounts/emailsignup') >= 0 ||
               lowerUrl.indexOf('/challenge/') >= 0 ||
-              ((lowerSample.indexOf('se connecter') >= 0 || lowerSample.indexOf('log in') >= 0) &&
-               (lowerSample.indexOf('mot de passe') >= 0 || lowerSample.indexOf('password') >= 0 || !!document.querySelector('input[type="password"]')))) {
-            emit('ig_login_required', { reason: 'Connexion Instagram requise dans l\'onglet IG' });
+              isAuthWallText) {
+            emit('ig_login_required', {
+              reason: 'Connexion Instagram requise dans l\'onglet IG',
+              btnCount: allBtns.length,
+              btnLabels: collectBtnPreview(allBtns)
+            });
             return;
           }
 
@@ -346,7 +368,11 @@ object InstagramWebEngine {
               emit('ig_clicked', { label: clean(likeBtn.innerText || likeBtn.getAttribute('aria-label')), visualState: lbMeta.visualState, rect: lbMeta.rect });
               return;
             }
-            emit('ig_loading', { reason: 'Chargement du bouton J\'aime…' });
+            emit('ig_loading', {
+              reason: 'Chargement du bouton J\'aime…',
+              btnCount: allBtns.length,
+              btnLabels: collectBtnPreview(allBtns)
+            });
             return;
           }
 
@@ -656,7 +682,9 @@ object InstagramWebEngine {
 
           emit('ig_loading', {
             reason: profileHeaderEl ? 'Attente bouton profil dans l\'en-tête IG…' : 'Recherche bouton S\'abonner / Suivre…',
-            headerHandle: headerHandle
+            headerHandle: headerHandle,
+            btnCount: allBtns.length,
+            btnLabels: collectBtnPreview(allBtns)
           });
         } catch (err) {
           if (window.PrTurboBridge && window.PrTurboBridge.onJsError) {

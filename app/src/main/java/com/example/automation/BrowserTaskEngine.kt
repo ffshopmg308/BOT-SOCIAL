@@ -163,6 +163,62 @@ object BrowserTaskEngine {
     return null
   }
 
+  /**
+   * Resolves `intent://`, `instagram://user?username=foo`, and `l.instagram.com/?u=...`
+   * links into standard `https://www.instagram.com/...` URLs so WebView never cancels navigation.
+   */
+  fun resolveInstagramDeepLink(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return null
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("intent://")) {
+      return extractInstagramUrlFromIntentUri(trimmed)?.let { normalizeInstagramTargetUrl(it) }
+    }
+    if (lower.startsWith("instagram://")) {
+      val usernameMatch = Regex("[?&](?:username|user)=([a-zA-Z0-9._]{1,32})", RegexOption.IGNORE_CASE).find(trimmed)
+      if (usernameMatch != null) {
+        val uname = usernameMatch.groupValues[1].trimStart('@')
+        if (uname.isNotBlank()) return "https://www.instagram.com/$uname/"
+      }
+      val urlMatch = Regex("[?&]u=([^&]+)", RegexOption.IGNORE_CASE).find(trimmed)
+      if (urlMatch != null) {
+        val decoded = runCatching { URLDecoder.decode(urlMatch.groupValues[1], "UTF-8") }.getOrNull()
+        if (!decoded.isNullOrBlank() && isInstagramUrl(decoded)) return normalizeInstagramTargetUrl(decoded)
+      }
+      val afterScheme = trimmed.substringAfter("://").trimStart('/')
+      if (afterScheme.isNotBlank() && !afterScheme.startsWith("user", ignoreCase = true) && !afterScheme.startsWith("media", ignoreCase = true)) {
+        return normalizeInstagramTargetUrl("https://www.instagram.com/$afterScheme")
+      }
+      return InstagramWebEngine.INSTAGRAM_HOME_URL
+    }
+    if (lower.contains("l.instagram.com/")) {
+      val uMatch = Regex("[?&]u=([^&]+)", RegexOption.IGNORE_CASE).find(trimmed)
+      if (uMatch != null) {
+        val decoded = runCatching { URLDecoder.decode(uMatch.groupValues[1], "UTF-8") }.getOrNull()
+        if (!decoded.isNullOrBlank() && isInstagramUrl(decoded)) return normalizeInstagramTargetUrl(decoded)
+      }
+    }
+    return if (isInstagramUrl(trimmed)) normalizeInstagramTargetUrl(trimmed) else null
+  }
+
+  /**
+   * Ensures Instagram profile/media URLs keep canonical `https://www.instagram.com/.../` format
+   * to avoid extra HTTP 301 redirect hops inside background WebView.
+   */
+  fun normalizeInstagramTargetUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return InstagramWebEngine.INSTAGRAM_HOME_URL
+    val qIdx = trimmed.indexOf('?')
+    val base = if (qIdx >= 0) trimmed.substring(0, qIdx) else trimmed
+    val query = if (qIdx >= 0) trimmed.substring(qIdx) else ""
+    val normalizedBase = base
+      .replace(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+      .replace(Regex("^https://instagram\\.com", RegexOption.IGNORE_CASE), "https://www.instagram.com")
+      .replace(Regex("^https://m\\.instagram\\.com", RegexOption.IGNORE_CASE), "https://www.instagram.com")
+      .let { if (it.endsWith("/")) it else "$it/" }
+    return normalizedBase + query
+  }
+
   fun classifyTaskText(text: String, href: String? = null): TaskClassification {
     val combined = "${text.lowercase()} ${href.orEmpty().lowercase()}"
     if (!href.isNullOrBlank() && isKnownNonInstagramExternalUrl(href)) {
