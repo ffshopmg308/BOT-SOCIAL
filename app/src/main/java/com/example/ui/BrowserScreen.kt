@@ -259,6 +259,9 @@ fun BrowserScreen(
           )
           taskWv?.evaluateJavascript(script, null)
         }
+        is BrowserCommand.InjectRawPrJs -> {
+          taskWv?.evaluateJavascript(cmd.script, null)
+        }
         is BrowserCommand.InjectInstagramScan -> {
           val script = InstagramWebEngine.buildInstagramActionScript(
             actionType = cmd.actionType,

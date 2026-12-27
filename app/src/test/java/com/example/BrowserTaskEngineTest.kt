@@ -172,5 +172,22 @@ class BrowserTaskEngineTest {
     assertTrue(script.contains("www.instagram.c"))
     assertTrue(script.contains("pt.indexOf('en cours') >= 0"))
     assertTrue(script.contains("closest('a[href], button, [role=\"button\"]')"))
+    assertTrue(script.contains("vous avez une tâche en cours"))
+    assertTrue(script.contains("hasConflictNotice"))
+    assertTrue(script.contains("isResumeTaskBtnText"))
+    assertTrue(script.contains("tightBannerContext"))
+    assertTrue(script.contains("task_in_progress_conflict"))
+    assertTrue(script.contains("banner_no_button"))
+    assertTrue(script.contains("vous avez déjà pris cette tâche"))
+    assertTrue(script.contains("hasAlreadyTakenNotice"))
+    assertTrue(script.contains("markLastClickedCardSkipped"))
+    assertTrue(script.contains("task_already_taken"))
+    assertTrue(script.contains("__prTurboSkippedSlotMap"))
+
+    val unblockScript = BrowserTaskEngine.buildMyTasksUnblockScript()
+    assertTrue(unblockScript.contains("aucune tâche en cours"))
+    assertTrue(unblockScript.contains("annuler la tâche"))
+    assertTrue(unblockScript.contains("my_tasks_unblocked"))
+    assertTrue(unblockScript.contains("my_tasks_unblock_step"))
   }
 }

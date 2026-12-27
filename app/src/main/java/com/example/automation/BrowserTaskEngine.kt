@@ -599,14 +599,98 @@ object BrowserTaskEngine {
             return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.08;
           }
 
+          function hasConflictNotice(txt) {
+            var s = clean(txt || '').toLowerCase();
+            return s.indexOf('vous avez une tâche en cours') >= 0 ||
+              s.indexOf('vous avez une tache en cours') >= 0 ||
+              s.indexOf('vous avez déjà une tâche en cours') >= 0 ||
+              s.indexOf('vous avez deja une tache en cours') >= 0 ||
+              s.indexOf('vous avez une autre tâche en cours') >= 0 ||
+              s.indexOf('vous avez une autre tache en cours') >= 0 ||
+              s.indexOf('une tâche est en cours') >= 0 ||
+              s.indexOf('une tache est en cours') >= 0 ||
+              s.indexOf('une tâche est déjà en cours') >= 0 ||
+              s.indexOf('une tache est deja en cours') >= 0 ||
+              s.indexOf('tâche déjà en cours') >= 0 ||
+              s.indexOf('tache deja en cours') >= 0 ||
+              s.indexOf('terminez votre tâche en cours') >= 0 ||
+              s.indexOf('terminez d\'abord') >= 0;
+          }
+
+          function hasAlreadyTakenNotice(txt) {
+            var s = clean(txt || '').toLowerCase();
+            return s.indexOf('vous avez déjà pris cette tâche') >= 0 ||
+              s.indexOf('vous avez deja pris cette tache') >= 0 ||
+              s.indexOf('déjà pris cette tâche') >= 0 ||
+              s.indexOf('deja pris cette tache') >= 0 ||
+              s.indexOf('tâche déjà prise') >= 0 ||
+              s.indexOf('tache deja prise') >= 0 ||
+              s.indexOf('vous avez déjà accepté cette tâche') >= 0 ||
+              s.indexOf('vous avez deja accepte cette tache') >= 0 ||
+              s.indexOf('vous avez déjà effectué cette tâche') >= 0 ||
+              s.indexOf('vous avez deja effectue cette tache') >= 0 ||
+              s.indexOf('already taken this task') >= 0;
+          }
+
+          function markLastClickedCardSkipped() {
+            try {
+              if (window.__prTurboLastCardMarkedAlreadyTaken) return;
+              window.__prTurboLastCardMarkedAlreadyTaken = true;
+              if (window.__prTurboLastClickedCardEl) {
+                window.__prTurboLastClickedCardEl.__prTurboSkippedUntil = now + 90000;
+              }
+              if (typeof window.__prTurboLastClickedCardIdx === 'number' && window.__prTurboLastClickedCardIdx >= 0) {
+                window.__prTurboSkippedSlotMap = window.__prTurboSkippedSlotMap || {};
+                window.__prTurboSkippedSlotMap[String(window.__prTurboLastClickedCardIdx)] = now + 45000;
+              }
+            } catch (e) {}
+          }
+
+          function isResumeTaskBtnText(rawT, t) {
+            return rawT === 'continuer' ||
+              t === 'continuer' ||
+              t.indexOf('continuer') === 0 ||
+              t.indexOf('continuer la tâche') >= 0 ||
+              t.indexOf('continuer la tache') >= 0 ||
+              rawT === 'reprendre' ||
+              t === 'reprendre' ||
+              t.indexOf('reprendre') === 0 ||
+              t.indexOf('ouvrir l\'autre tâche') >= 0 ||
+              t.indexOf('ouvrir l\'autre tache') >= 0 ||
+              t.indexOf('ouvrir la tâche en cours') >= 0 ||
+              t.indexOf('ouvrir la tache en cours') >= 0 ||
+              t.indexOf('ouvrir la tâche') >= 0 ||
+              t.indexOf('ouvrir la tache') >= 0 ||
+              t.indexOf('voir la tâche') >= 0 ||
+              t.indexOf('voir la tache') >= 0 ||
+              t.indexOf('aller à la tâche') >= 0 ||
+              t.indexOf('aller a la tache') >= 0;
+          }
+
+          function tightBannerContext(el) {
+            var cur = el;
+            for (var ci = 0; ci < 3 && cur; ci++) {
+              var ct = clean(cur.innerText || '');
+              var cl = ct.toLowerCase();
+              if (cl.indexOf('tâche en cours') >= 0 || cl.indexOf('tache en cours') >= 0 || hasConflictNotice(cl)) {
+                if (ct.length <= 360) return ct;
+              }
+              if (ct.length >= 24 && ct.length <= 260) return ct;
+              cur = cur.parentElement;
+            }
+            return clean(el.parentElement ? el.parentElement.innerText : '').slice(0, 220);
+          }
+
           function findActiveModal() {
             var candidates = Array.prototype.slice.call(
-              document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-state="open"][role], div[class*="modal"], div[class*="sheet"], div[class*="drawer"]')
+              document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-state="open"][role], div[class*="modal"], div[class*="dialog"], div[class*="sheet"], div[class*="drawer"], div[class*="popup"]')
             ).filter(function(el) {
               if (!isRendered(el)) return false;
               var r = el.getBoundingClientRect();
-              if (r.height < 120 || r.width < 220) return false;
               var t = clean(el.innerText || '').toLowerCase();
+              var isCompactAlertBox = hasConflictNotice(t) || hasAlreadyTakenNotice(t);
+              if (r.width < 200) return false;
+              if (r.height < (isCompactAlertBox ? 56 : 120)) return false;
               return t.indexOf('commencer') >= 0 ||
                 t.indexOf('ouvrez le profil') >= 0 ||
                 t.indexOf('ouvrir le profil') >= 0 ||
@@ -615,8 +699,15 @@ object BrowserTaskEngine {
                 t.indexOf('confirmez votre') >= 0 ||
                 t.indexOf('un peu trop vite') >= 0 ||
                 t.indexOf('vous avez une autre tâche en cours') >= 0 ||
+                hasConflictNotice(t) ||
+                hasAlreadyTakenNotice(t) ||
                 t.indexOf('ouvrir l\'autre tâche') >= 0 ||
+                t.indexOf('ouvrir la tâche') >= 0 ||
+                t.indexOf('ouvrir la tache') >= 0 ||
                 t.indexOf('garder la tâche') >= 0 ||
+                t.indexOf('annuler la tâche') >= 0 ||
+                t.indexOf('annuler la tache') >= 0 ||
+                t.indexOf('abandonner') >= 0 ||
                 t.indexOf('en vérification') >= 0 ||
                 t.indexOf('en verification') >= 0 ||
                 t.indexOf('tâche suivante') >= 0 ||
@@ -648,6 +739,12 @@ object BrowserTaskEngine {
               return (t.indexOf('commencer') >= 0 && (t.indexOf('$') >= 0 || t.indexOf('€') >= 0 || t.indexOf('dans ') >= 0 || t.length <= 32)) ||
                 t.indexOf('ouvrir l\'autre tâche') >= 0 ||
                 t.indexOf('ouvrir l\'autre tache') >= 0 ||
+                t.indexOf('ouvrir la tâche') >= 0 ||
+                t.indexOf('ouvrir la tache') >= 0 ||
+                t.indexOf('continuer la tâche') >= 0 ||
+                t.indexOf('continuer la tache') >= 0 ||
+                t.indexOf('voir la tâche') >= 0 ||
+                t.indexOf('voir la tache') >= 0 ||
                 t.indexOf('garder la tâche') >= 0 ||
                 t.indexOf('garder la tache') >= 0 ||
                 t.indexOf('tâche suivante') >= 0 ||
@@ -669,18 +766,37 @@ object BrowserTaskEngine {
               for (var j = 0; j < 5 && p; j++) {
                 var st = window.getComputedStyle(p);
                 var pt = clean(p.innerText || '').toLowerCase();
-                if ((st.position === 'fixed' || st.position === 'absolute') && p.getBoundingClientRect().height > 150) {
+                if ((st.position === 'fixed' || st.position === 'absolute') && p.getBoundingClientRect().height > 120) {
                   return p;
                 }
                 if ((pt.indexOf('récompense') >= 0 && pt.indexOf('places restantes') >= 0) ||
                     (pt.indexOf('en cours') >= 0 && (pt.indexOf('ouvrez le profil') >= 0 || pt.indexOf('vérifier mon abonnement') >= 0 || pt.indexOf('vérifier mon j\'aime') >= 0)) ||
                     pt.indexOf('en vérification') >= 0 ||
                     pt.indexOf('vous avez une autre tâche en cours') >= 0 ||
+                    hasConflictNotice(pt) ||
                     pt.indexOf('un peu trop vite') >= 0) {
                   return p;
                 }
                 p = p.parentElement;
               }
+            }
+            // Last fallback: fixed/floating conflict or already-taken dialog/alert (even if CTA is only Fermer/OK/×)
+            var conflictContainers = Array.prototype.slice.call(document.querySelectorAll('div, section, aside')).filter(function(el) {
+              if (!isRendered(el)) return false;
+              var st = window.getComputedStyle(el);
+              if (st.position !== 'fixed' && st.position !== 'absolute') return false;
+              var r = el.getBoundingClientRect();
+              if (r.width < 200 || r.height < 48 || r.height > (window.innerHeight || 900) * 0.92) return false;
+              var ct = clean(el.innerText || '').toLowerCase();
+              return ct.length <= 900 && (hasConflictNotice(ct) || hasAlreadyTakenNotice(ct));
+            });
+            if (conflictContainers.length > 0) {
+              conflictContainers.sort(function(a, b) {
+                var aa = a.getBoundingClientRect().width * a.getBoundingClientRect().height;
+                var ab = b.getBoundingClientRect().width * b.getBoundingClientRect().height;
+                return aa - ab;
+              });
+              return conflictContainers[0];
             }
             return null;
           }
@@ -776,9 +892,10 @@ object BrowserTaskEngine {
 
           // 2. If a task modal is open, HANDLE IT EXCLUSIVELY (never click cards behind it!)
           if (activeModal) {
+            var isConflictModalNow = hasConflictNotice(modalText);
             // 2a-0. Accidental cancel/report popup ("Garder la tâche" / "Ne pas annuler" / "Continuer la tâche")
-            // ONLY preserve the task when we are NOT explicitly cancelling a stuck/broken task.
-            if (!$allowCancelJs) {
+            // ONLY preserve the task when we are NOT explicitly cancelling a stuck/broken task and NOT handling an active-task conflict popup.
+            if (!$allowCancelJs && !isConflictModalNow) {
               var keepBtn = clickables.find(function(el) {
                 var t = textOf(el);
                 if (isForbiddenDangerBtn(t)) return false;
@@ -857,31 +974,47 @@ object BrowserTaskEngine {
               }
             }
 
-            // 2a-2. Check if modal reports an expired / full / error task
-            if (modalText.indexOf('expirée') >= 0 || modalText.indexOf('expiree') >= 0 ||
+            // 2a-2. Check if modal reports an expired / full / already taken / error task
+            var isAlreadyTakenModal = hasAlreadyTakenNotice(modalText) ||
+              modalText.indexOf('déjà effectuée') >= 0 || modalText.indexOf('deja effectuee') >= 0;
+            if (isAlreadyTakenModal ||
+                modalText.indexOf('expirée') >= 0 || modalText.indexOf('expiree') >= 0 ||
                 modalText.indexOf('plus de places') >= 0 || modalText.indexOf('places prises') >= 0 ||
                 modalText.indexOf('toutes les places sont prises') >= 0 ||
                 modalText.indexOf('indisponible') >= 0 ||
-                modalText.indexOf('déjà effectuée') >= 0 || modalText.indexOf('deja effectuee') >= 0 ||
                 modalText.indexOf('erreur de vérification') >= 0) {
+              markLastClickedCardSkipped();
               var fullNextBtn = clickables.find(function(el) {
                 var t = textOf(el);
-                return !isForbiddenDangerBtn(t) && nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
+                return !isForbiddenDangerBtn(t) && t.indexOf('mes tâches') < 0 && t.indexOf('mes taches') < 0 &&
+                  nextWords.some(function(w) { return t.indexOf(w) >= 0; }) && t.length <= 36;
               });
               if (fullNextBtn) {
                 clickWithLock(fullNextBtn, 280);
-                emit('places_taken', { label: labelOf(fullNextBtn), handle: modalHandle });
-                emit('clicked_next', { label: labelOf(fullNextBtn), handle: modalHandle });
+                if (isAlreadyTakenModal) {
+                  emit('task_already_taken', { label: labelOf(fullNextBtn), handle: modalHandle });
+                } else {
+                  emit('places_taken', { label: labelOf(fullNextBtn), handle: modalHandle });
+                  emit('clicked_next', { label: labelOf(fullNextBtn), handle: modalHandle });
+                }
                 return;
               }
               var cancelBtn = clickables.find(function(el) {
+                var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
                 var t = textOf(el);
-                if (isForbiddenDangerBtn(t)) return false;
-                return (cancelWords.some(function(w) { return t.indexOf(w) >= 0; }) || t === 'fermer' || t === 'close') && t.length <= 28;
+                var al = clean(el.getAttribute('aria-label') || '').toLowerCase();
+                if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+                return (cancelWords.some(function(w) { return t.indexOf(w) >= 0; }) ||
+                  t === 'fermer' || t === 'close' || t === 'ok' || t === 'compris' || t === 'd\'accord' ||
+                  rawT === '×' || rawT === 'x' || rawT === '✕' || al === 'close' || al === 'fermer') && t.length <= 28;
               });
               if (cancelBtn) {
-                clickWithLock(cancelBtn, 360);
-                emit('modal_closed_error', { handle: modalHandle, label: labelOf(cancelBtn) });
+                clickWithLock(cancelBtn, 320);
+                emit(isAlreadyTakenModal ? 'task_already_taken' : 'modal_closed_error', { handle: modalHandle, label: labelOf(cancelBtn) });
+                return;
+              }
+              if (isAlreadyTakenModal) {
+                emit('task_already_taken', { handle: modalHandle, label: 'Déjà prise' });
                 return;
               }
             }
@@ -954,14 +1087,64 @@ object BrowserTaskEngine {
               return;
             }
 
-            // 2a-6. PR Social conflict modal: "Vous avez une autre tâche en cours" -> "Ouvrir l'autre tâche"!
+            // 2a-6. PR Social conflict modal: "Vous avez une tâche en cours" / "Vous avez une autre tâche en cours"
             var openOtherBtn = clickables.find(function(el) {
               var t = textOf(el);
-              return t.indexOf('ouvrir l\'autre tâche') >= 0 || t.indexOf('ouvrir l\'autre tache') >= 0;
+              if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+              if (cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; })) return false;
+              if (t.indexOf('ouvrir l\'autre tâche') >= 0 || t.indexOf('ouvrir l\'autre tache') >= 0) return true;
+              if (!isConflictModalNow) return false;
+              var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
+              return isResumeTaskBtnText(rawT, t) || t === 'ouvrir' || t === 'voir';
             });
-            if (openOtherBtn) {
-              clickWithLock(openOtherBtn, 650);
-              emit('modal_cta_clicked', { label: labelOf(openOtherBtn), handle: modalHandle });
+            if (isConflictModalNow || openOtherBtn) {
+              if ($allowCancelJs) {
+                var conflictCancelFirst = clickables.find(function(el) {
+                  var t = textOf(el);
+                  return !isForbiddenDangerBtn(t) && t.length <= 32 && cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; });
+                });
+                if (conflictCancelFirst) {
+                  clickWithLock(conflictCancelFirst, 480);
+                  emit('modal_closed_error', { handle: modalHandle, label: labelOf(conflictCancelFirst) });
+                  return;
+                }
+                if (openOtherBtn) {
+                  clickWithLock(openOtherBtn, 600);
+                  emit('task_in_progress_conflict', { action: 'resume_to_cancel', label: labelOf(openOtherBtn), handle: modalHandle });
+                  return;
+                }
+              } else if (openOtherBtn) {
+                clickWithLock(openOtherBtn, 650);
+                emit('task_in_progress_conflict', { action: 'resume', label: labelOf(openOtherBtn), handle: modalHandle });
+                return;
+              }
+              var conflictCancelBtn = clickables.find(function(el) {
+                var t = textOf(el);
+                return !isForbiddenDangerBtn(t) && t.length <= 32 && cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; });
+              });
+              if (conflictCancelBtn) {
+                clickWithLock(conflictCancelBtn, 480);
+                emit('task_in_progress_conflict', { action: 'cancel', label: labelOf(conflictCancelBtn), handle: modalHandle });
+                return;
+              }
+              var conflictDismissBtn = clickables.find(function(el) {
+                var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
+                var t = textOf(el);
+                var al = clean(el.getAttribute('aria-label') || '').toLowerCase();
+                if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+                return t === 'fermer' || t === 'close' || t === 'ok' || t === 'compris' || t === 'd\'accord' ||
+                  rawT === '×' || rawT === 'x' || rawT === '✕' || al === 'close' || al === 'fermer';
+              });
+              if (conflictDismissBtn) {
+                clickWithLock(conflictDismissBtn, 420);
+                emit('task_in_progress_conflict', {
+                  action: $allowCancelJs ? 'dismiss_to_cancel' : 'dismiss',
+                  label: labelOf(conflictDismissBtn),
+                  handle: modalHandle
+                });
+                return;
+              }
+              emit('task_in_progress_conflict', { action: 'stuck', label: 'Conflit tâche en cours bloqué', handle: modalHandle });
               return;
             }
 
@@ -983,8 +1166,11 @@ object BrowserTaskEngine {
               modalText.indexOf('verification...') < 0 &&
               modalText.indexOf('vérification…') < 0 &&
               modalText.indexOf('verification…') < 0 &&
+              !isConflictModalNow &&
+              !hasAlreadyTakenNotice(modalText) &&
               modalText.indexOf('vous avez une autre tâche') < 0 &&
               modalText.indexOf('ouvrir l\'autre tâche') < 0 &&
+              modalText.indexOf('ouvrir la tâche') < 0 &&
               modalText.indexOf('garder la tâche') < 0 &&
               modalText.indexOf('un peu trop vite') < 0 &&
               modalText.indexOf('revérifier') < 0;
@@ -1171,12 +1357,14 @@ object BrowserTaskEngine {
           // 3. NO MODAL OPEN — Cancel stuck task (re-open via Continuer) OR Verify button
           if ($allowCancelJs) {
             var cancelResumeBtn = clickables.find(function(el) {
+              var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
               var t = textOf(el);
-              return t === 'continuer' || t.indexOf('continuer') === 0 || t === 'reprendre' || t.indexOf('ouvrir l\'autre tâche') >= 0;
+              if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+              return isResumeTaskBtnText(rawT, t);
             });
             if (cancelResumeBtn) {
               clickWithLock(cancelResumeBtn, 650);
-              emit('modal_cta_clicked', { label: 'Continuer pour annuler', handle: extractHandle(cardTextOf(cancelResumeBtn)) });
+              emit('modal_cta_clicked', { label: 'Continuer pour annuler', handle: extractHandle(tightBannerContext(cancelResumeBtn)) });
               return;
             }
             emit('scan_idle', { blockedCount: 0, clickableCount: clickables.length });
@@ -1193,14 +1381,16 @@ object BrowserTaskEngine {
               if (r.width < 40 || r.height < 22) return false;
               var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
               var t = textOf(el);
-              return rawT === 'continuer' || t === 'continuer' || t.indexOf('continuer') === 0 || rawT === 'reprendre' || t.indexOf('ouvrir l\'autre tâche') >= 0;
+              if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+              return isResumeTaskBtnText(rawT, t);
             });
             var validBannerContinue = allResumeBtns.find(function(el) {
-              var ctx = cardTextOf(el).toLowerCase();
+              var ctx = tightBannerContext(el).toLowerCase();
+              if (ctx.indexOf('instagram') >= 0) return true;
               return !nonIg.some(function(nw) { return ctx.indexOf(nw) >= 0; });
             });
             if (validBannerContinue) {
-              var rCtx = cardTextOf(validBannerContinue);
+              var rCtx = tightBannerContext(validBannerContinue);
               var rHandle = extractHandle(rCtx);
               clickWithLock(validBannerContinue, 650);
               emit('opening_task', {
@@ -1222,12 +1412,14 @@ object BrowserTaskEngine {
             }
             // If PR Social closed the modal after returning from IG, click "Continuer" on "Tâche en cours" banner to re-open modal!
             var resumeBannerBtn = clickables.find(function(el) {
+              var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
               var t = textOf(el);
-              return t === 'continuer' || t.indexOf('continuer') === 0 || t === 'reprendre' || t.indexOf('ouvrir l\'autre tâche') >= 0;
+              if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+              return isResumeTaskBtnText(rawT, t);
             });
             if (resumeBannerBtn) {
               clickWithLock(resumeBannerBtn, 650);
-              emit('modal_cta_clicked', { label: 'Continuer pour vérifier', handle: extractHandle(cardTextOf(resumeBannerBtn)) });
+              emit('modal_cta_clicked', { label: 'Continuer pour vérifier', handle: extractHandle(tightBannerContext(resumeBannerBtn)) });
               return;
             }
           }
@@ -1253,13 +1445,16 @@ object BrowserTaskEngine {
 
             // 5a. HIGHEST PRIORITY on PR Social: "Tâche en cours" -> "Continuer" button!
             var continueBtn = clickables.find(function(el) {
+              var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
               var t = textOf(el);
-              if (t !== 'continuer' && t.indexOf('continuer') !== 0 && t !== 'reprendre' && t.indexOf('ouvrir l\'autre tâche') < 0) return false;
-              var ctx = cardTextOf(el).toLowerCase();
+              if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
+              if (!isResumeTaskBtnText(rawT, t)) return false;
+              var ctx = tightBannerContext(el).toLowerCase();
+              if (ctx.indexOf('instagram') >= 0) return true;
               return !nonIg.some(function(nw) { return ctx.indexOf(nw) >= 0; });
             });
             if (continueBtn) {
-              var cCtx = cardTextOf(continueBtn);
+              var cCtx = tightBannerContext(continueBtn);
               var cHandle = extractHandle(cCtx);
               clickWithLock(continueBtn, 650);
               emit('opening_task', {
@@ -1269,6 +1464,52 @@ object BrowserTaskEngine {
                 cardSample: cCtx.slice(0, 120)
               });
               return;
+            }
+
+            // 5a-bis. If PR Social shows an active-task conflict notice ("Vous avez une tâche en cours") with NO resume button on /tasks,
+            // do NOT spam task cards — escalate cleanly so Kotlin can unblock via /my-tasks!
+            if (hasConflictNotice(lowerSample)) {
+              emit('task_in_progress_conflict', {
+                action: 'banner_no_button',
+                label: 'Vous avez une tâche en cours',
+                handle: extractHandle(sample)
+              });
+              return;
+            }
+
+            // 5a-ter. If PR Social displays an inline toast/banner "Vous avez déjà pris cette tâche",
+            // close it if it has a close button, mark the last clicked card skipped once per toast, and continue to another task card!
+            if (hasAlreadyTakenNotice(lowerSample)) {
+              var toastCandidates = Array.prototype.slice.call(document.querySelectorAll('div, section, aside, p, span, [role="alert"], [role="status"]')).filter(function(el) {
+                if (!isVisible(el)) return false;
+                var ct = clean(el.innerText || '').toLowerCase();
+                return ct.length <= 280 && hasAlreadyTakenNotice(ct);
+              });
+              toastCandidates.sort(function(a, b) {
+                var aa = a.getBoundingClientRect().width * a.getBoundingClientRect().height;
+                var ab = b.getBoundingClientRect().width * b.getBoundingClientRect().height;
+                return aa - ab;
+              });
+              var toastEl = toastCandidates[0];
+              if (toastEl && !toastEl.__prTurboAlreadyHandled) {
+                toastEl.__prTurboAlreadyHandled = true;
+                markLastClickedCardSkipped();
+                var toastCloseBtn = Array.prototype.slice.call(toastEl.querySelectorAll('button, a, [role="button"]')).filter(isVisible).find(function(el) {
+                  var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
+                  var t = textOf(el);
+                  var al = clean(el.getAttribute('aria-label') || '').toLowerCase();
+                  return t === 'fermer' || t === 'close' || t === 'ok' || t === 'compris' ||
+                    rawT === '×' || rawT === 'x' || rawT === '✕' || al === 'close' || al === 'fermer';
+                });
+                if (toastCloseBtn) {
+                  clickWithLock(toastCloseBtn, 240);
+                }
+                emit('task_already_taken', {
+                  label: 'Vous avez déjà pris cette tâche',
+                  handle: extractHandle(toastEl.innerText || sample)
+                });
+                if (toastCloseBtn) return;
+              }
             }
 
             // 5b. Direct Instagram anchor links on page (TurboAbonnés fast path)
@@ -1307,6 +1548,7 @@ object BrowserTaskEngine {
             }
 
             var blockedFound = 0;
+            var taskCardSlotIdx = 0;
             for (var i = 0; i < taskCandidates.length; i++) {
               var el = taskCandidates[i];
               var bt = textOf(el);
@@ -1374,6 +1616,15 @@ object BrowserTaskEngine {
               var actionType = isLikeContext(card, href) ? 'LIKE' : 'FOLLOW';
               if ($followOnlyJs && actionType === 'LIKE') continue;
 
+              var curSlotIdx = taskCardSlotIdx++;
+              if (el.__prTurboSkippedUntil && now < el.__prTurboSkippedUntil) continue;
+              if (window.__prTurboSkippedSlotMap && window.__prTurboSkippedSlotMap[String(curSlotIdx)] && now < window.__prTurboSkippedSlotMap[String(curSlotIdx)]) continue;
+
+              window.__prTurboLastClickedCardEl = el;
+              window.__prTurboLastClickedCardIdx = curSlotIdx;
+              window.__prTurboLastCardClickAt = now;
+              window.__prTurboLastCardMarkedAlreadyTaken = false;
+
               if (igHref) {
                 window.__prTurboClickLockUntil = now + 650;
                 emit('ig_task_found', { taskUrl: href, actionType: actionType, label: labelOf(el), handle: handle, cardSample: card.slice(0, 120) });
@@ -1398,4 +1649,140 @@ object BrowserTaskEngine {
       })();
     """.trimIndent()
   }
+
+  /**
+   * Recovery script run on https://pr.social/my-tasks when an in-progress task blocks /tasks
+   * ("Vous avez une tâche en cours"). Finds and cancels the stuck in-progress task cleanly,
+   * or confirms "Aucune tâche en cours" so automation can immediately return to /tasks.
+   */
+  fun buildMyTasksUnblockScript(stepCooldownMs: Long = 550L): String = """
+    (function() {
+      try {
+        if (!window.PrTurboBridge) return;
+        var now = Date.now();
+        if (window.__prTurboMyTasksLockUntil && now < window.__prTurboMyTasksLockUntil) return;
+
+        function clean(s) {
+          return String(s || '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+        }
+        function textOf(el) {
+          return clean((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+        }
+        function isVisible(el) {
+          if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+          var r = el.getBoundingClientRect();
+          if (r.width < 18 || r.height < 18) return false;
+          if (r.bottom < 0 || r.top > (window.innerHeight || 900) + 40) return false;
+          var st = window.getComputedStyle(el);
+          return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.08;
+        }
+        function clickEl(el, lockMs) {
+          window.__prTurboMyTasksLockUntil = now + (lockMs || $stepCooldownMs);
+          try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {}
+          el.click();
+        }
+        function emit(evt, extra) {
+          var payload = Object.assign({
+            event: evt,
+            url: location.href || '',
+            title: document.title || ''
+          }, extra || {});
+          window.PrTurboBridge.onDomEvent(JSON.stringify(payload));
+        }
+
+        var bodyLower = clean(document.body ? document.body.innerText : '').toLowerCase();
+        var modal = Array.prototype.slice.call(
+          document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], div[class*="modal"], div[class*="sheet"], div[class*="drawer"]')
+        ).find(function(el) {
+          if (!isVisible(el)) return false;
+          var r = el.getBoundingClientRect();
+          return r.width >= 200 && r.height >= 100;
+        });
+
+        if (modal) {
+          var modalBtns = Array.prototype.slice.call(modal.querySelectorAll('button, a, [role="button"]')).filter(isVisible);
+          var confirmCancel = modalBtns.find(function(el) {
+            var t = textOf(el);
+            if (t.indexOf('garder') >= 0 || t.indexOf('ne pas annuler') >= 0 || t === 'non' || t === 'fermer' || t === 'retour') return false;
+            return t.indexOf('annuler la tâche') >= 0 ||
+              t.indexOf('annuler la tache') >= 0 ||
+              t.indexOf('oui, annuler') >= 0 ||
+              t.indexOf('confirmer') >= 0 ||
+              t.indexOf('abandonner') >= 0 ||
+              t === 'annuler' ||
+              t === 'oui';
+          });
+          if (confirmCancel) {
+            clickEl(confirmCancel, 700);
+            emit('my_tasks_unblock_step', { label: clean(confirmCancel.innerText || 'Annuler') });
+            return;
+          }
+        }
+
+        if (bodyLower.indexOf('aucune tâche en cours') >= 0 || bodyLower.indexOf('aucune tache en cours') >= 0) {
+          emit('my_tasks_unblocked', { cleared: true, label: 'Aucune tâche en cours' });
+          return;
+        }
+
+        var allBtns = Array.prototype.slice.call(document.querySelectorAll('button, a, [role="button"]')).filter(function(el) {
+          if (!isVisible(el)) return false;
+          var r = el.getBoundingClientRect();
+          if (r.top > (window.innerHeight || 900) - 70 && textOf(el).length < 28) return false;
+          return true;
+        });
+
+        // If "En cours" tab shows 0 count directly and is selected, we are done
+        var zeroInProgressTab = allBtns.find(function(el) {
+          var t = textOf(el);
+          return /^0\s+en\s+cours$/.test(t);
+        });
+        if (zeroInProgressTab && bodyLower.indexOf('en cours') >= 0 && bodyLower.indexOf('aucune') >= 0) {
+          emit('my_tasks_unblocked', { cleared: true, label: '0 en cours' });
+          return;
+        }
+
+        // Direct cancel / abandon button on the in-progress task row
+        var rowCancelBtn = allBtns.find(function(el) {
+          var t = textOf(el);
+          if (t.indexOf('garder') >= 0 || t.indexOf('ne pas annuler') >= 0 || t.indexOf('signaler') >= 0 || t.indexOf('lien ne fonctionne pas') >= 0) return false;
+          return t.indexOf('annuler la tâche') >= 0 ||
+            t.indexOf('annuler la tache') >= 0 ||
+            t.indexOf('abandonner') >= 0 ||
+            t === 'annuler' ||
+            t === 'supprimer';
+        });
+        if (rowCancelBtn) {
+          clickEl(rowCancelBtn, 700);
+          emit('my_tasks_unblock_step', { label: clean(rowCancelBtn.innerText || 'Annuler') });
+          return;
+        }
+
+        // Otherwise open the listed in-progress task ("Continuer" / "Ouvrir" / card) so its modal reveals "Annuler la tâche"
+        var openRowBtn = allBtns.find(function(el) {
+          var t = textOf(el);
+          if (t.indexOf('tout afficher') >= 0 || t.indexOf('accueil') >= 0 || t.indexOf('mes tâches') >= 0 || t.indexOf('portefeuille') >= 0) return false;
+          return t === 'continuer' || t.indexOf('continuer') === 0 || t === 'reprendre' || t.indexOf('ouvrir') === 0 || t.indexOf('voir la tâche') >= 0;
+        });
+        if (openRowBtn) {
+          clickEl(openRowBtn, 650);
+          emit('my_tasks_unblock_step', { label: clean(openRowBtn.innerText || 'Ouvrir') });
+          return;
+        }
+
+        // Ensure "En cours" filter tab is selected if user landed on another tab
+        var enCoursTab = allBtns.find(function(el) {
+          var t = textOf(el);
+          return /^\d+\s+en\s+cours$/.test(t) || t === 'en cours';
+        });
+        if (enCoursTab && enCoursTab.getBoundingClientRect().top < 420) {
+          clickEl(enCoursTab, 650);
+          emit('my_tasks_unblock_step', { label: 'Onglet En cours' });
+        }
+      } catch (err) {
+        if (window.PrTurboBridge && window.PrTurboBridge.onJsError) {
+          window.PrTurboBridge.onJsError(String(err && err.message ? err.message : err), location.href || '');
+        }
+      }
+    })();
+  """.trimIndent()
 }

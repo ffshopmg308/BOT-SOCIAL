@@ -119,6 +119,9 @@ class SlotAutomationEngine(
   private var verifyWaitTicks = 0
   private var modalWaitTicks = 0
   private var cancelWaitTicks = 0
+  private var isRecoveringInProgressTask = false
+  private var inProgressConflictCount = 0
+  private var lastInProgressConflictAtMs = 0L
   private var inspectRequested = false
   private var isInspectingMyTasks = false
   private var tasksSinceLastInspect = 0
@@ -131,6 +134,7 @@ class SlotAutomationEngine(
   private var preVerifyJob: Job? = null
   private var reverifyJob: Job? = null
   private var inspectJob: Job? = null
+  private var recoveryJob: Job? = null
   private var lastPushAtMs = 0L
 
   fun currentFollows(): Int = followsDone
@@ -216,6 +220,7 @@ class SlotAutomationEngine(
     preVerifyJob?.cancel()
     reverifyJob?.cancel()
     inspectJob?.cancel()
+    recoveryJob?.cancel()
     resetTaskTransientState()
     SlotStateProvider.sendLog(context, slotIndex, LogLevel.INFO, "Arrêté : $reason", category = LogCategory.SYSTEM)
     pushState(force = true)
@@ -256,6 +261,10 @@ class SlotAutomationEngine(
   fun onPrPageFinished(url: String) {
     prUrl = url
     isPrLoading = false
+    if (isRecoveringInProgressTask && url.contains("/my-tasks", ignoreCase = true)) {
+      emitPrScan()
+      return
+    }
     if (isInspectingMyTasks && url.contains("/my-tasks", ignoreCase = true)) {
       web.evaluatePrJs(buildMyTasksScrapeScript())
       return
@@ -367,6 +376,7 @@ class SlotAutomationEngine(
           noTaskIdleTicks = 0
           modalWaitTicks = 0
           verifyWaitTicks = 0
+          inProgressConflictCount = 0
           val taskUrl = obj.optString("taskUrl", "")
           val resolvedHandle = handle.ifBlank { extractHandleFromUrl(taskUrl) }
           if (taskUrl.isBlank() || !BrowserTaskEngine.isInstagramUrl(taskUrl)) return@runCatching
@@ -444,6 +454,7 @@ class SlotAutomationEngine(
           allowClickReverifyNow = false
           reverifyAttempts = 0
           lastReverifyAllowedAtMs = 0L
+          inProgressConflictCount = 0
           if (handle.isNotBlank()) markSkipped(handle, COMPLETED_TTL_MS)
           tasksSinceLastInspect++
           if (cycleBreakEnabled && tasksInCycle >= cycleMaxTasks) {
@@ -461,14 +472,73 @@ class SlotAutomationEngine(
             runMyTasksInspectionNow()
           }
         }
-        "verify_failed", "modal_closed_error" -> {
+        "verify_failed" -> {
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          shouldCancelModal = true
+          cancelWaitTicks = 0
+          reverifyAttempts = 0
+          if (handle.isNotBlank()) markSkipped(handle, FAILED_TTL_MS)
+          phase = AutomationPhase.SCANNING_BROWSER
+          telemetry = "Non vérifiée → annulation tâche en cours"
+          pushState(force = false)
+          emitPrScan()
+        }
+        "task_in_progress_conflict" -> {
+          val action = obj.optString("action", "resume")
+          val nowMs = System.currentTimeMillis()
+          if (nowMs - lastInProgressConflictAtMs > 35_000L) {
+            inProgressConflictCount = 0
+          }
+          lastInProgressConflictAtMs = nowMs
+          inProgressConflictCount++
+          noTaskIdleTicks = 0
+          modalWaitTicks = 0
+          verifyWaitTicks = 0
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          val needsUnblock = action in setOf("stuck", "banner_no_button") ||
+            (action in setOf("dismiss", "dismiss_to_cancel") && inProgressConflictCount >= 2) ||
+            inProgressConflictCount >= 3
+          if (needsUnblock) {
+            startMyTasksUnblockRecovery()
+          } else {
+            if (!shouldCancelModal) phase = AutomationPhase.SCANNING_BROWSER
+            telemetry = "Tâche en cours ($action • #$inProgressConflictCount)…"
+            pushState(force = false)
+          }
+        }
+        "my_tasks_unblock_step" -> {
+          noTaskIdleTicks = 0
+          telemetry = "Mes tâches : ${label.ifBlank { "nettoyage" }}…"
+          pushState(force = false)
+        }
+        "my_tasks_unblocked" -> {
+          finishMyTasksUnblockRecovery(label.ifBlank { "Tâche en cours libérée" })
+        }
+        "task_already_taken" -> {
+          noTaskIdleTicks = 0
+          modalWaitTicks = 0
+          verifyWaitTicks = 0
+          shouldCancelModal = false
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          inProgressConflictCount = 0
+          if (handle.isNotBlank()) markSkipped(handle, FAILED_TTL_MS)
+          skippedCount++
+          phase = AutomationPhase.SCANNING_BROWSER
+          telemetry = "Tâche déjà prise → recherche autre tâche"
+          pushState(force = false)
+        }
+        "modal_closed_error" -> {
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
           shouldCancelModal = false
           reverifyAttempts = 0
+          inProgressConflictCount = 0
           if (handle.isNotBlank()) markSkipped(handle, FAILED_TTL_MS)
           phase = AutomationPhase.SCANNING_BROWSER
-          telemetry = "Tâche annulée/non validée → suivante"
+          telemetry = "Tâche annulée → suivante"
           pushState(force = false)
         }
         "clicked_verify" -> {
@@ -486,6 +556,7 @@ class SlotAutomationEngine(
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
           shouldCancelModal = false
+          inProgressConflictCount = 0
           phase = AutomationPhase.SCANNING_BROWSER
           phaseLabel = "Recherche tâche"
           telemetry = "Recherche prochaine tâche…"
@@ -499,7 +570,7 @@ class SlotAutomationEngine(
         "scan_idle" -> {
           if (shouldCancelModal) {
             cancelWaitTicks++
-            if (cancelWaitTicks >= 3) {
+            if (cancelWaitTicks >= 6) {
               cancelWaitTicks = 0
               shouldCancelModal = false
             }
@@ -802,14 +873,20 @@ class SlotAutomationEngine(
 
   private fun emitPrScan() {
     if (!isRunning || isPaused || pendingIgUrl.isNotBlank() || isPrLoading || isInspectingMyTasks) return
-    val now = System.currentTimeMillis()
-    if (preVerifyBlockedUntilMs > 0L && now < preVerifyBlockedUntilMs) return
-    if (lastReverifyAllowedAtMs > 0L && now < lastReverifyAllowedAtMs) return
     val stepCooldown = if (useCustomTimingsMs) {
       (timings.domClickDelayMs * 2L).coerceAtLeast(0L)
     } else {
       (timings.domClickDelayMs * 2L).coerceIn(300L, 1_800L)
     }
+    if (isRecoveringInProgressTask) {
+      if (prUrl.contains("/my-tasks", ignoreCase = true)) {
+        web.evaluatePrJs(BrowserTaskEngine.buildMyTasksUnblockScript(stepCooldown))
+      }
+      return
+    }
+    val now = System.currentTimeMillis()
+    if (preVerifyBlockedUntilMs > 0L && now < preVerifyBlockedUntilMs) return
+    if (lastReverifyAllowedAtMs > 0L && now < lastReverifyAllowedAtMs) return
     val script = BrowserTaskEngine.buildDomActionScript(
       site = TaskSite.PR_SOCIAL,
       phaseName = phase.name,
@@ -826,6 +903,47 @@ class SlotAutomationEngine(
       directTurboVerify = false,
     )
     web.evaluatePrJs(script)
+  }
+
+  private fun startMyTasksUnblockRecovery() {
+    if (isRecoveringInProgressTask || !isRunning || isPaused) return
+    isRecoveringInProgressTask = true
+    shouldCancelModal = false
+    waitingForVerifyOutcome = false
+    allowClickReverifyNow = false
+    phase = AutomationPhase.SCANNING_BROWSER
+    phaseLabel = "Déblocage tâche"
+    telemetry = "Déblocage « tâche en cours » via Mes tâches…"
+    SlotStateProvider.sendLog(context, slotIndex, LogLevel.WARNING, "Blocage « Vous avez une tâche en cours » → nettoyage via Mes tâches", category = LogCategory.WEB)
+    pushState(force = true)
+    web.loadPrUrl(MY_TASKS_URL)
+    recoveryJob?.cancel()
+    recoveryJob = scope.launch {
+      delay(10_500L)
+      if (isRecoveringInProgressTask) {
+        finishMyTasksUnblockRecovery("Délai atteint → retour tâches")
+      }
+    }
+  }
+
+  private fun finishMyTasksUnblockRecovery(reason: String) {
+    recoveryJob?.cancel()
+    recoveryJob = null
+    if (!isRecoveringInProgressTask) return
+    isRecoveringInProgressTask = false
+    inProgressConflictCount = 0
+    lastInProgressConflictAtMs = 0L
+    shouldCancelModal = false
+    cancelWaitTicks = 0
+    noTaskIdleTicks = 0
+    phase = AutomationPhase.SCANNING_BROWSER
+    phaseLabel = "Analyse PR Social"
+    telemetry = "$reason → retour tâches"
+    SlotStateProvider.sendLog(context, slotIndex, LogLevel.SUCCESS, "Mes tâches : $reason", category = LogCategory.WEB)
+    pushState(force = true)
+    if (isRunning && !isPaused) {
+      web.loadPrUrl(TaskSite.PR_SOCIAL.tasksUrl)
+    }
   }
 
   private fun emitIgScan() {
@@ -1045,6 +1163,11 @@ class SlotAutomationEngine(
     verifyWaitTicks = 0
     modalWaitTicks = 0
     cancelWaitTicks = 0
+    isRecoveringInProgressTask = false
+    inProgressConflictCount = 0
+    lastInProgressConflictAtMs = 0L
+    recoveryJob?.cancel()
+    recoveryJob = null
   }
 
   private fun normalizeUrlKey(url: String): String =

@@ -51,6 +51,7 @@ sealed class BrowserCommand {
     val followOnly: Boolean = true,
     val directTurboVerify: Boolean = true,
   ) : BrowserCommand()
+  data class InjectRawPrJs(val script: String) : BrowserCommand()
   data class InjectInstagramScan(
     val actionType: IgActionType,
     val stepCooldownMs: Long,
@@ -132,6 +133,10 @@ object AutomationCoordinator {
   private var verifyConfirmWaitTicks = 0
   private var cancelWaitingTicks = 0
   private var shouldCancelCurrentModal = false
+  private var isRecoveringInProgressTask = false
+  private var inProgressConflictCount = 0
+  private var lastInProgressConflictAtMs = 0L
+  private var myTasksRecoveryJob: Job? = null
   private var waitingForVerifyOutcome = false
   private var allowClickReverifyNow = false
   private var reverifyAttempts = 0
@@ -341,6 +346,11 @@ object AutomationCoordinator {
     verifyConfirmWaitTicks = 0
     cancelWaitingTicks = 0
     shouldCancelCurrentModal = false
+    isRecoveringInProgressTask = false
+    inProgressConflictCount = 0
+    lastInProgressConflictAtMs = 0L
+    myTasksRecoveryJob?.cancel()
+    myTasksRecoveryJob = null
     waitingForVerifyOutcome = false
     allowClickReverifyNow = false
     reverifyAttempts = 0
@@ -488,6 +498,11 @@ object AutomationCoordinator {
     verifyConfirmWaitTicks = 0
     cancelWaitingTicks = 0
     shouldCancelCurrentModal = false
+    isRecoveringInProgressTask = false
+    inProgressConflictCount = 0
+    lastInProgressConflictAtMs = 0L
+    myTasksRecoveryJob?.cancel()
+    myTasksRecoveryJob = null
     waitingForVerifyOutcome = false
     allowClickReverifyNow = false
     reverifyAttempts = 0
@@ -817,6 +832,8 @@ object AutomationCoordinator {
     val alert = BrowserTaskEngine.detectPageAlert(url, title, "")
     if (alert == PageAlertType.LOGIN_REQUIRED || alert == PageAlertType.GOOGLE_OAUTH) {
       triggerUserAlert(alert, "Connecte-toi manuellement puis appuie sur Reprendre.")
+    } else if (isRecoveringInProgressTask && _state.value.isRunning && !_state.value.isPaused && url.contains("/my-tasks", ignoreCase = true)) {
+      emitImmediateDomScan()
     } else if (_state.value.isRunning && !_state.value.isPaused && _state.value.pendingTask == null) {
       emitImmediateDomScan()
     }
@@ -1372,6 +1389,7 @@ object AutomationCoordinator {
           noTaskIdleTicks = 0
           modalWaitingTicks = 0
           verifyWaitingTicks = 0
+          inProgressConflictCount = 0
           val taskUrl = obj.optString("taskUrl", "")
           val resolvedHandle = handle.ifBlank { extractHandleFromIgUrl(taskUrl) }
           if (isTargetRecentlySkipped(taskUrl, resolvedHandle)) {
@@ -1473,6 +1491,7 @@ object AutomationCoordinator {
           verifyConfirmWaitTicks = 0
           verifyAttemptsForCurrentTask = 0
           modalWaitingTicks = 0
+          inProgressConflictCount = 0
           if (handle.isNotBlank()) markHandleSkipped(handle, COMPLETED_HANDLE_TTL_MS)
           // Accumulate the exact reward printed by PR Social ONCE per confirmed task
           val rewardToAdd = if (!currentTaskRewardCounted && currentTaskRewardUsd > 0.0) currentTaskRewardUsd else 0.0
@@ -1520,14 +1539,88 @@ object AutomationCoordinator {
           reverifyAttempts = 0
           lastReverifyAllowedAtMs = 0L
           verifyConfirmWaitTicks = 0
+          shouldCancelCurrentModal = _state.value.activeSite == TaskSite.PR_SOCIAL
+          cancelWaitingTicks = 0
           if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
-          log(LogLevel.WARNING, "Vérification non détectée (${handle.ifBlank { label }})", category = LogCategory.DOM)
+          log(LogLevel.WARNING, "Vérification non détectée (${handle.ifBlank { label }}) — libération tâche", category = LogCategory.DOM)
           _state.update {
             it.copy(
               phase = AutomationPhase.SCANNING_BROWSER,
-              hudTelemetry = "Non vérifiée — tâche suivante",
+              hudTelemetry = "Non vérifiée — annulation tâche en cours",
             )
           }
+          emitImmediateDomScan()
+        }
+
+        "task_in_progress_conflict" -> {
+          val action = obj.optString("action", "resume")
+          val nowMs = System.currentTimeMillis()
+          if (nowMs - lastInProgressConflictAtMs > 35_000L) {
+            inProgressConflictCount = 0
+          }
+          lastInProgressConflictAtMs = nowMs
+          inProgressConflictCount++
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          logDomThrottled(
+            LogLevel.INFO,
+            "Tâche en cours détectée ($action • #${inProgressConflictCount})",
+            details = label.ifBlank { handle.ifBlank { null } },
+            category = LogCategory.DOM,
+          )
+          val needsMyTasksUnblock = action in setOf("stuck", "banner_no_button") ||
+            (action in setOf("dismiss", "dismiss_to_cancel") && inProgressConflictCount >= 2) ||
+            inProgressConflictCount >= 3
+          if (needsMyTasksUnblock) {
+            startMyTasksUnblockRecovery()
+          } else {
+            if (!shouldCancelCurrentModal && _state.value.phase != AutomationPhase.SCANNING_BROWSER) {
+              _state.update {
+                it.copy(
+                  phase = AutomationPhase.SCANNING_BROWSER,
+                  hudTelemetry = "Reprise de la tâche en cours…",
+                )
+              }
+            }
+          }
+        }
+
+        "my_tasks_unblock_step" -> {
+          noTaskIdleTicks = 0
+          logDomThrottled(LogLevel.INFO, "Déblocage Mes tâches : $label", category = LogCategory.WEB)
+          _state.update { it.copy(hudTelemetry = "Mes tâches : $label…") }
+        }
+
+        "my_tasks_unblocked" -> {
+          finishMyTasksUnblockRecovery(label.ifBlank { "Tâche en cours libérée" })
+        }
+
+        "task_already_taken" -> {
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          shouldCancelCurrentModal = false
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          inProgressConflictCount = 0
+          if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
+          _state.update {
+            it.copy(
+              alreadyDoneSkipped = it.alreadyDoneSkipped + 1,
+              phase = AutomationPhase.SCANNING_BROWSER,
+              hudTelemetry = "Tâche déjà prise — recherche suivante…",
+            )
+          }
+          persistStats()
+          logDomThrottled(
+            LogLevel.INFO,
+            "Vous avez déjà pris cette tâche — fermée, passage à une autre",
+            details = handle.ifBlank { label.ifBlank { null } },
+            category = LogCategory.ANTI_BOT,
+          )
         }
 
         "modal_closed_error" -> {
@@ -1540,6 +1633,7 @@ object AutomationCoordinator {
           lastReverifyAllowedAtMs = 0L
           reverifyCooldownJob?.cancel()
           reverifyCooldownJob = null
+          inProgressConflictCount = 0
           if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
           log(LogLevel.WARNING, "Tâche indisponible fermée (${handle.ifBlank { label }})", category = LogCategory.ANTI_BOT)
           _state.update {
@@ -1562,7 +1656,7 @@ object AutomationCoordinator {
             }
           } else if (shouldCancelCurrentModal) {
             cancelWaitingTicks++
-            if (cancelWaitingTicks >= 4) {
+            if (cancelWaitingTicks >= 5) {
               cancelWaitingTicks = 0
               shouldCancelCurrentModal = false
               _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER) }
@@ -1579,8 +1673,14 @@ object AutomationCoordinator {
             if (modalWaitingTicks >= 6) {
               modalWaitingTicks = 0
               if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
-              log(LogLevel.WARNING, "Modale bloquée — passage suivant", details = obj.optString("modalSample"), category = LogCategory.DOM)
-              _state.update { it.copy(phase = AutomationPhase.NEXT_TASK) }
+              shouldCancelCurrentModal = _state.value.activeSite == TaskSite.PR_SOCIAL
+              cancelWaitingTicks = 0
+              log(LogLevel.WARNING, "Modale bloquée — libération tâche suivante", details = obj.optString("modalSample"), category = LogCategory.DOM)
+              _state.update {
+                it.copy(
+                  phase = if (_state.value.activeSite == TaskSite.PR_SOCIAL) AutomationPhase.SCANNING_BROWSER else AutomationPhase.NEXT_TASK,
+                )
+              }
             }
           }
         }
@@ -1625,6 +1725,7 @@ object AutomationCoordinator {
           modalWaitingTicks = 0
           verifyWaitingTicks = 0
           shouldCancelCurrentModal = false
+          inProgressConflictCount = 0
           logDomThrottled(LogLevel.INFO, "Passage tâche suivante ($label)", category = LogCategory.DOM)
           _state.update {
             it.copy(
@@ -1637,7 +1738,7 @@ object AutomationCoordinator {
         "scan_idle" -> {
           if (shouldCancelCurrentModal) {
             cancelWaitingTicks++
-            if (cancelWaitingTicks >= 3) {
+            if (cancelWaitingTicks >= 6) {
               cancelWaitingTicks = 0
               shouldCancelCurrentModal = false
             }
@@ -1660,6 +1761,7 @@ object AutomationCoordinator {
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
           shouldCancelCurrentModal = false
+          inProgressConflictCount = 0
           _state.update {
             it.copy(
               phase = AutomationPhase.SCANNING_BROWSER,
@@ -2202,17 +2304,70 @@ object AutomationCoordinator {
     }
   }
 
+  private fun startMyTasksUnblockRecovery() {
+    if (isRecoveringInProgressTask) return
+    val s = _state.value
+    if (!s.isRunning || s.isPaused || s.activeSite != TaskSite.PR_SOCIAL) return
+    isRecoveringInProgressTask = true
+    shouldCancelCurrentModal = false
+    waitingForVerifyOutcome = false
+    allowClickReverifyNow = false
+    _state.update {
+      it.copy(
+        phase = AutomationPhase.SCANNING_BROWSER,
+        hudTelemetry = "Déblocage « tâche en cours » via Mes tâches…",
+      )
+    }
+    log(LogLevel.WARNING, "Blocage « Vous avez une tâche en cours » → ouverture Mes tâches pour libérer", category = LogCategory.WEB)
+    _browserCommands.tryEmit(BrowserCommand.LoadUrl("https://pr.social/my-tasks"))
+    myTasksRecoveryJob?.cancel()
+    myTasksRecoveryJob = scope.launch {
+      delay(10_500L)
+      if (isRecoveringInProgressTask) {
+        finishMyTasksUnblockRecovery("Délai atteint → retour tâches")
+      }
+    }
+  }
+
+  private fun finishMyTasksUnblockRecovery(reason: String) {
+    myTasksRecoveryJob?.cancel()
+    myTasksRecoveryJob = null
+    if (!isRecoveringInProgressTask) return
+    isRecoveringInProgressTask = false
+    inProgressConflictCount = 0
+    lastInProgressConflictAtMs = 0L
+    shouldCancelCurrentModal = false
+    cancelWaitingTicks = 0
+    noTaskIdleTicks = 0
+    _state.update {
+      it.copy(
+        phase = AutomationPhase.SCANNING_BROWSER,
+        hudTelemetry = "$reason → retour PR Social",
+      )
+    }
+    log(LogLevel.SUCCESS, "Mes tâches : $reason", category = LogCategory.WEB)
+    if (_state.value.isRunning && !_state.value.isPaused) {
+      _browserCommands.tryEmit(BrowserCommand.LoadUrl(TaskSite.PR_SOCIAL.tasksUrl))
+    }
+  }
+
   private fun emitImmediateDomScan() {
     val s = _state.value
     if (!s.isRunning || s.isPaused || s.pendingTask != null || s.isPageLoading || s.activeAlert != PageAlertType.NONE) return
-    val now = System.currentTimeMillis()
-    if (preVerifyBlockedUntilMs > 0L && now < preVerifyBlockedUntilMs) return
-    if (lastReverifyAllowedAtMs > 0L && now < lastReverifyAllowedAtMs) return
     val stepCooldown = if (s.useCustomTimingsMs) {
       (s.timings.domClickDelayMs * 2L).coerceAtLeast(0L)
     } else {
       (s.timings.domClickDelayMs * 2L).coerceIn(300L, 1_800L)
     }
+    if (isRecoveringInProgressTask) {
+      if (s.currentUrl.contains("/my-tasks", ignoreCase = true)) {
+        _browserCommands.tryEmit(BrowserCommand.InjectRawPrJs(BrowserTaskEngine.buildMyTasksUnblockScript(stepCooldown)))
+      }
+      return
+    }
+    val now = System.currentTimeMillis()
+    if (preVerifyBlockedUntilMs > 0L && now < preVerifyBlockedUntilMs) return
+    if (lastReverifyAllowedAtMs > 0L && now < lastReverifyAllowedAtMs) return
     _browserCommands.tryEmit(
       BrowserCommand.InjectDomScan(
         site = s.activeSite,
