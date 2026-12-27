@@ -4,13 +4,21 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Presentation
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.view.Surface
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -40,9 +48,18 @@ class KeepAliveForegroundService : Service() {
   private var wakeLock: PowerManager.WakeLock? = null
   private var overlay: FloatingCounterOverlay? = null
 
+  // Offscreen VirtualDisplay + Presentation so Solo Mode PR Social & Instagram WebViews
+  // keep real mobile viewport layout, rendering, and DOM hydration when MainActivity is in background.
+  private var bgPresentation: Presentation? = null
+  private var bgVirtualDisplay: VirtualDisplay? = null
+  private var bgSurface: Surface? = null
+  private var bgSurfaceTexture: SurfaceTexture? = null
+  private var bgOffscreenRoot: FrameLayout? = null
+
   override fun onCreate() {
     super.onCreate()
     AutomationCoordinator.init(applicationContext)
+    SoloWebViewHost.init(applicationContext)
     MultiSlotCoordinator.init(applicationContext)
     if (!AutomationCoordinator.state.value.isAccessibilityEnabled &&
       AutomationConfig.isAccessibilityServiceEnabledInSettings(
@@ -74,7 +91,10 @@ class KeepAliveForegroundService : Service() {
           runCatching { overlay?.syncWithState(state, multi) }
             .onFailure { CrashLogStore.recordThrowable("FLOATING_HUD", it) }
 
+          syncSoloBackgroundPresentation(state)
+
           if (!shouldStayActive(state, multi)) {
+            releaseBackgroundPresentation()
             overlay?.hide()
             releaseWakeLock()
             stopForegroundCompat()
@@ -100,8 +120,77 @@ class KeepAliveForegroundService : Service() {
     }
   }
 
+  private fun syncSoloBackgroundPresentation(state: AutomationState) {
+    val needBackgroundHost = state.isRunning && !state.isAppInForeground && state.useEmbeddedInstagram
+    if (needBackgroundHost) {
+      ensureBackgroundPresentation()
+    } else {
+      releaseBackgroundPresentation()
+    }
+  }
+
+  private fun ensureBackgroundPresentation() {
+    if (bgOffscreenRoot != null) return
+    val widthPx = 412
+    val heightPx = 892
+    val root = FrameLayout(applicationContext).apply {
+      layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+    }
+    bgOffscreenRoot = root
+
+    val createdPresentation = runCatching {
+      val tex = SurfaceTexture(0).apply { setDefaultBufferSize(widthPx, heightPx) }
+      val surf = Surface(tex)
+      val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+      val vd = dm.createVirtualDisplay(
+        "prturbo_solo_background",
+        widthPx,
+        heightPx,
+        160,
+        surf,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+      )
+      bgSurfaceTexture = tex
+      bgVirtualDisplay = vd
+      bgSurface = surf
+      Presentation(applicationContext, vd.display).apply {
+        setContentView(root)
+        show()
+      }
+    }.getOrElse { err ->
+      CrashLogStore.recordThrowable("SOLO_BG_PRESENTATION", err)
+      null
+    }
+
+    if (createdPresentation != null) {
+      bgPresentation = createdPresentation
+    } else {
+      val wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+      val hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+      root.measure(wSpec, hSpec)
+      root.layout(0, 0, widthPx, heightPx)
+    }
+
+    SoloWebViewHost.attachBackground(root, createdPresentation?.window)
+  }
+
+  private fun releaseBackgroundPresentation() {
+    if (bgOffscreenRoot == null && bgPresentation == null && bgVirtualDisplay == null) return
+    SoloWebViewHost.detachBackground()
+    runCatching { bgPresentation?.dismiss() }
+    runCatching { bgVirtualDisplay?.release() }
+    runCatching { bgSurface?.release() }
+    runCatching { bgSurfaceTexture?.release() }
+    bgPresentation = null
+    bgVirtualDisplay = null
+    bgSurface = null
+    bgSurfaceTexture = null
+    bgOffscreenRoot = null
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      releaseBackgroundPresentation()
       overlay?.hide()
       releaseWakeLock()
       stopForegroundCompat()
@@ -110,8 +199,10 @@ class KeepAliveForegroundService : Service() {
     }
     val state = AutomationCoordinator.state.value
     val multi = MultiSlotCoordinator.state.value
+    syncSoloBackgroundPresentation(state)
     runCatching { overlay?.syncWithState(state, multi) }
     if (!startForegroundCompat(buildNotification(state, multi)) || !shouldStayActive(state, multi)) {
+      releaseBackgroundPresentation()
       overlay?.hide()
       releaseWakeLock()
       stopForegroundCompat()
@@ -134,6 +225,7 @@ class KeepAliveForegroundService : Service() {
     AutomationCoordinator.setKeepAliveServiceActive(false)
     stateObserverJob?.cancel()
     watchdogJob?.cancel()
+    releaseBackgroundPresentation()
     runCatching { overlay?.hide() }
     overlay = null
     releaseWakeLock()

@@ -650,7 +650,7 @@ object InstagramWebEngine {
           var mainBtns = Array.prototype.slice.call(mainRoot.querySelectorAll(btnSelector)).filter(function(b) {
             if (!isRenderedBox(b)) return false;
             var r = b.getBoundingClientRect();
-            return r.top >= 36 && r.top <= maxTop && r.width >= 48 && r.height >= 24;
+            return r.top >= 0 && r.top <= maxTop && r.width >= 48 && r.height >= 24;
           });
           if (handleFollowMatch(mainBtns, true)) return;
 

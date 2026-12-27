@@ -184,6 +184,11 @@ class BrowserTaskEngineTest {
     assertTrue(script.contains("task_already_taken"))
     assertTrue(script.contains("__prTurboSkippedSlotMap"))
 
+    assertTrue(script.contains("cancel_step_clicked"))
+    assertTrue(script.contains("confirmer l\\'annulation"))
+    assertTrue(script.contains("if (\$allowClickVerify && !\$allowCancelJs)".replace("\$allowClickVerify", "true").replace("\$allowCancelJs", "true")))
+    assertFalse("Must NEVER click Verify solely because handle was skipped/failed!", script.contains("|| (modalHandle && isSkippedSig(modalHandle))"))
+
     val unblockScript = BrowserTaskEngine.buildMyTasksUnblockScript()
     assertTrue(unblockScript.contains("aucune tâche en cours"))
     assertTrue(unblockScript.contains("annuler la tâche"))

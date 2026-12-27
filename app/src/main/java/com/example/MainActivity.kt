@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.AutomationConfig
 import com.example.automation.AutomationCoordinator
+import com.example.automation.SoloWebViewHost
 import com.example.licensing.LicenseManager
 import com.example.support.SupportViewModel
 import com.example.ui.LicenseGateScreen
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    SoloWebViewHost.init(applicationContext)
 
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),

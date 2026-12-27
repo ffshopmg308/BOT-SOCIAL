@@ -230,6 +230,11 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
       val cm = CookieManager.getInstance()
       cm.setAcceptCookie(true)
       cm.setAcceptThirdPartyCookies(this, true)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        runCatching { setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true) }
+      }
+      onResume()
+      resumeTimers()
       settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
@@ -237,9 +242,10 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         userAgentString = BrowserTaskEngine.cleanChromeUserAgent(userAgentString)
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         mediaPlaybackRequiresUserGesture = true
-        if (isInstagram) {
-          loadsImagesAutomatically = !(engine?.dataSaverEnabled ?: true)
-        }
+        // Keep loadsImagesAutomatically=true so Instagram React & captchas load cleanly;
+        // DataSaverInterceptor filters media/font requests selectively.
+        loadsImagesAutomatically = true
+        blockNetworkImage = false
       }
       addJavascriptInterface(bridge, "PrTurboBridge")
       webChromeClient = WebChromeClient()
@@ -247,6 +253,12 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
           val u = request?.url?.toString().orEmpty()
           if (isInstagram) {
+            val lower = u.lowercase()
+            if (lower.startsWith("intent://") || lower.startsWith("instagram://") || lower.startsWith("market://")) {
+              val extracted = BrowserTaskEngine.extractInstagramUrlFromIntentUri(u)
+              if (extracted != null) view?.loadUrl(extracted)
+              return true
+            }
             return !BrowserTaskEngine.isInstagramUrl(u)
           }
           if (BrowserTaskEngine.isAllowedBrowserHost(u)) return false
@@ -257,7 +269,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
           val reqUrl = request?.url?.toString()
           val saver = engine?.dataSaverEnabled ?: true
           val blocked = if (isInstagram) {
-            DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, saver)
+            DataSaverInterceptor.shouldBlockInstagramRequest(reqUrl, saver, engine?.currentIgUrl().orEmpty())
           } else {
             DataSaverInterceptor.shouldBlockTaskSiteRequest(reqUrl, saver)
           }

@@ -133,6 +133,7 @@ object AutomationCoordinator {
   private var verifyConfirmWaitTicks = 0
   private var cancelWaitingTicks = 0
   private var shouldCancelCurrentModal = false
+  private var allowVerifyForCurrentTask = false
   private var isRecoveringInProgressTask = false
   private var inProgressConflictCount = 0
   private var lastInProgressConflictAtMs = 0L
@@ -346,6 +347,7 @@ object AutomationCoordinator {
     verifyConfirmWaitTicks = 0
     cancelWaitingTicks = 0
     shouldCancelCurrentModal = false
+    allowVerifyForCurrentTask = false
     isRecoveringInProgressTask = false
     inProgressConflictCount = 0
     lastInProgressConflictAtMs = 0L
@@ -498,6 +500,7 @@ object AutomationCoordinator {
     verifyConfirmWaitTicks = 0
     cancelWaitingTicks = 0
     shouldCancelCurrentModal = false
+    allowVerifyForCurrentTask = false
     isRecoveringInProgressTask = false
     inProgressConflictCount = 0
     lastInProgressConflictAtMs = 0L
@@ -1486,6 +1489,7 @@ object AutomationCoordinator {
           reverifyCooldownJob = null
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           reverifyAttempts = 0
           lastReverifyAllowedAtMs = 0L
           verifyConfirmWaitTicks = 0
@@ -1536,6 +1540,7 @@ object AutomationCoordinator {
           reverifyCooldownJob = null
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           reverifyAttempts = 0
           lastReverifyAllowedAtMs = 0L
           verifyConfirmWaitTicks = 0
@@ -1603,6 +1608,7 @@ object AutomationCoordinator {
           modalWaitingTicks = 0
           verifyWaitingTicks = 0
           shouldCancelCurrentModal = false
+          allowVerifyForCurrentTask = false
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
           inProgressConflictCount = 0
@@ -1623,10 +1629,29 @@ object AutomationCoordinator {
           )
         }
 
+        "cancel_step_clicked" -> {
+          noTaskIdleTicks = 0
+          modalWaitingTicks = 0
+          verifyWaitingTicks = 0
+          allowVerifyForCurrentTask = false
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          shouldCancelCurrentModal = true
+          cancelWaitingTicks = 0
+          logDomThrottled(LogLevel.INFO, "Annulation tâche en cours (${label.ifBlank { "clic" }})", details = handle.ifBlank { null }, category = LogCategory.DOM)
+          _state.update {
+            it.copy(
+              phase = AutomationPhase.SCANNING_BROWSER,
+              hudTelemetry = "Annulation : ${label.ifBlank { "confirmation" }}…",
+            )
+          }
+        }
+
         "modal_closed_error" -> {
           modalWaitingTicks = 0
           cancelWaitingTicks = 0
           shouldCancelCurrentModal = false
+          allowVerifyForCurrentTask = false
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
           reverifyAttempts = 0
@@ -1658,13 +1683,14 @@ object AutomationCoordinator {
             cancelWaitingTicks++
             if (cancelWaitingTicks >= 5) {
               cancelWaitingTicks = 0
-              shouldCancelCurrentModal = false
-              _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER) }
+              log(LogLevel.WARNING, "Annulation modale bloquée — déblocage via Mes tâches", details = obj.optString("modalSample"), category = LogCategory.WEB)
+              startMyTasksUnblockRecovery()
             }
           } else if (_state.value.phase == AutomationPhase.VERIFYING_TASK) {
             verifyWaitingTicks++
             if (verifyWaitingTicks >= 8) {
               verifyWaitingTicks = 0
+              allowVerifyForCurrentTask = false
               log(LogLevel.INFO, "Bouton Vérifier introuvable — reprise scan tâches", details = obj.optString("modalSample"), category = LogCategory.DOM)
               _state.update { it.copy(phase = AutomationPhase.SCANNING_BROWSER, hudTelemetry = "Reprise scan tâches…") }
             }
@@ -1672,6 +1698,7 @@ object AutomationCoordinator {
             modalWaitingTicks++
             if (modalWaitingTicks >= 6) {
               modalWaitingTicks = 0
+              allowVerifyForCurrentTask = false
               if (handle.isNotBlank()) markHandleSkipped(handle, FAILED_HANDLE_TTL_MS)
               shouldCancelCurrentModal = _state.value.activeSite == TaskSite.PR_SOCIAL
               cancelWaitingTicks = 0
@@ -1738,9 +1765,10 @@ object AutomationCoordinator {
         "scan_idle" -> {
           if (shouldCancelCurrentModal) {
             cancelWaitingTicks++
-            if (cancelWaitingTicks >= 6) {
+            if (cancelWaitingTicks >= 4) {
               cancelWaitingTicks = 0
-              shouldCancelCurrentModal = false
+              startMyTasksUnblockRecovery()
+              return@runCatching
             }
           }
           val blocked = obj.optInt("blockedCount", 0)
@@ -1760,6 +1788,7 @@ object AutomationCoordinator {
           verifyConfirmWaitTicks = 0
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           shouldCancelCurrentModal = false
           inProgressConflictCount = 0
           _state.update {
@@ -1926,6 +1955,8 @@ object AutomationCoordinator {
     igConfirmedDoneForCurrentTask = false
     igRecoveryReloadCount = 0
     currentTaskRewardCounted = false
+    allowVerifyForCurrentTask = false
+    shouldCancelCurrentModal = false
 
     val useWeb = s.useEmbeddedInstagram
     val task = PendingIgTask(
@@ -2096,6 +2127,7 @@ object AutomationCoordinator {
       IgScreenOutcome.READY_TO_ACT -> {
         recordTaskTimestamp(System.currentTimeMillis())
         shouldCancelCurrentModal = false
+        allowVerifyForCurrentTask = true
         verifyWaitingTicks = 0
         verifyAttemptsForCurrentTask = 0
         if (task.handle.isNotBlank()) markHandleSkipped(task.handle, COMPLETED_HANDLE_TTL_MS)
@@ -2116,6 +2148,7 @@ object AutomationCoordinator {
 
       IgScreenOutcome.ALREADY_DONE -> {
         shouldCancelCurrentModal = false
+        allowVerifyForCurrentTask = true
         verifyWaitingTicks = 0
         verifyAttemptsForCurrentTask = 0
         if (task.handle.isNotBlank()) markHandleSkipped(task.handle, COMPLETED_HANDLE_TTL_MS)
@@ -2134,6 +2167,7 @@ object AutomationCoordinator {
       }
 
       IgScreenOutcome.LOGIN_REQUIRED -> {
+        allowVerifyForCurrentTask = false
         _state.update {
           it.copy(
             pendingTask = null,
@@ -2149,6 +2183,7 @@ object AutomationCoordinator {
       else -> {
         if (task.handle.isNotBlank()) markHandleSkipped(task.handle, FAILED_HANDLE_TTL_MS)
         markHandleSkipped(normalizeUrlKey(task.url), FAILED_HANDLE_TTL_MS)
+        allowVerifyForCurrentTask = false
         shouldCancelCurrentModal = task.site == TaskSite.PR_SOCIAL
         cancelWaitingTicks = 0
         incrementError("Instagram : $reason", details = task.url, category = LogCategory.WEB)
@@ -2158,7 +2193,7 @@ object AutomationCoordinator {
             lastTaskLatencyMs = latency,
             browserPane = if (it.browserPane == BrowserPane.SPLIT) BrowserPane.SPLIT else BrowserPane.TASKS,
             phase = if (task.site == TaskSite.PR_SOCIAL) AutomationPhase.SCANNING_BROWSER else AutomationPhase.NEXT_TASK,
-            hudTelemetry = "Tâche ignorée ($reason)",
+            hudTelemetry = "Tâche annulée ($reason)",
           )
         }
       }
@@ -2337,6 +2372,7 @@ object AutomationCoordinator {
     inProgressConflictCount = 0
     lastInProgressConflictAtMs = 0L
     shouldCancelCurrentModal = false
+    allowVerifyForCurrentTask = false
     cancelWaitingTicks = 0
     noTaskIdleTicks = 0
     _state.update {
@@ -2373,7 +2409,7 @@ object AutomationCoordinator {
         site = s.activeSite,
         phaseName = s.phase.name,
         allowOpenTask = s.phase == AutomationPhase.SCANNING_BROWSER && !shouldCancelCurrentModal && !waitingForVerifyOutcome,
-        allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK && !shouldCancelCurrentModal,
+        allowClickVerify = s.phase == AutomationPhase.VERIFYING_TASK && allowVerifyForCurrentTask && !shouldCancelCurrentModal,
         allowClickNext = s.phase == AutomationPhase.NEXT_TASK && !shouldCancelCurrentModal,
         skipComments = s.skipComments,
         skippedHandlesJson = currentSkippedHandlesJson(),

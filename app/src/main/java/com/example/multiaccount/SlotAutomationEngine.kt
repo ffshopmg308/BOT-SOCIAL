@@ -65,7 +65,7 @@ class SlotAutomationEngine(
   private var cooldownRemainingSec = 0
   private var liveBalanceUsd = -1.0
   private var prUrl = TaskSite.PR_SOCIAL.tasksUrl
-  private var igUrl = InstagramWebEngine.INSTAGRAM_HOME_URL
+  @Volatile private var igUrl = InstagramWebEngine.INSTAGRAM_HOME_URL
   private var isPrLoading = false
   private var isIgLoading = false
   private var phaseLabel = "Session isolée"
@@ -110,6 +110,7 @@ class SlotAutomationEngine(
   private var igLinkClickPendingHandle = ""
   private var igLinkFallbackTicks = 0
   private var shouldCancelModal = false
+  private var allowVerifyForCurrentTask = false
   private var waitingForVerifyOutcome = false
   private var allowClickReverifyNow = false
   private var reverifyAttempts = 0
@@ -142,6 +143,7 @@ class SlotAutomationEngine(
   fun currentStatus(): SlotRunStatus = status
   fun currentTelemetry(): String = telemetry
   fun isRunningActive(): Boolean = isRunning
+  fun currentIgUrl(): String = igUrl
 
   fun start() {
     refreshConfigFromMain()
@@ -452,6 +454,7 @@ class SlotAutomationEngine(
           reverifyJob?.cancel()
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           reverifyAttempts = 0
           lastReverifyAllowedAtMs = 0L
           inProgressConflictCount = 0
@@ -475,6 +478,7 @@ class SlotAutomationEngine(
         "verify_failed" -> {
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           shouldCancelModal = true
           cancelWaitTicks = 0
           reverifyAttempts = 0
@@ -521,6 +525,7 @@ class SlotAutomationEngine(
           modalWaitTicks = 0
           verifyWaitTicks = 0
           shouldCancelModal = false
+          allowVerifyForCurrentTask = false
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
           inProgressConflictCount = 0
@@ -530,9 +535,23 @@ class SlotAutomationEngine(
           telemetry = "Tâche déjà prise → recherche autre tâche"
           pushState(force = false)
         }
+        "cancel_step_clicked" -> {
+          noTaskIdleTicks = 0
+          modalWaitTicks = 0
+          verifyWaitTicks = 0
+          allowVerifyForCurrentTask = false
+          waitingForVerifyOutcome = false
+          allowClickReverifyNow = false
+          shouldCancelModal = true
+          cancelWaitTicks = 0
+          phase = AutomationPhase.SCANNING_BROWSER
+          telemetry = "Annulation : ${label.ifBlank { "confirmation" }}…"
+          pushState(force = false)
+        }
         "modal_closed_error" -> {
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           shouldCancelModal = false
           reverifyAttempts = 0
           inProgressConflictCount = 0
@@ -555,6 +574,7 @@ class SlotAutomationEngine(
           noTaskIdleTicks = 0
           waitingForVerifyOutcome = false
           allowClickReverifyNow = false
+          allowVerifyForCurrentTask = false
           shouldCancelModal = false
           inProgressConflictCount = 0
           phase = AutomationPhase.SCANNING_BROWSER
@@ -570,9 +590,10 @@ class SlotAutomationEngine(
         "scan_idle" -> {
           if (shouldCancelModal) {
             cancelWaitTicks++
-            if (cancelWaitTicks >= 6) {
+            if (cancelWaitTicks >= 4) {
               cancelWaitTicks = 0
-              shouldCancelModal = false
+              startMyTasksUnblockRecovery()
+              return@runCatching
             }
           }
           noTaskIdleTicks++
@@ -595,10 +616,17 @@ class SlotAutomationEngine(
               verifyWaitTicks = 0
               phase = AutomationPhase.NEXT_TASK
             }
+          } else if (shouldCancelModal) {
+            cancelWaitTicks++
+            if (cancelWaitTicks >= 5) {
+              cancelWaitTicks = 0
+              startMyTasksUnblockRecovery()
+            }
           } else {
             modalWaitTicks++
             if (modalWaitTicks >= 7) {
               modalWaitTicks = 0
+              allowVerifyForCurrentTask = false
               if (handle.isNotBlank()) markSkipped(handle, FAILED_TTL_MS)
               shouldCancelModal = true
             }
@@ -740,6 +768,8 @@ class SlotAutomationEngine(
     isIgLoading = true
     igLinkClickPendingHandle = ""
     igLinkFallbackTicks = 0
+    allowVerifyForCurrentTask = false
+    shouldCancelModal = false
     phase = AutomationPhase.OPENING_IG_WEB
     phaseLabel = "Action IG (${action.label})"
     telemetry = "${action.label} ${handle.ifBlank { "IG" }}…"
@@ -768,6 +798,7 @@ class SlotAutomationEngine(
         if (finishedHandle.isNotBlank()) markSkipped(finishedHandle, COMPLETED_TTL_MS)
         markSkipped(normalizeUrlKey(finishedUrl), COMPLETED_TTL_MS)
         shouldCancelModal = false
+        allowVerifyForCurrentTask = true
         phase = AutomationPhase.VERIFYING_TASK
         phaseLabel = "Vérification PR"
         telemetry = "${finishedAction.label} OK → Vérifier PR"
@@ -778,6 +809,7 @@ class SlotAutomationEngine(
         if (finishedHandle.isNotBlank()) markSkipped(finishedHandle, COMPLETED_TTL_MS)
         markSkipped(normalizeUrlKey(finishedUrl), COMPLETED_TTL_MS)
         shouldCancelModal = false
+        allowVerifyForCurrentTask = true
         phase = AutomationPhase.VERIFYING_TASK
         phaseLabel = "Déjà suivi → Vérifier"
         telemetry = "Déjà suivi protégé → retour PR"
@@ -787,6 +819,7 @@ class SlotAutomationEngine(
         errorsCount++
         if (finishedHandle.isNotBlank()) markSkipped(finishedHandle, FAILED_TTL_MS)
         markSkipped(normalizeUrlKey(finishedUrl), FAILED_TTL_MS)
+        allowVerifyForCurrentTask = false
         shouldCancelModal = true
         phase = AutomationPhase.SCANNING_BROWSER
         phaseLabel = "Annulation tâche"
@@ -891,7 +924,7 @@ class SlotAutomationEngine(
       site = TaskSite.PR_SOCIAL,
       phaseName = phase.name,
       allowOpenTask = phase == AutomationPhase.SCANNING_BROWSER && !shouldCancelModal && !waitingForVerifyOutcome,
-      allowClickVerify = phase == AutomationPhase.VERIFYING_TASK && !shouldCancelModal,
+      allowClickVerify = phase == AutomationPhase.VERIFYING_TASK && allowVerifyForCurrentTask && !shouldCancelModal,
       allowClickNext = phase == AutomationPhase.NEXT_TASK && !shouldCancelModal,
       skipComments = skipComments,
       skippedHandlesJson = skippedHandlesJson(),
@@ -909,6 +942,7 @@ class SlotAutomationEngine(
     if (isRecoveringInProgressTask || !isRunning || isPaused) return
     isRecoveringInProgressTask = true
     shouldCancelModal = false
+    allowVerifyForCurrentTask = false
     waitingForVerifyOutcome = false
     allowClickReverifyNow = false
     phase = AutomationPhase.SCANNING_BROWSER
@@ -934,6 +968,7 @@ class SlotAutomationEngine(
     inProgressConflictCount = 0
     lastInProgressConflictAtMs = 0L
     shouldCancelModal = false
+    allowVerifyForCurrentTask = false
     cancelWaitTicks = 0
     noTaskIdleTicks = 0
     phase = AutomationPhase.SCANNING_BROWSER
@@ -1154,6 +1189,7 @@ class SlotAutomationEngine(
     igLinkClickPendingHandle = ""
     igLinkFallbackTicks = 0
     shouldCancelModal = false
+    allowVerifyForCurrentTask = false
     waitingForVerifyOutcome = false
     allowClickReverifyNow = false
     reverifyAttempts = 0

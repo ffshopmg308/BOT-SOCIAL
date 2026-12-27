@@ -961,15 +961,40 @@ object BrowserTaskEngine {
             }
 
             // 2a-1. If we must cancel a stuck/failed/timed-out task so PR Social unblocks new tasks!
+            // Never emit modal_closed_error prematurely — wait until the modal & 2-step confirm actually close!
             if ($allowCancelJs) {
+              var alreadyCancelledToast = modalText.indexOf('tâche annulée') >= 0 ||
+                modalText.indexOf('tache annulee') >= 0 ||
+                modalText.indexOf('annulation confirmée') >= 0 ||
+                modalText.indexOf('annulation effect') >= 0;
+              if (alreadyCancelledToast) {
+                var okCancelClose = clickables.find(function(el) {
+                  var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
+                  var t = textOf(el);
+                  var al = clean(el.getAttribute('aria-label') || '').toLowerCase();
+                  return t === 'fermer' || t === 'close' || t === 'ok' || rawT === '×' || rawT === 'x' || rawT === '✕' || al === 'close' || al === 'fermer';
+                });
+                if (okCancelClose) clickWithLock(okCancelClose, 260);
+                emit('modal_closed_error', { handle: modalHandle, label: 'Tâche annulée confirmée' });
+                return;
+              }
               var forcedCancel = clickables.find(function(el) {
                 var t = textOf(el);
                 if (isForbiddenDangerBtn(t)) return false;
-                return t.length <= 28 && cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; });
+                if (t.indexOf('garder') >= 0 || t.indexOf('ne pas annuler') >= 0 || t.indexOf('continuer') >= 0 || t === 'non' || t === 'retour') return false;
+                if (t.length > 44) return false;
+                return cancelWords.some(function(w) { return t === w || t.indexOf(w) >= 0; }) ||
+                  t.indexOf('oui, annuler') >= 0 ||
+                  t.indexOf('oui annuler') >= 0 ||
+                  t.indexOf('confirmer l\'annulation') >= 0 ||
+                  t.indexOf('confirmer annulation') >= 0 ||
+                  t.indexOf('oui, abandonner') >= 0 ||
+                  t === 'confirmer' ||
+                  t === 'oui';
               });
               if (forcedCancel) {
-                clickWithLock(forcedCancel, 420);
-                emit('modal_closed_error', { handle: modalHandle, label: labelOf(forcedCancel) });
+                clickWithLock(forcedCancel, 450);
+                emit('cancel_step_clicked', { handle: modalHandle, label: labelOf(forcedCancel) });
                 return;
               }
             }
@@ -1031,7 +1056,7 @@ object BrowserTaskEngine {
               modalText.indexOf('abonnement confirmé') >= 0 ||
               modalText.indexOf('crédité') >= 0 ||
               modalText.indexOf('merci !') >= 0;
-            if (isEnVerificationModal) {
+            if (isEnVerificationModal && !$allowCancelJs) {
               var instantNextBtn = clickables.find(function(el) {
                 var t = textOf(el);
                 if (isForbiddenDangerBtn(t) || t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) return false;
@@ -1105,7 +1130,7 @@ object BrowserTaskEngine {
                 });
                 if (conflictCancelFirst) {
                   clickWithLock(conflictCancelFirst, 480);
-                  emit('modal_closed_error', { handle: modalHandle, label: labelOf(conflictCancelFirst) });
+                  emit('cancel_step_clicked', { handle: modalHandle, label: labelOf(conflictCancelFirst) });
                   return;
                 }
                 if (openOtherBtn) {
@@ -1179,8 +1204,14 @@ object BrowserTaskEngine {
               return;
             }
 
-            // 2b. Verify / Confirm button FIRST when $allowClickVerify is true OR task is already confirmed done/skipped ("En cours" + green check!)
-            if ($allowClickVerify || (modalHandle && isSkippedSig(modalHandle))) {
+            // While cancelling, NEVER click Verify / Next / Commencer / Open IG — wait or escalate cleanly!
+            if ($allowCancelJs) {
+              emit('modal_waiting', { handle: modalHandle, modalSample: modalText.slice(0, 140), clickableCount: clickables.length });
+              return;
+            }
+
+            // 2b. Verify / Confirm button ONLY when $allowClickVerify is strictly true (IG follow/like confirmed!)
+            if ($allowClickVerify && !$allowCancelJs) {
               var modalVerifyBtn = clickables.find(function(el) {
                 return !isForbiddenDangerBtn(textOf(el)) && isVerifyButton(el);
               });
@@ -1349,12 +1380,12 @@ object BrowserTaskEngine {
           }
 
           // 2f. If we were waiting for verification result and the modal just CLOSED -> SUCCESS!
-          if ($waitingVerifyOutcomeJs) {
+          if ($waitingVerifyOutcomeJs && !$allowCancelJs) {
             emit('verify_confirmed', { label: 'Modale fermée (validée)' });
             return;
           }
 
-          // 3. NO MODAL OPEN — Cancel stuck task (re-open via Continuer) OR Verify button
+          // 3. NO MODAL OPEN — Cancel stuck task (re-open via Continuer, or confirm cancel complete once modal & banner are gone)
           if ($allowCancelJs) {
             var cancelResumeBtn = clickables.find(function(el) {
               var rawT = clean(el.innerText || el.textContent || '').toLowerCase();
@@ -1364,10 +1395,10 @@ object BrowserTaskEngine {
             });
             if (cancelResumeBtn) {
               clickWithLock(cancelResumeBtn, 650);
-              emit('modal_cta_clicked', { label: 'Continuer pour annuler', handle: extractHandle(tightBannerContext(cancelResumeBtn)) });
+              emit('cancel_step_clicked', { label: 'Continuer pour annuler', handle: extractHandle(tightBannerContext(cancelResumeBtn)) });
               return;
             }
-            emit('scan_idle', { blockedCount: 0, clickableCount: clickables.length });
+            emit('modal_closed_error', { label: 'Modale annulée fermée' });
             return;
           }
 
