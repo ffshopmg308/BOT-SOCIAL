@@ -44,16 +44,23 @@ object AppCheckInitStatus {
   var tokenPreflightError: String? = null
     internal set
 
+  @Volatile
+  var signingSha256: String = ""
+    internal set
+
   fun formatAppCheckDiagnosticSuffix(): String {
     val preflight = tokenPreflightError
     return buildString {
       if (!preflight.isNullOrBlank()) {
         append(" (Pré-vérif SDK : ").append(preflight).append(')')
       }
+      if (signingSha256.isNotBlank()) {
+        append(" • SHA-256 APK : ").append(signingSha256)
+      }
       if (buildMode == "DEBUG" && !hasDebugIntentToken) {
         append(" — APK Debug sans jeton FIREBASE_APPCHECK_DEBUG_TOKEN enregistré dans Firebase Console.")
       } else if (buildMode == "RELEASE") {
-        append(" — En APK Release installé manuellement (GitHub APK), Play Integrity / reCAPTCHA Enterprise exige soit une signature/clé reCAPTCHA liée au projet Firebase, soit l'aperçu AI Studio.")
+        append(" — En APK Release installé manuellement (GitHub APK), enregistre ce SHA-256 + clé reCAPTCHA dans Firebase Console pour com.aistudio.prturbo.w7k3nx, ou utilise l'aperçu AI Studio.")
       }
     }
   }
@@ -64,6 +71,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     val appCtx = context.applicationContext ?: context
     AppCheckInitStatus.buildMode = if (BuildConfig.DEBUG) "DEBUG" else "RELEASE"
     AppCheckInitStatus.tokenPreflightError = null
+    AppCheckInitStatus.signingSha256 = readApkSigningSha256(appCtx)
 
     val firebaseApp = if (FirebaseApp.getApps(appCtx).isEmpty()) {
       FirebaseApp.initializeApp(appCtx)
@@ -168,4 +176,27 @@ private fun runAppCheckPreflight(appCheck: FirebaseAppCheck) {
       }
   }
 }
+
+@Suppress("DEPRECATION")
+private fun readApkSigningSha256(context: Context): String = runCatching {
+  val pm = context.packageManager
+  val sigBytes: ByteArray? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+    val pkgInfo = pm.getPackageInfo(
+      context.packageName,
+      android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+    )
+    pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+      ?: pkgInfo.signingInfo?.signingCertificateHistory?.firstOrNull()?.toByteArray()
+  } else {
+    val pkgInfo = pm.getPackageInfo(
+      context.packageName,
+      android.content.pm.PackageManager.GET_SIGNATURES,
+    )
+    pkgInfo.signatures?.firstOrNull()?.toByteArray()
+  }
+  if (sigBytes == null || sigBytes.isEmpty()) return@runCatching ""
+  val digest = java.security.MessageDigest.getInstance("SHA-256").digest(sigBytes)
+  digest.joinToString(":") { b -> "%02X".format(b) }
+}.getOrDefault("")
+
 

@@ -245,9 +245,11 @@ jobs:
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
           APK_SIZE_MB=$(python3 -c 'import os; s = os.path.getsize(os.environ["APK_NAME"]); print(f"{s / (1024 * 1024):.2f} Mo")')
           APK_SHA256=$(cut -d' ' -f1 "${APK_NAME}.sha256")
+          APK_CERT_SHA256=$(keytool -printcert -jarfile "${APK_NAME}" 2>/dev/null | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' || true)
           echo "APK_SIZE_MB=${APK_SIZE_MB}" >> "$GITHUB_ENV"
           echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
-          echo "APK généré : ${APK_NAME} (${APK_SIZE_MB}), SHA-256=${APK_SHA256}"
+          echo "APK_CERT_SHA256=${APK_CERT_SHA256}" >> "$GITHUB_ENV"
+          echo "APK généré : ${APK_NAME} (${APK_SIZE_MB}), SHA-256=${APK_SHA256}, Certificat=${APK_CERT_SHA256}"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -273,7 +275,8 @@ jobs:
           ### Détails de l'APK
           - **Tag** : \`${RELEASE_TAG}\`
           - **Fichier APK** : \`${APK_NAME}\` (${APK_SIZE_MB})
-          - **SHA-256** : \`${APK_SHA256}\`
+          - **SHA-256 fichier** : \`${APK_SHA256}\`
+          - **SHA-256 signature APK (Firebase / App Check)** : \`${APK_CERT_SHA256:-non détecté}\`
           - **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}
           EOF
 
