@@ -134,13 +134,13 @@ class KeepAliveForegroundService : Service() {
 
   private fun ensureBackgroundPresentation() {
     if (bgOffscreenRoot != null) return
-    val widthPx = 412
-    val heightPx = 892
-    val root = FrameLayout(applicationContext).apply {
-      layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
-    }
-    bgOffscreenRoot = root
+    val dmMetrics = resources.displayMetrics
+    val density = dmMetrics.density.coerceAtLeast(1f)
+    val densityDpi = dmMetrics.densityDpi.coerceAtLeast(160)
+    val widthPx = maxOf(dmMetrics.widthPixels, (420f * density).toInt(), 900).coerceAtMost(1440)
+    val heightPx = maxOf((dmMetrics.heightPixels * 0.88f).toInt(), (820f * density).toInt(), 1600).coerceAtMost(2880)
 
+    var createdRoot: FrameLayout? = null
     val createdPresentation = runCatching {
       val drainThread = HandlerThread("PrTurboSoloSurfaceDrain").apply { start() }
       val drainHandler = Handler(drainThread.looper)
@@ -154,7 +154,7 @@ class KeepAliveForegroundService : Service() {
         "prturbo_solo_background",
         widthPx,
         heightPx,
-        160,
+        densityDpi,
         reader.surface,
         DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
       )
@@ -163,7 +163,11 @@ class KeepAliveForegroundService : Service() {
       bgImageReader = reader
       bgVirtualDisplay = vd
       Presentation(applicationContext, vd.display).apply {
-        setContentView(root)
+        val presRoot = FrameLayout(context).apply {
+          layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+        }
+        createdRoot = presRoot
+        setContentView(presRoot)
         show()
       }
     }.getOrElse { err ->
@@ -175,10 +179,17 @@ class KeepAliveForegroundService : Service() {
       null
     }
 
+    val root = createdRoot ?: FrameLayout(applicationContext).apply {
+      layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+    }
+    bgOffscreenRoot = root
+
     if (createdPresentation != null) {
       bgPresentation = createdPresentation
+      val cssW = (widthPx / density).toInt()
+      val cssH = (heightPx / density).toInt()
       AutomationCoordinator.debugLog(
-        "Hôte background actif : Presentation + ImageReader (${widthPx}x${heightPx})",
+        "Hôte background actif : Presentation (${widthPx}x${heightPx}@${densityDpi}dpi ≈ ${cssW}x${cssH}css)",
         details = "Drain frames actif pour éviter tout gel GPU",
       )
     } else {

@@ -103,5 +103,8 @@ class InstagramWebEngineTest {
     assertTrue(verifyFollow.contains("btnCount: allBtns.length"))
     assertTrue(verifyFollow.contains("btnLabels: collectBtnPreview(allBtns)"))
     assertTrue(verifyFollow.contains("readyState: document.readyState"))
+    assertTrue(verifyFollow.contains("var mainEl = document.querySelector('main');"))
+    assertTrue(verifyFollow.contains("r.top >= -40"))
+    assertTrue(verifyFollow.contains("Math.max(vh * 0.92, 620)"))
   }
 }

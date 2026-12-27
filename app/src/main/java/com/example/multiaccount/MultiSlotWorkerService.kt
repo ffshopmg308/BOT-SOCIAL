@@ -175,13 +175,10 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
 
   @SuppressLint("SetJavaScriptEnabled")
   private fun setupOffscreenContainerAndWebViews() {
-    val widthPx = 390
-    val heightPx = 844
-    val root = FrameLayout(this).apply {
-      layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
-    }
-    offscreenRoot = root
+    val widthPx = 432
+    val heightPx = 920
 
+    var presentationRoot: FrameLayout? = null
     val createdPresentation = runCatching {
       val drainThread = HandlerThread("PrTurboSlotDrainN$slotIndex").apply { start() }
       val drainHandler = Handler(drainThread.looper)
@@ -204,10 +201,20 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
       bgImageReader = reader
       virtualDisplay = vd
       Presentation(applicationContext, vd.display).apply {
-        setContentView(root)
+        val presRoot = FrameLayout(context).apply {
+          layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+        }
+        presentationRoot = presRoot
+        setContentView(presRoot)
         show()
       }
     }.getOrNull()
+
+    val hostContext: Context = createdPresentation?.context ?: this
+    val root = presentationRoot ?: FrameLayout(hostContext).apply {
+      layoutParams = ViewGroup.LayoutParams(widthPx, heightPx)
+    }
+    offscreenRoot = root
 
     if (createdPresentation != null) {
       presentation = createdPresentation
@@ -226,8 +233,8 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
       onJsErrorCallback = { _, _ -> },
     )
 
-    val taskWv = createConfiguredWebView(bridge, isInstagram = false)
-    val igWv = createConfiguredWebView(bridge, isInstagram = true)
+    val taskWv = createConfiguredWebView(hostContext, bridge, isInstagram = false)
+    val igWv = createConfiguredWebView(hostContext, bridge, isInstagram = true)
     root.addView(igWv, FrameLayout.LayoutParams(widthPx, heightPx))
     root.addView(taskWv, FrameLayout.LayoutParams(widthPx, heightPx))
     prWebView = taskWv
@@ -235,8 +242,8 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
   }
 
   @SuppressLint("SetJavaScriptEnabled")
-  private fun createConfiguredWebView(bridge: PrTurboWebBridge, isInstagram: Boolean): WebView {
-    return WebView(this).apply {
+  private fun createConfiguredWebView(hostContext: Context, bridge: PrTurboWebBridge, isInstagram: Boolean): WebView {
+    return WebView(hostContext).apply {
       val cm = CookieManager.getInstance()
       cm.setAcceptCookie(true)
       cm.setAcceptThirdPartyCookies(this, true)
@@ -294,7 +301,26 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
           } else {
             DataSaverInterceptor.shouldBlockTaskSiteRequest(reqUrl, saver)
           }
-          return if (blocked) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
+          return if (blocked) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+              WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                200,
+                "OK",
+                mapOf(
+                  "Access-Control-Allow-Origin" to "*",
+                  "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
+                  "Access-Control-Allow-Headers" to "*",
+                ),
+                ByteArrayInputStream(ByteArray(0)),
+              )
+            } else {
+              WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            }
+          } else {
+            null
+          }
         }
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {

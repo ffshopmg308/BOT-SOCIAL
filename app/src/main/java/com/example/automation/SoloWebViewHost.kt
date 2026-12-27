@@ -236,6 +236,33 @@ object SoloWebViewHost {
     reportIgHostStatus()
   }
 
+  private var lastMeasuredIgWidthPx = 0
+  private var lastMeasuredIgHeightPx = 0
+
+  private fun ensureWebViewNonZeroSize(wv: WebView, target: FrameLayout?) {
+    val container = target ?: (wv.parent as? FrameLayout)
+    val cw = container?.width ?: 0
+    val ch = container?.height ?: 0
+    val targetW = when {
+      cw > 0 -> cw
+      lastMeasuredIgWidthPx > 0 && wv === igWebView -> lastMeasuredIgWidthPx
+      else -> appContext?.resources?.displayMetrics?.widthPixels?.coerceAtLeast(900) ?: 1080
+    }
+    val targetH = when {
+      ch > 0 -> ch
+      lastMeasuredIgHeightPx > 0 && wv === igWebView -> lastMeasuredIgHeightPx
+      else -> ((appContext?.resources?.displayMetrics?.heightPixels ?: 1920) * 0.85f).toInt().coerceAtLeast(1400)
+    }
+    if ((wv.width <= 0 || wv.height <= 0) && targetW > 0 && targetH > 0) {
+      runCatching {
+        val wSpec = View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY)
+        wv.measure(wSpec, hSpec)
+        wv.layout(0, 0, targetW, targetH)
+      }
+    }
+  }
+
   private fun reportIgHostStatus() {
     val wv = igWebView
     val mode = when {
@@ -244,7 +271,13 @@ object SoloWebViewHost {
       fgIgContainer != null -> "Foreground"
       else -> "Détaché"
     }
-    val dims = if (wv != null) "${wv.width}x${wv.height} vis=${wv.visibility == View.VISIBLE} att=${wv.isAttachedToWindow}" else "wv=null"
+    val parent = wv?.parent as? ViewGroup
+    val parentInfo = if (wv != null && (wv.width <= 0 || wv.height <= 0) && parent != null) {
+      " parent=${parent.width}x${parent.height}"
+    } else {
+      ""
+    }
+    val dims = if (wv != null) "${wv.width}x${wv.height} vis=${wv.visibility == View.VISIBLE} att=${wv.isAttachedToWindow}$parentInfo" else "wv=null"
     AutomationCoordinator.updateIgHostDebugStatus("$mode ($dims)")
   }
 
@@ -324,6 +357,12 @@ object SoloWebViewHost {
       }
       wv.visibility = View.VISIBLE
       wv.requestLayout()
+      target.requestLayout()
+      ensureWebViewNonZeroSize(wv, target)
+      target.post {
+        ensureWebViewNonZeroSize(wv, target)
+        if (wv === igWebView) reportIgHostStatus()
+      }
     }.onFailure { CrashLogStore.recordThrowable("WEBVIEW_REPARENT", it) }
   }
 
@@ -390,6 +429,9 @@ object SoloWebViewHost {
         lastIgUrl = cmd.url
         igWv?.let { wv ->
           wv.visibility = View.VISIBLE
+          if (wv.width <= 0 || wv.height <= 0) {
+            ensureWebViewNonZeroSize(wv, if (isAttachedToBackground) bgRoot else fgIgContainer)
+          }
           wv.onResume()
           wv.resumeTimers()
           if (isAttachedToBackground) syncBackgroundZOrder(BrowserPane.INSTAGRAM)
@@ -404,6 +446,9 @@ object SoloWebViewHost {
       is BrowserCommand.HardReloadInstagram -> {
         lastIgUrl = cmd.url
         val current = igWv
+        if (current != null && (current.width <= 0 || current.height <= 0)) {
+          ensureWebViewNonZeroSize(current, if (isAttachedToBackground) bgRoot else fgIgContainer)
+        }
         if (current == null || !current.isAttachedToWindow || current.width <= 0) {
           AutomationCoordinator.debugLog(
             "HardReload → Recréation igWebView",
@@ -414,6 +459,7 @@ object SoloWebViewHost {
           reattachToActiveHost()
           rebuilt?.let { wv ->
             wv.visibility = View.VISIBLE
+            ensureWebViewNonZeroSize(wv, if (isAttachedToBackground) bgRoot else fgIgContainer)
             wv.onResume()
             wv.resumeTimers()
             if (isAttachedToBackground) syncBackgroundZOrder(BrowserPane.INSTAGRAM)
@@ -815,6 +861,15 @@ object SoloWebViewHost {
         loadUrl(startUrl)
       }
     }
+    wv.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+      val w = right - left
+      val h = bottom - top
+      if (w > 0 && h > 0) {
+        lastMeasuredIgWidthPx = w
+        lastMeasuredIgHeightPx = h
+        reportIgHostStatus()
+      }
+    }
     igWebView = wv
     if (isAttachedToBackground) {
       bgRoot?.let { moveWebViewToContainer(wv, it) }
@@ -846,7 +901,22 @@ object SoloWebViewHost {
   }
 
   private fun emptyWebResourceResponse(): WebResourceResponse =
-    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+      WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        200,
+        "OK",
+        mapOf(
+          "Access-Control-Allow-Origin" to "*",
+          "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers" to "*",
+        ),
+        ByteArrayInputStream(ByteArray(0)),
+      )
+    } else {
+      WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+    }
 
   @SuppressLint("SetJavaScriptEnabled")
   private fun createBaseWebView(context: Context): WebView {
@@ -932,7 +1002,8 @@ object SoloWebViewHost {
         }
       }
 
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
+      val useDirectCanvas = isAttachedToBackground || AutomationCoordinator.state.value.isInPipMode
+      if (!useDirectCanvas && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
         val loc = IntArray(2)
         webView.getLocationInWindow(loc)
         val winRect = Rect(

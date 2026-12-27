@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +51,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -306,7 +311,10 @@ fun BrowserScreen(
       modifier = Modifier.fillMaxWidth(),
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (state.isInPipMode) 6.dp else 5.dp),
+        modifier = Modifier.fillMaxWidth().padding(
+          horizontal = if (state.isInPipMode) 6.dp else 10.dp,
+          vertical = if (state.isInPipMode) 3.dp else 5.dp,
+        ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
@@ -369,61 +377,90 @@ fun BrowserScreen(
       }
     } else {
       val showIg = state.browserPane == BrowserPane.INSTAGRAM
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxSize().zIndex(if (!showIg) 2f else 0f)) {
-          if (hostUiState.taskRendererFailed) {
-            RendererRecoveryCard(title = "PR Social interrompu", onRetry = { SoloWebViewHost.retryTaskWebView() })
-          } else {
-            AndroidView(
-              factory = { taskContainer },
-              modifier = Modifier.fillMaxSize().testTag("prturbo_task_webview"),
-            )
-          }
+      BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        // In Picture-in-Picture (floating mode), Android shrinks the window to ~175dp wide at normal DPI.
+        // Scale a virtual 420.dp mobile viewport cleanly inside the PiP window so PR Social & IG render full screens.
+        val targetPipVirtualWidth = 420.dp
+        val pipScale = if (state.isInPipMode && maxWidth < targetPipVirtualWidth && maxWidth > 0.dp) {
+          (maxWidth / targetPipVirtualWidth).coerceIn(0.28f, 1f)
+        } else {
+          1f
         }
-        // Opaque backdrop hides inactive WebView and blocks touches without setting View.GONE or 0x0 size
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .zIndex(1f)
-            .background(Color(0xFF0B1120)),
-        )
-        Box(modifier = Modifier.fillMaxSize().zIndex(if (showIg) 2f else 0f)) {
-          if (hostUiState.igRendererFailed) {
-            RendererRecoveryCard(title = "Instagram interrompu", onRetry = { SoloWebViewHost.retryIgWebView() })
-          } else {
-            AndroidView(
-              factory = { igContainer },
-              modifier = Modifier.fillMaxSize().testTag("prturbo_instagram_webview"),
-            )
-          }
+        val viewportModifier = if (pipScale < 0.99f) {
+          val virtualW = maxWidth / pipScale
+          val virtualH = maxHeight / pipScale
+          Modifier
+            .requiredSize(width = virtualW, height = virtualH)
+            .graphicsLayer {
+              scaleX = pipScale
+              scaleY = pipScale
+              transformOrigin = TransformOrigin.Center
+            }
+        } else {
+          Modifier.fillMaxSize()
         }
 
-        val showLoadingOverlay =
-          (if (showIg) state.isIgPageLoading && state.igPageProgress < 40 else state.isPageLoading && state.pageProgress < 40) &&
-            !(if (showIg) hostUiState.igRendererFailed else hostUiState.taskRendererFailed)
-        if (showLoadingOverlay) {
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .zIndex(3f)
-              .background(Color(0xFF0B1120).copy(alpha = 0.88f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              CircularProgressIndicator(
-                color = if (showIg) Color(0xFFE1306C) else PrCyan,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(34.dp),
-              )
-              Text(
-                text = if (showIg) "Chargement Instagram…" else "Chargement PR Social…",
-                color = Color(0xFFE2E8F0),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-              )
+        Box(
+          modifier = Modifier.fillMaxSize().clipToBounds(),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(modifier = viewportModifier) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(if (!showIg) 2f else 0f)) {
+              if (hostUiState.taskRendererFailed) {
+                RendererRecoveryCard(title = "PR Social interrompu", onRetry = { SoloWebViewHost.retryTaskWebView() })
+              } else {
+                AndroidView(
+                  factory = { taskContainer },
+                  modifier = Modifier.fillMaxSize().testTag("prturbo_task_webview"),
+                )
+              }
+            }
+            // Opaque backdrop hides inactive WebView and blocks touches without setting View.GONE or 0x0 size
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .background(Color(0xFF0B1120)),
+            )
+            Box(modifier = Modifier.fillMaxSize().zIndex(if (showIg) 2f else 0f)) {
+              if (hostUiState.igRendererFailed) {
+                RendererRecoveryCard(title = "Instagram interrompu", onRetry = { SoloWebViewHost.retryIgWebView() })
+              } else {
+                AndroidView(
+                  factory = { igContainer },
+                  modifier = Modifier.fillMaxSize().testTag("prturbo_instagram_webview"),
+                )
+              }
+            }
+
+            val showLoadingOverlay =
+              (if (showIg) state.isIgPageLoading && state.igPageProgress < 40 else state.isPageLoading && state.pageProgress < 40) &&
+                !(if (showIg) hostUiState.igRendererFailed else hostUiState.taskRendererFailed)
+            if (showLoadingOverlay) {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .zIndex(3f)
+                  .background(Color(0xFF0B1120).copy(alpha = 0.88f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  CircularProgressIndicator(
+                    color = if (showIg) Color(0xFFE1306C) else PrCyan,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(34.dp),
+                  )
+                  Text(
+                    text = if (showIg) "Chargement Instagram…" else "Chargement PR Social…",
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+              }
             }
           }
         }

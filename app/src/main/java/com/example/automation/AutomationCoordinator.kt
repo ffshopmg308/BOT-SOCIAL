@@ -807,8 +807,8 @@ object AutomationCoordinator {
       if (!igBlockedSampleLoggedForTask && _state.value.pendingTask != null) {
         igBlockedSampleLoggedForTask = true
         debugLog("Éco Data IG bloqué (ex: #$next)", details = sampleUrl.take(120))
-      } else if (next % 15 == 0) {
-        debugLog("Éco Data IG bloqué (#$next)", details = sampleUrl.take(120), throttledKey = "ds_ig", minIntervalMs = 4_000L)
+      } else if (next % 100 == 0) {
+        debugLog("Éco Data IG bloqué (#$next)", details = sampleUrl.take(120), throttledKey = "ds_ig", minIntervalMs = 20_000L)
       }
     }
   }

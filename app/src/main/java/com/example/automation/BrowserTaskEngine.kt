@@ -418,11 +418,11 @@ object BrowserTaskEngine {
             return String(s || '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
           }
 
-          function isVisible(el) {
+          function isVisible(el, allowBelowViewport) {
             if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
             var r = el.getBoundingClientRect();
             if (r.width < 16 || r.height < 16) return false;
-            if (r.bottom < 0 || r.top > (window.innerHeight || 900) + 20) return false;
+            if (!allowBelowViewport && (r.bottom < 0 || r.top > (window.innerHeight || 900) + 20)) return false;
             var st = window.getComputedStyle(el);
             return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.08;
           }
@@ -876,10 +876,11 @@ object BrowserTaskEngine {
           var modalText = activeModal ? clean(activeModal.innerText || '').toLowerCase() : '';
           var modalHandle = activeModal ? (extractTargetHandleFromModal(activeModal, modalText) || extractHandle(modalText)) : '';
 
-          // Helper to get visible clickable items inside chosen scope
+          // Helper to get visible clickable items inside chosen scope (active modals auto-scroll CTAs into view)
           function getClickables(root) {
+            var insideModal = !!activeModal && root === activeModal;
             return Array.prototype.slice.call(root.querySelectorAll('button, a, [role="button"], input[type="submit"], input[type="button"]'))
-              .filter(isVisible);
+              .filter(function(el) { return isVisible(el, insideModal); });
           }
 
           function isDarkGreyLoadingBg(el, st) {

@@ -47,10 +47,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -127,12 +127,12 @@ fun TaskPilotDashboard(
         .fillMaxSize()
         .then(if (state.isInPipMode) Modifier else Modifier.padding(innerPadding)),
     ) {
-      // Keep BrowserScreen mounted at all times so both WebView sessions stay alive!
+      // Keep BrowserScreen mounted at full alpha & bounds at all times so Chromium never
+      // throttles or collapses WebView layouts when viewing Accueil, Vitesse, or Plus/Logs.
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .zIndex(if (effectiveTab == PrTurboTab.NAV) 1f else 0f)
-          .alpha(if (effectiveTab == PrTurboTab.NAV) 1f else 0f),
+          .zIndex(if (effectiveTab == PrTurboTab.NAV) 1f else 0f),
       ) {
         BrowserScreen(
           state = state,
@@ -152,97 +152,109 @@ fun TaskPilotDashboard(
         )
       }
 
+      val blockTouchModifier = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+          while (true) {
+            awaitPointerEvent().changes.forEach { it.consume() }
+          }
+        }
+      }
+
       if (effectiveTab == PrTurboTab.HOME) {
-        HomeDashboardCard(
-          state = state,
-          licenseState = licenseState,
-          onStartPause = viewModel::togglePause,
-          onStop = viewModel::stopAutomation,
-          onOpenBrowser = { activeTab = PrTurboTab.NAV },
-          onOpenInstagramTab = {
-            viewModel.selectBrowserPane(BrowserPane.INSTAGRAM)
-            activeTab = PrTurboTab.NAV
-          },
-          onEnterPipMode = onRequestPipMode,
-          onSelectSiteMode = viewModel::setSiteMode,
-          onOpenAccessibility = viewModel::openAccessibilitySettings,
-          onOpenOverlay = viewModel::openOverlaySettings,
-          onOpenBattery = viewModel::openBatterySettings,
-          onOpenIgStore = viewModel::openInstagramPlayStore,
-          onOpenLogs = {
-            activeTab = PrTurboTab.MORE
-            moreSub = MoreSubScreen.LOGS
-          },
-          onOpenChat = {
-            activeTab = PrTurboTab.MORE
-            moreSub = MoreSubScreen.CHAT
-          },
-          onOpenThemes = {
-            activeTab = PrTurboTab.MORE
-            moreSub = MoreSubScreen.THEMES
-          },
-          onOpenSupportAi = {
-            activeTab = PrTurboTab.MORE
-            moreSub = MoreSubScreen.SUPPORT_AI
-          },
-          onOpenMultiAccount = {
-            activeTab = PrTurboTab.MORE
-            moreSub = MoreSubScreen.MULTI_ACCOUNT
-          },
-          multiAccountReadyCount = multiState.readySlotsCount,
-          multiAccountActiveCount = multiState.runningSlotsCount,
-          onResetStats = {
-            viewModel.resetStats()
-            Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
-          },
-          onOpenDonation = { showManualDonation = true },
-          onSkipBreak = viewModel::skipCycleBreak,
-          modifier = Modifier.fillMaxSize().zIndex(2f),
-        )
+        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f).then(blockTouchModifier)) {
+          HomeDashboardCard(
+            state = state,
+            licenseState = licenseState,
+            onStartPause = viewModel::togglePause,
+            onStop = viewModel::stopAutomation,
+            onOpenBrowser = { activeTab = PrTurboTab.NAV },
+            onOpenInstagramTab = {
+              viewModel.selectBrowserPane(BrowserPane.INSTAGRAM)
+              activeTab = PrTurboTab.NAV
+            },
+            onEnterPipMode = onRequestPipMode,
+            onSelectSiteMode = viewModel::setSiteMode,
+            onOpenAccessibility = viewModel::openAccessibilitySettings,
+            onOpenOverlay = viewModel::openOverlaySettings,
+            onOpenBattery = viewModel::openBatterySettings,
+            onOpenIgStore = viewModel::openInstagramPlayStore,
+            onOpenLogs = {
+              activeTab = PrTurboTab.MORE
+              moreSub = MoreSubScreen.LOGS
+            },
+            onOpenChat = {
+              activeTab = PrTurboTab.MORE
+              moreSub = MoreSubScreen.CHAT
+            },
+            onOpenThemes = {
+              activeTab = PrTurboTab.MORE
+              moreSub = MoreSubScreen.THEMES
+            },
+            onOpenSupportAi = {
+              activeTab = PrTurboTab.MORE
+              moreSub = MoreSubScreen.SUPPORT_AI
+            },
+            onOpenMultiAccount = {
+              activeTab = PrTurboTab.MORE
+              moreSub = MoreSubScreen.MULTI_ACCOUNT
+            },
+            multiAccountReadyCount = multiState.readySlotsCount,
+            multiAccountActiveCount = multiState.runningSlotsCount,
+            onResetStats = {
+              viewModel.resetStats()
+              Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
+            },
+            onOpenDonation = { showManualDonation = true },
+            onSkipBreak = viewModel::skipCycleBreak,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
       }
 
       if (effectiveTab == PrTurboTab.SPEED) {
-        SpeedSettingsScreen(
-          state = state,
-          onSpeedChange = viewModel::setSpeedPercent,
-          onToggleFastRecognition = viewModel::setFastRecognitionEnabled,
-          onToggleUseCustomTimingsMs = viewModel::setUseCustomTimingsMs,
-          onUpdateCustomTimingsMs = viewModel::updateCustomTimingsMs,
-          onToggleJitter = viewModel::setHumanJitterEnabled,
-          onToggleAutoSwitch = viewModel::setAutoSwitchOnNoTasks,
-          onToggleSkipComments = viewModel::setSkipComments,
-          onToggleFollowOnly = viewModel::setFollowOnlyMode,
-          onToggleDirectTurboVerify = viewModel::setDirectTurboVerify,
-          onToggleKeepScreenOn = viewModel::setKeepScreenOn,
-          onToggleCycleBreak = viewModel::setCycleBreakEnabled,
-          onCycleMaxTasksChange = viewModel::setCycleMaxTasks,
-          onCycleBreakMinutesChange = viewModel::setCycleBreakMinutes,
-          onPreVerifyDelaySecChange = viewModel::setPreVerifyDelaySec,
-          onReverifyDelaySecChange = viewModel::setReverifyDelaySec,
-          onIgTimeoutSecChange = viewModel::setIgTimeoutSec,
-          onToggleStrictStayOnIg = viewModel::setStrictStayOnIg,
-          onToggleVisualColorCheck = viewModel::setVisualColorCheckEnabled,
-          onToggleDataSaver = viewModel::setDataSaverEnabled,
-          onSkipCycleBreak = viewModel::skipCycleBreak,
-          onToggleEmbeddedInstagram = viewModel::setUseEmbeddedInstagram,
-          onTogglePreferIgLite = viewModel::setPreferIgLite,
-          onHourlyCapChange = viewModel::setMaxTasksPerHour,
-          onToggleOverlayIdle = viewModel::setShowOverlayWhenIdle,
-          onToggleHideOverlayInsideApp = viewModel::setHideOverlayInsideApp,
-          onClearCookies = {
-            viewModel.browserClearCookies()
-            Toast.makeText(context, "Cookies effacés", Toast.LENGTH_SHORT).show()
-          },
-          onResetStats = {
-            viewModel.resetStats()
-            Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
-          },
-          modifier = Modifier.fillMaxSize().zIndex(2f),
-        )
+        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f).then(blockTouchModifier)) {
+          SpeedSettingsScreen(
+            state = state,
+            onSpeedChange = viewModel::setSpeedPercent,
+            onToggleFastRecognition = viewModel::setFastRecognitionEnabled,
+            onToggleUseCustomTimingsMs = viewModel::setUseCustomTimingsMs,
+            onUpdateCustomTimingsMs = viewModel::updateCustomTimingsMs,
+            onToggleJitter = viewModel::setHumanJitterEnabled,
+            onToggleAutoSwitch = viewModel::setAutoSwitchOnNoTasks,
+            onToggleSkipComments = viewModel::setSkipComments,
+            onToggleFollowOnly = viewModel::setFollowOnlyMode,
+            onToggleDirectTurboVerify = viewModel::setDirectTurboVerify,
+            onToggleKeepScreenOn = viewModel::setKeepScreenOn,
+            onToggleCycleBreak = viewModel::setCycleBreakEnabled,
+            onCycleMaxTasksChange = viewModel::setCycleMaxTasks,
+            onCycleBreakMinutesChange = viewModel::setCycleBreakMinutes,
+            onPreVerifyDelaySecChange = viewModel::setPreVerifyDelaySec,
+            onReverifyDelaySecChange = viewModel::setReverifyDelaySec,
+            onIgTimeoutSecChange = viewModel::setIgTimeoutSec,
+            onToggleStrictStayOnIg = viewModel::setStrictStayOnIg,
+            onToggleVisualColorCheck = viewModel::setVisualColorCheckEnabled,
+            onToggleDataSaver = viewModel::setDataSaverEnabled,
+            onSkipCycleBreak = viewModel::skipCycleBreak,
+            onToggleEmbeddedInstagram = viewModel::setUseEmbeddedInstagram,
+            onTogglePreferIgLite = viewModel::setPreferIgLite,
+            onHourlyCapChange = viewModel::setMaxTasksPerHour,
+            onToggleOverlayIdle = viewModel::setShowOverlayWhenIdle,
+            onToggleHideOverlayInsideApp = viewModel::setHideOverlayInsideApp,
+            onClearCookies = {
+              viewModel.browserClearCookies()
+              Toast.makeText(context, "Cookies effacés", Toast.LENGTH_SHORT).show()
+            },
+            onResetStats = {
+              viewModel.resetStats()
+              Toast.makeText(context, "Compteurs réinitialisés", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
       }
 
       if (effectiveTab == PrTurboTab.MORE) {
-        Box(modifier = Modifier.fillMaxSize().zIndex(2f)) {
+        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f).then(blockTouchModifier)) {
           when (moreSub) {
             MoreSubScreen.HUB -> MoreHubScreen(
               crashCount = state.crashReports.size,

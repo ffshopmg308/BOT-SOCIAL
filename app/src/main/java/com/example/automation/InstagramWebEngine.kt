@@ -501,9 +501,9 @@ object InstagramWebEngine {
             return false;
           }
 
-          var mainHeaderEl = document.querySelector('main header');
-          var anyHeaderEl = document.querySelector('header');
-          var profileHeaderEl = mainHeaderEl || anyHeaderEl;
+          var mainEl = document.querySelector('main');
+          var mainHeaderEl = mainEl ? mainEl.querySelector('header') : null;
+          var profileHeaderEl = mainHeaderEl || (mainEl ? null : document.querySelector('header'));
           var urlPathSeg = '';
           try {
             var pParts = String(location.pathname || '').split('/').filter(Boolean);
@@ -664,19 +664,19 @@ object InstagramWebEngine {
             ).filter(function(b) {
               if (!isRenderedBox(b)) return false;
               var r = b.getBoundingClientRect();
-              return r.width >= 48 && r.height >= 24 && r.top >= 0;
+              return r.width >= 48 && r.height >= 24 && r.top >= -40;
             });
             if (handleFollowMatch(headerBtns, true)) return;
           }
 
           // Fallback within <main> (or upper viewport if <main> absent), strictly above "Suggestions pour vous" and outside top sticky navbar
-          var mainRoot = document.querySelector('main') || document;
+          var mainRoot = mainEl || document;
           var vh = window.innerHeight || 800;
-          var maxTop = suggestionHeadingTop < Infinity ? Math.min(suggestionHeadingTop - 8, vh * 0.78) : (vh * 0.68);
+          var maxTop = suggestionHeadingTop < Infinity ? (suggestionHeadingTop - 8) : Math.max(vh * 0.92, 620);
           var mainBtns = Array.prototype.slice.call(mainRoot.querySelectorAll(btnSelector)).filter(function(b) {
             if (!isRenderedBox(b)) return false;
             var r = b.getBoundingClientRect();
-            return r.top >= 0 && r.top <= maxTop && r.width >= 48 && r.height >= 24;
+            return r.top >= -40 && r.top <= maxTop && r.width >= 48 && r.height >= 24;
           });
           if (handleFollowMatch(mainBtns, true)) return;
 

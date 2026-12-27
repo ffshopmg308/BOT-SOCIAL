@@ -207,5 +207,7 @@ class BrowserTaskEngineTest {
     assertTrue(unblockScript.contains("annuler la tâche"))
     assertTrue(unblockScript.contains("my_tasks_unblocked"))
     assertTrue(unblockScript.contains("my_tasks_unblock_step"))
+    assertTrue(script.contains("function isVisible(el, allowBelowViewport)"))
+    assertTrue(script.contains("var insideModal = !!activeModal && root === activeModal;"))
   }
 }
