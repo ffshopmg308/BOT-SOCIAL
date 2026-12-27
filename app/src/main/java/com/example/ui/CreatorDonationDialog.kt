@@ -17,12 +17,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,8 +46,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
@@ -63,13 +63,13 @@ import com.example.ui.theme.PrTextPrimary
 import com.example.ui.theme.PrTextSecondary
 import kotlinx.coroutines.delay
 
-const val CREATOR_DONATION_NUMBER = "0345132836"
-const val CREATOR_DONATION_NAME = "ANDRIATAHINARIVELO"
+const val CREATOR_FACEBOOK_PAGE_URL = "https://www.facebook.com/profile.php?id=61597414743945"
 
 @Composable
 fun CreatorDonationDialog(
   visible: Boolean,
-  onCopyNumber: (String) -> Boolean,
+  onOpenFacebookPage: (String) -> Unit,
+  onCopyLink: (String) -> Boolean,
   onDismiss: () -> Unit,
 ) {
   if (!visible) return
@@ -139,11 +139,11 @@ fun CreatorDonationDialog(
               modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .clickable { if (onCopyNumber(CREATOR_DONATION_NUMBER)) copied = true }
-                .testTag("donation_number_card"),
+                .clickable { onOpenFacebookPage(CREATOR_FACEBOOK_PAGE_URL) }
+                .testTag("creator_facebook_card"),
             ) {
               Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
@@ -152,67 +152,54 @@ fun CreatorDonationDialog(
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                   modifier = Modifier.weight(1f),
                 ) {
-                  Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = PrCyan, modifier = Modifier.size(22.dp))
+                  Icon(Icons.Rounded.Public, contentDescription = null, tint = PrCyanDark, modifier = Modifier.size(22.dp))
                   Column {
-                    Text("Numéro Mobile Money", style = MaterialTheme.typography.labelSmall, color = PrTextSecondary)
                     Text(
-                      text = CREATOR_DONATION_NUMBER,
-                      style = MaterialTheme.typography.titleLarge,
-                      fontWeight = FontWeight.ExtraBold,
-                      letterSpacing = 1.2.sp,
+                      text = "Page Facebook du créateur",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = PrTextSecondary,
+                    )
+                    Text(
+                      text = CREATOR_FACEBOOK_PAGE_URL,
+                      style = MaterialTheme.typography.bodySmall,
+                      fontWeight = FontWeight.SemiBold,
                       color = PrTextPrimary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                     )
                   }
                 }
-                Icon(
-                  imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
-                  contentDescription = "Copier",
-                  tint = if (copied) PrEmerald else PrCyanDark,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = PrSurfaceMuted,
-              border = BorderStroke(1.dp, PrBorder),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                Icon(Icons.Rounded.Person, contentDescription = null, tint = PrCyanDark, modifier = Modifier.size(20.dp))
-                Column {
-                  Text("Nom inscrit au numéro", style = MaterialTheme.typography.labelSmall, color = PrTextSecondary)
-                  Text(
-                    text = CREATOR_DONATION_NAME,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = PrTextPrimary,
+                IconButton(
+                  onClick = { if (onCopyLink(CREATOR_FACEBOOK_PAGE_URL)) copied = true },
+                  modifier = Modifier.minimumInteractiveComponentSize().testTag("copy_creator_facebook_link_icon"),
+                ) {
+                  Icon(
+                    imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                    contentDescription = "Copier le lien Facebook",
+                    tint = if (copied) PrEmerald else PrCyanDark,
+                    modifier = Modifier.size(20.dp),
                   )
                 }
               }
             }
 
             Button(
-              onClick = { if (onCopyNumber(CREATOR_DONATION_NUMBER)) copied = true },
+              onClick = { onOpenFacebookPage(CREATOR_FACEBOOK_PAGE_URL) },
               colors = ButtonDefaults.buttonColors(
-                containerColor = if (copied) PrEmerald else PrCyan,
+                containerColor = Color(0xFF1877F2),
                 contentColor = Color.White,
               ),
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().height(50.dp).minimumInteractiveComponentSize().testTag("copy_donation_number_button"),
+              modifier = Modifier.fillMaxWidth().height(50.dp).minimumInteractiveComponentSize().testTag("open_creator_facebook_button"),
             ) {
               Icon(
-                imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
               )
               Spacer(Modifier.width(8.dp))
-              Text(if (copied) "Numéro copié ✓" else "Copier $CREATOR_DONATION_NUMBER", fontWeight = FontWeight.Bold)
+              Text("Ouvrir la page Facebook", fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(

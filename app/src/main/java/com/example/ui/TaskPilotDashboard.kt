@@ -335,9 +335,20 @@ fun TaskPilotDashboard(
 
   CreatorDonationDialog(
     visible = state.shouldShowDonationPopup || showManualDonation,
-    onCopyNumber = { num ->
-      val ok = viewModel.copyTextToClipboard("Don PR-Turbo", num)
-      if (ok) Toast.makeText(context, "Numéro copié : $num", Toast.LENGTH_SHORT).show()
+    onOpenFacebookPage = { fbUrl ->
+      val opened = viewModel.openExternalUrl(fbUrl)
+      if (!opened) {
+        val copied = viewModel.copyTextToClipboard("Page Facebook PR-Turbo", fbUrl)
+        Toast.makeText(
+          context,
+          if (copied) "Lien Facebook copié ✓" else "Impossible d'ouvrir le lien",
+          Toast.LENGTH_SHORT,
+        ).show()
+      }
+    },
+    onCopyLink = { fbUrl ->
+      val ok = viewModel.copyTextToClipboard("Page Facebook PR-Turbo", fbUrl)
+      if (ok) Toast.makeText(context, "Lien Facebook copié ✓", Toast.LENGTH_SHORT).show()
       ok
     },
     onDismiss = {

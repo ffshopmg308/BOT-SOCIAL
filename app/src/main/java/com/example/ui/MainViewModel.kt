@@ -163,6 +163,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun openExternalUrl(url: String): Boolean =
+    runCatching {
+      val ctx = getApplication<Application>()
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      ctx.startActivity(intent)
+      true
+    }.onFailure { err ->
+      CrashLogStore.recordThrowable("OPEN_URL", err)
+    }.getOrDefault(false)
+
   fun openAccessibilitySettings() {
     val ctx = getApplication<Application>()
     runCatching {
