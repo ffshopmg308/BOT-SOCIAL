@@ -1,32 +1,34 @@
 package com.example.support
 
 import android.util.Log
+import com.example.BuildConfig
 import com.example.automation.CustomTimingsMs
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
 
 private const val TAG = "PrTurboSupportAi"
+private const val GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+private const val PRIMARY_MODEL = "gemini-2.5-flash"
+private const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val CONNECT_TIMEOUT_MS = 15_000
+private const val READ_TIMEOUT_MS = 30_000
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_HTTP_CODES = setOf(404, 408, 429, 500, 502, 503, 504)
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
   "unavailable",
   "overloaded",
@@ -38,6 +40,14 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
   "too many requests",
   "deadline exceeded",
 )
+
+class GeminiApiException(
+  val httpCode: Int = 0,
+  val apiStatus: String = "",
+  val isMissingKey: Boolean = false,
+  message: String,
+  cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * Contexte de diagnostic strictement non-sensible transmis au Support IA.
@@ -169,116 +179,216 @@ interface SupportAiClient {
   ): AiDeviceConfigPlan
 }
 
-class SupportAiRepository : SupportAiClient {
-  private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-    Firebase.ai.generativeModel(
-      modelName = modelName,
-      systemInstruction = content { text(PrTurboKnowledgeBase.SYSTEM_INSTRUCTION) },
-      generationConfig = generationConfig {
-        thinkingConfig = thinkingConfig {
-          thinkingLevel = level
-        }
-      },
-    )
+internal interface GeminiRestTransport {
+  suspend fun postGenerateContent(
+    modelName: String,
+    apiKey: String,
+    requestBody: JSONObject,
+  ): String
 
-  private val deviceConfigSchema = Schema.obj(
-    properties = mapOf(
-      "speedPercent" to Schema.integer(description = "Vitesse recommandée entre 5 et 300"),
-      "fastRecognitionEnabled" to Schema.boolean(description = "Activer reconnaissance rapide Turbo"),
-      "useCustomTimingsMs" to Schema.boolean(description = "Activer les délais ms précis calculés pour cet appareil"),
-      "domScanIntervalMs" to Schema.integer(description = "Intervalle scan DOM PR Social en ms (>= 80)"),
-      "domClickDelayMs" to Schema.integer(description = "Délai clic DOM en ms (>= 40)"),
-      "igLoadWaitMs" to Schema.integer(description = "Attente chargement Instagram en ms (>= 250)"),
-      "igPollIntervalMs" to Schema.integer(description = "Polling Instagram en ms (>= 100)"),
-      "igVerifyDelayMs" to Schema.integer(description = "Délai vérif Instagram après clic en ms (>= 220)"),
-      "igTimeoutMs" to Schema.integer(description = "Timeout max chargement IG en ms (>= 8000)"),
-      "returnToBrowserDelayMs" to Schema.integer(description = "Délai retour navigateur en ms (>= 600)"),
-      "preVerifyDelayMs" to Schema.integer(description = "Pause avant Vérifier sur PR Social en ms (>= 800)"),
-      "reverifyDelayMs" to Schema.integer(description = "Attente avant Revérifier en ms (>= 2500)"),
-      "followStickyDwellMs" to Schema.integer(description = "Stabilisation anti-rebond après clic Suivre en ms (>= 800)"),
-      "followConfirmGapMs" to Schema.integer(description = "Intervalle double vérification Déjà suivi en ms (>= 250)"),
-      "humanJitterEnabled" to Schema.boolean(description = "Variation humaine anti-bot"),
-      "dataSaverEnabled" to Schema.boolean(description = "Bloquer images et vidéos Instagram (Éco Data)"),
-      "strictStayOnIg" to Schema.boolean(description = "Rester strictement sur IG jusqu'à confirmation"),
-      "visualColorCheckEnabled" to Schema.boolean(description = "Analyse pixels réels bouton bleu/cœur rouge"),
-      "cycleBreakEnabled" to Schema.boolean(description = "Pause automatique après cycle"),
-      "cycleMaxTasks" to Schema.integer(description = "Tâches par cycle (10..300)"),
-      "cycleBreakMinutes" to Schema.integer(description = "Durée pause cycle en minutes (1..120)"),
-      "maxTasksPerHour" to Schema.integer(description = "Plafond horaire recommandé (20..600)"),
-      "recommendedMaxSlots" to Schema.integer(description = "Nombre max de navigateurs N1..N4 conseillés (1..4)"),
-      "explanation" to Schema.string(description = "Explication concise en français de cette configuration optimale pour cet appareil"),
-    ),
+  suspend fun postStreamGenerateContent(
+    modelName: String,
+    apiKey: String,
+    requestBody: JSONObject,
+    onSsePayload: suspend (JSONObject) -> Unit,
+  )
+}
+
+internal object HttpUrlGeminiRestTransport : GeminiRestTransport {
+  override suspend fun postGenerateContent(
+    modelName: String,
+    apiKey: String,
+    requestBody: JSONObject,
+  ): String = withContext(Dispatchers.IO) {
+    val url = URL("$GEMINI_API_BASE/$modelName:generateContent")
+    val conn = (url.openConnection() as HttpURLConnection).apply {
+      requestMethod = "POST"
+      connectTimeout = CONNECT_TIMEOUT_MS
+      readTimeout = READ_TIMEOUT_MS
+      doOutput = true
+      useCaches = false
+      setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+      setRequestProperty("Accept", "application/json")
+      setRequestProperty("x-goog-api-key", apiKey)
+    }
+    try {
+      conn.outputStream.use { out ->
+        out.write(requestBody.toString().toByteArray(Charsets.UTF_8))
+      }
+      val status = conn.responseCode
+      if (status !in 200..299) {
+        val errRaw = readStreamText(conn.errorStream ?: conn.inputStream)
+        throw parseGeminiHttpError(status, errRaw)
+      }
+      readStreamText(conn.inputStream)
+    } finally {
+      runCatching { conn.disconnect() }
+    }
+  }
+
+  override suspend fun postStreamGenerateContent(
+    modelName: String,
+    apiKey: String,
+    requestBody: JSONObject,
+    onSsePayload: suspend (JSONObject) -> Unit,
+  ): Unit = withContext(Dispatchers.IO) {
+    val url = URL("$GEMINI_API_BASE/$modelName:streamGenerateContent?alt=sse")
+    val conn = (url.openConnection() as HttpURLConnection).apply {
+      requestMethod = "POST"
+      connectTimeout = CONNECT_TIMEOUT_MS
+      readTimeout = READ_TIMEOUT_MS
+      doOutput = true
+      useCaches = false
+      setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+      setRequestProperty("Accept", "text/event-stream")
+      setRequestProperty("x-goog-api-key", apiKey)
+    }
+    try {
+      conn.outputStream.use { out ->
+        out.write(requestBody.toString().toByteArray(Charsets.UTF_8))
+      }
+      val status = conn.responseCode
+      if (status !in 200..299) {
+        val errRaw = readStreamText(conn.errorStream ?: conn.inputStream)
+        throw parseGeminiHttpError(status, errRaw)
+      }
+      BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+        val dataBuffer = StringBuilder()
+        while (true) {
+          currentCoroutineContext().ensureActive()
+          val line = reader.readLine() ?: break
+          when {
+            line.startsWith("data:") -> {
+              val chunk = line.removePrefix("data:").trimStart()
+              if (dataBuffer.isNotEmpty()) dataBuffer.append('\n')
+              dataBuffer.append(chunk)
+            }
+            line.isBlank() -> {
+              if (dataBuffer.isNotEmpty()) {
+                val payload = dataBuffer.toString().trim()
+                dataBuffer.setLength(0)
+                if (payload.isNotEmpty() && payload != "[DONE]") {
+                  onSsePayload(JSONObject(payload))
+                }
+              }
+            }
+          }
+        }
+        if (dataBuffer.isNotEmpty()) {
+          val payload = dataBuffer.toString().trim()
+          if (payload.isNotEmpty() && payload != "[DONE]") {
+            onSsePayload(JSONObject(payload))
+          }
+        }
+      }
+    } finally {
+      runCatching { conn.disconnect() }
+    }
+  }
+
+  private fun readStreamText(stream: InputStream?): String {
+    if (stream == null) return ""
+    return BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+  }
+}
+
+internal fun parseGeminiHttpError(httpCode: Int, rawBody: String): GeminiApiException {
+  var apiStatus = ""
+  var apiMsg = ""
+  runCatching {
+    val root = JSONObject(rawBody)
+    val err = root.optJSONObject("error")
+    if (err != null) {
+      apiStatus = err.optString("status", "")
+      apiMsg = err.optString("message", "")
+    }
+  }
+  val cleanMsg = apiMsg.ifBlank { rawBody.trim().take(280) }.ifBlank { "HTTP $httpCode" }
+  return GeminiApiException(
+    httpCode = httpCode,
+    apiStatus = apiStatus,
+    message = cleanMsg,
+  )
+}
+
+internal fun extractGeminiText(responseObj: JSONObject): String {
+  val err = responseObj.optJSONObject("error")
+  if (err != null) {
+    throw GeminiApiException(
+      httpCode = err.optInt("code", 500),
+      apiStatus = err.optString("status", ""),
+      message = err.optString("message", "Erreur Gemini"),
+    )
+  }
+  val candidates = responseObj.optJSONArray("candidates") ?: return ""
+  if (candidates.length() == 0) return ""
+  val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return ""
+  val parts = content.optJSONArray("parts") ?: return ""
+  val sb = StringBuilder()
+  for (i in 0 until parts.length()) {
+    val part = parts.optJSONObject(i) ?: continue
+    if (part.optBoolean("thought", false)) continue
+    val text = part.optString("text", "")
+    if (text.isNotEmpty()) sb.append(text)
+  }
+  return sb.toString()
+}
+
+class SupportAiRepository internal constructor(
+  private val apiKeyProvider: () -> String = {
+    BuildConfig.AI_SUPPORT_API_KEY.trim().ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
+  },
+  private val transport: GeminiRestTransport = HttpUrlGeminiRestTransport,
+) : SupportAiClient {
+
+  constructor() : this(
+    apiKeyProvider = {
+      BuildConfig.AI_SUPPORT_API_KEY.trim().ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
+    },
+    transport = HttpUrlGeminiRestTransport,
   )
 
-  private fun createConfigModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-    Firebase.ai.generativeModel(
-      modelName = modelName,
-      systemInstruction = content {
-        text(
-          "Tu es l'ingénieur performance de PR-Turbo. Analyse les caractéristiques matérielles réelles de l'appareil Android et calcule la configuration LA PLUS RAPIDE mais stable et sans freeze/ban que cet appareil peut supporter (RAM, CPU, Android SDK, Multi-process WebView). Renvoie exclusivement un JSON conforme au schéma.",
-        )
-      },
-      generationConfig = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = deviceConfigSchema
-        thinkingConfig = thinkingConfig {
-          thinkingLevel = level
-        }
-      },
-    )
-
-  // Primary: gemini-4-hydrogen with ThinkingLevel.LOW (MINIMAL rejected with HTTP 400).
-  private val primaryModel by lazy {
-    createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
-  }
-
-  // Fallback: gemini-3.5-flash-lite with ThinkingLevel.MINIMAL.
-  private val fallbackModel by lazy {
-    createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
-  }
-
-  private val primaryConfigModel by lazy {
-    createConfigModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
-  }
-
-  private val fallbackConfigModel by lazy {
-    createConfigModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
-  }
-
-  private fun isTransientAiFailure(e: Exception): Boolean {
-    if (e is RequestTimeoutException || e is QuotaExceededException) {
-      return true
+  private fun requireApiKey(): String {
+    val key = apiKeyProvider().trim()
+    if (key.isEmpty()) {
+      throw GeminiApiException(
+        httpCode = 401,
+        isMissingKey = true,
+        message = "Clé API Gemini manquante. Sélectionne une clé dans « GEMINI_API_KEY » ou ajoute « AI_SUPPORT_API_KEY » dans le panneau Secrets d'AI Studio (et dans les Secrets GitHub pour les APK), puis recompile.",
+      )
     }
-    if (e is ServerException) {
-      val message = e.message.orEmpty().lowercase()
-      if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-        return false
-      }
-      return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-        TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+    return key
+  }
+
+  private fun isTransientFailure(e: Exception): Boolean {
+    if (e is SocketTimeoutException) return true
+    if (e is GeminiApiException) {
+      if (e.isMissingKey || e.httpCode in setOf(401, 403)) return false
+      val lower = "${e.apiStatus} ${e.message}".lowercase()
+      if ("api_key" in lower || "api key" in lower) return false
+      if (e.httpCode in TRANSIENT_HTTP_CODES) return true
+      return TRANSIENT_SERVER_ERROR_PHRASES.any { it in lower }
     }
     return false
   }
 
   private suspend fun <T> runWithFallback(
-    primary: GenerativeModel = primaryModel,
-    fallback: GenerativeModel = fallbackModel,
-    block: suspend (GenerativeModel, String) -> T,
-  ): T {
+    block: suspend (modelName: String) -> T,
+  ): Pair<T, String> {
     try {
-      return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, "gemini-4-hydrogen") }
+      val result = withTimeout(PRIMARY_TIMEOUT_MS) { block(PRIMARY_MODEL) }
+      return result to PRIMARY_MODEL
     } catch (e: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
-      Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+      Log.w(TAG, "Primary model $PRIMARY_MODEL timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back")
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      if (!isTransientAiFailure(e)) {
-        throw e
-      }
-      Log.w(TAG, "Primary model hit transient error; falling back", e)
+      if (!isTransientFailure(e)) throw e
+      Log.w(TAG, "Primary model $PRIMARY_MODEL hit transient failure; falling back to $FALLBACK_MODEL")
     }
-    return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, "gemini-3.5-flash-lite") }
+    val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) { block(FALLBACK_MODEL) }
+    return fallbackResult to FALLBACK_MODEL
   }
 
   override suspend fun streamReply(
@@ -293,34 +403,40 @@ class SupportAiRepository : SupportAiClient {
       return refusal
     }
 
-    val chatHistory: List<Content> = history.takeLast(14).map { msg ->
-      content(if (msg.isUser) "user" else "model") { text(msg.text) }
-    }
-
+    val apiKey = requireApiKey()
     val enrichedPrompt = buildString {
       appendLine(diagnosticContext.toPromptHeader())
       appendLine()
       append(userMessage.trim())
     }
+    val requestBody = buildChatRequestBody(
+      history = history.takeLast(14),
+      userPrompt = enrichedPrompt,
+    )
 
-    return runWithFallback { model, modelName ->
-      val chat = model.startChat(history = chatHistory)
+    val (reply, _) = runWithFallback { modelName ->
       val accumulated = StringBuilder()
-      chat.sendMessageStream(enrichedPrompt).collect { chunk ->
-        val delta = chunk.text
-        if (!delta.isNullOrEmpty()) {
+      transport.postStreamGenerateContent(
+        modelName = modelName,
+        apiKey = apiKey,
+        requestBody = requestBody,
+      ) { payload ->
+        val delta = extractGeminiText(payload)
+        if (delta.isNotEmpty()) {
           accumulated.append(delta)
           onChunk(accumulated.toString(), modelName)
         }
       }
       accumulated.toString()
     }
+    return reply
   }
 
   override suspend fun analyzeAndRecommendDeviceConfig(
     diagnosticContext: SafePrTurboDiagnosticContext,
     telemetry: DeviceSpecsTelemetry,
   ): AiDeviceConfigPlan {
+    val apiKey = requireApiKey()
     val prompt = buildString {
       appendLine(telemetry.toPromptBlock())
       appendLine()
@@ -330,19 +446,17 @@ class SupportAiRepository : SupportAiClient {
         "Calcule la configuration optimale la plus rapide supportée de manière fiable par cet appareil pour PR Social + Instagram WebView (et indique combien de navigateurs N1-N4 ce téléphone peut faire tourner en parallèle sans crash WebView).",
       )
     }
+    val requestBody = buildDeviceConfigRequestBody(prompt)
 
-    val (rawJson, usedModel) = runWithFallback(
-      primary = primaryConfigModel,
-      fallback = fallbackConfigModel,
-    ) { model, modelName ->
-      val sb = StringBuilder()
-      model.generateContentStream(prompt).collect { chunk ->
-        val delta = chunk.text
-        if (!delta.isNullOrEmpty()) sb.append(delta)
-      }
-      sb.toString() to modelName
+    val (rawResponse, usedModel) = runWithFallback { modelName ->
+      transport.postGenerateContent(
+        modelName = modelName,
+        apiKey = apiKey,
+        requestBody = requestBody,
+      )
     }
 
+    val rawJson = extractGeminiText(JSONObject(rawResponse))
     val cleanJson = rawJson.trim()
       .removePrefix("```json")
       .removePrefix("```")
@@ -383,5 +497,128 @@ class SupportAiRepository : SupportAiClient {
       modelTag = usedModel,
     )
     return DeviceConfigAdvisor.sanitizePlan(plan)
+  }
+
+  internal fun buildChatRequestBody(
+    history: List<SupportMessage>,
+    userPrompt: String,
+  ): JSONObject {
+    val contents = JSONArray().apply {
+      history.forEach { msg ->
+        put(
+          JSONObject().apply {
+            put("role", if (msg.isUser) "user" else "model")
+            put(
+              "parts",
+              JSONArray().put(JSONObject().put("text", msg.text)),
+            )
+          },
+        )
+      }
+      put(
+        JSONObject().apply {
+          put("role", "user")
+          put(
+            "parts",
+            JSONArray().put(JSONObject().put("text", userPrompt)),
+          )
+        },
+      )
+    }
+    return JSONObject().apply {
+      put(
+        "system_instruction",
+        JSONObject().put(
+          "parts",
+          JSONArray().put(JSONObject().put("text", PrTurboKnowledgeBase.SYSTEM_INSTRUCTION)),
+        ),
+      )
+      put("contents", contents)
+      put(
+        "generationConfig",
+        JSONObject().apply {
+          put("temperature", 0.4)
+          put("maxOutputTokens", 1200)
+        },
+      )
+    }
+  }
+
+  internal fun buildDeviceConfigRequestBody(prompt: String): JSONObject {
+    val schema = buildDeviceConfigSchemaJson()
+    return JSONObject().apply {
+      put(
+        "system_instruction",
+        JSONObject().put(
+          "parts",
+          JSONArray().put(
+            JSONObject().put(
+              "text",
+              "Tu es l'ingénieur performance de PR-Turbo. Analyse les caractéristiques matérielles réelles de l'appareil Android et calcule la configuration LA PLUS RAPIDE mais stable et sans freeze/ban que cet appareil peut supporter (RAM, CPU, Android SDK, Multi-process WebView). Renvoie exclusivement un JSON conforme au schéma.",
+            ),
+          ),
+        ),
+      )
+      put(
+        "contents",
+        JSONArray().put(
+          JSONObject().apply {
+            put("role", "user")
+            put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+          },
+        ),
+      )
+      put(
+        "generationConfig",
+        JSONObject().apply {
+          put("temperature", 0.2)
+          put("responseMimeType", "application/json")
+          put("responseSchema", schema)
+        },
+      )
+    }
+  }
+
+  private fun buildDeviceConfigSchemaJson(): JSONObject {
+    fun prop(type: String, description: String) = JSONObject().apply {
+      put("type", type)
+      put("description", description)
+    }
+    val props = JSONObject().apply {
+      put("speedPercent", prop("INTEGER", "Vitesse recommandée entre 5 et 300"))
+      put("fastRecognitionEnabled", prop("BOOLEAN", "Activer reconnaissance rapide Turbo"))
+      put("useCustomTimingsMs", prop("BOOLEAN", "Activer les délais ms précis calculés pour cet appareil"))
+      put("domScanIntervalMs", prop("INTEGER", "Intervalle scan DOM PR Social en ms (>= 80)"))
+      put("domClickDelayMs", prop("INTEGER", "Délai clic DOM en ms (>= 40)"))
+      put("igLoadWaitMs", prop("INTEGER", "Attente chargement Instagram en ms (>= 250)"))
+      put("igPollIntervalMs", prop("INTEGER", "Polling Instagram en ms (>= 100)"))
+      put("igVerifyDelayMs", prop("INTEGER", "Délai vérif Instagram après clic en ms (>= 220)"))
+      put("igTimeoutMs", prop("INTEGER", "Timeout max chargement IG en ms (>= 8000)"))
+      put("returnToBrowserDelayMs", prop("INTEGER", "Délai retour navigateur en ms (>= 600)"))
+      put("preVerifyDelayMs", prop("INTEGER", "Pause avant Vérifier sur PR Social en ms (>= 800)"))
+      put("reverifyDelayMs", prop("INTEGER", "Attente avant Revérifier en ms (>= 2500)"))
+      put("followStickyDwellMs", prop("INTEGER", "Stabilisation anti-rebond après clic Suivre en ms (>= 800)"))
+      put("followConfirmGapMs", prop("INTEGER", "Intervalle double vérification Déjà suivi en ms (>= 250)"))
+      put("humanJitterEnabled", prop("BOOLEAN", "Variation humaine anti-bot"))
+      put("dataSaverEnabled", prop("BOOLEAN", "Bloquer images et vidéos Instagram (Éco Data)"))
+      put("strictStayOnIg", prop("BOOLEAN", "Rester strictement sur IG jusqu'à confirmation"))
+      put("visualColorCheckEnabled", prop("BOOLEAN", "Analyse pixels réels bouton bleu/cœur rouge"))
+      put("cycleBreakEnabled", prop("BOOLEAN", "Pause automatique après cycle"))
+      put("cycleMaxTasks", prop("INTEGER", "Tâches par cycle (10..300)"))
+      put("cycleBreakMinutes", prop("INTEGER", "Durée pause cycle en minutes (1..120)"))
+      put("maxTasksPerHour", prop("INTEGER", "Plafond horaire recommandé (20..600)"))
+      put("recommendedMaxSlots", prop("INTEGER", "Nombre max de navigateurs N1..N4 conseillés (1..4)"))
+      put("explanation", prop("STRING", "Explication concise en français de cette configuration optimale pour cet appareil"))
+    }
+    val required = JSONArray()
+    val keys = props.keys()
+    while (keys.hasNext()) {
+      required.put(keys.next())
+    }
+    return JSONObject().apply {
+      put("type", "OBJECT")
+      put("properties", props)
+      put("required", required)
+    }
   }
 }

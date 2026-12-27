@@ -28,7 +28,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.AutomationConfig
 import com.example.automation.AutomationCoordinator
 import com.example.licensing.LicenseManager
-import com.example.licensing.configureAppCheck
 import com.example.support.SupportViewModel
 import com.example.ui.LicenseGateScreen
 import com.example.ui.MainViewModel
@@ -45,8 +44,6 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    // MUST execute before enableEdgeToEdge, setContent, ViewModels, or any Firebase operation.
-    configureAppCheck(this, intent)
 
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),

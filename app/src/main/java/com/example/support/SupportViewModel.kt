@@ -153,19 +153,25 @@ class SupportViewModel(
   }
 
   private fun formatSupportError(e: Exception): String {
-    val rawMsg = e.localizedMessage.orEmpty()
-    return when {
-      rawMsg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
-        com.example.licensing.AppCheckInitStatus.diagnosticError
-          ?: "Firebase n'est pas initialisé dans cet APK (app/google-services.json manquant lors du build). Recompile la dernière version via GitHub Actions."
-      !com.example.licensing.AppCheckInitStatus.isAppCheckConfigured &&
-        com.example.licensing.AppCheckInitStatus.diagnosticError != null ->
-        com.example.licensing.AppCheckInitStatus.diagnosticError!!
-      rawMsg.contains("app check", ignoreCase = true) ->
-        rawMsg + com.example.licensing.AppCheckInitStatus.formatAppCheckDiagnosticSuffix()
-      rawMsg.isNotBlank() -> rawMsg
-      else -> "Impossible de contacter l'assistant Support IA (vérifie App Check et la connexion)."
+    if (e is GeminiApiException) {
+      if (e.isMissingKey) return e.message ?: "Clé GEMINI_API_KEY manquante."
+      return when {
+        e.httpCode == 401 || e.httpCode == 403 || e.message.orEmpty().contains("api key", ignoreCase = true) ->
+          "Clé API Gemini invalide ou refusée (HTTP ${e.httpCode}). Vérifie GEMINI_API_KEY dans les Secrets AI Studio / GitHub."
+        e.httpCode == 429 ->
+          "Quota Gemini temporairement atteint (HTTP 429). Réessaie dans quelques instants."
+        else ->
+          "Erreur Gemini (HTTP ${e.httpCode}) : ${e.message}"
+      }
     }
+    if (e is java.net.UnknownHostException || e is java.net.ConnectException) {
+      return "Aucune connexion Internet pour joindre Gemini. Vérifie ton réseau et réessaie."
+    }
+    if (e is java.net.SocketTimeoutException) {
+      return "Délai dépassé lors de la connexion à Gemini. Réessaie."
+    }
+    val rawMsg = e.localizedMessage.orEmpty()
+    return rawMsg.ifBlank { "Impossible de contacter l'assistant Support IA. Vérifie ta connexion et GEMINI_API_KEY." }
   }
 
   fun dismissError() {

@@ -4,9 +4,16 @@ import com.example.automation.CustomTimingsMs
 import com.example.automation.PrTurboSpeedEngine
 import com.example.licensing.HeartbeatResult
 import com.example.licensing.LicenseManager
+import com.example.support.DeviceSpecsTelemetry
+import com.example.support.GeminiApiException
+import com.example.support.GeminiRestTransport
 import com.example.support.PrTurboKnowledgeBase
 import com.example.support.SafePrTurboDiagnosticContext
+import com.example.support.SupportAiRepository
+import com.example.support.SupportMessage
 import com.example.ui.theme.PrTurboThemes
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -204,5 +211,137 @@ class PrTurboExtendedFeaturesTest {
     assertEquals("🚀", res.avatarEmoji)
     assertEquals("amoled_noir", res.themeId)
     assertEquals("neon", res.displayStyle)
+  }
+
+  @Test
+  fun supportAiThrowsClearMissingKeyErrorWhenGeminiApiKeyBlank() = runBlocking {
+    val repo = SupportAiRepository(apiKeyProvider = { "   " })
+    val ctx = SafePrTurboDiagnosticContext(
+      activeSiteLabel = "PR Social",
+      browserPaneLabel = "PR Social",
+      speedPercent = 100,
+      fastRecognitionEnabled = false,
+      useCustomTimingsMs = false,
+      followOnlyMode = true,
+      useEmbeddedInstagram = true,
+      dataSaverEnabled = true,
+      visualColorCheckEnabled = true,
+      strictStayOnIg = true,
+      cycleBreakEnabled = true,
+      cycleMaxTasks = 50,
+      cycleBreakMinutes = 30,
+      preVerifyDelaySec = 3,
+      reverifyDelaySec = 6,
+      igTimeoutSec = 18,
+      maxTasksPerHour = 240,
+      followsDone = 0,
+      likesDone = 0,
+      errorsCount = 0,
+      crashCount = 0,
+      maintenanceActive = false,
+      themeName = "Sombre",
+      displayStyleLabel = "Standard",
+    )
+    var caught: GeminiApiException? = null
+    try {
+      repo.streamReply(emptyList(), "Bonjour", ctx) { _, _ -> }
+    } catch (e: GeminiApiException) {
+      caught = e
+    }
+    assertNotNull(caught)
+    assertTrue(caught!!.isMissingKey)
+    assertTrue(caught.message.orEmpty().contains("GEMINI_API_KEY"))
+  }
+
+  @Test
+  fun supportAiStreamsAndFallsBackToLiteModelOnTransient429() = runBlocking {
+    val calledModels = mutableListOf<String>()
+    val fakeTransport = object : GeminiRestTransport {
+      override suspend fun postGenerateContent(
+        modelName: String,
+        apiKey: String,
+        requestBody: JSONObject,
+      ): String {
+        calledModels += modelName
+        return """
+          {
+            "candidates": [
+              {
+                "content": {
+                  "parts": [
+                    {
+                      "text": "{\"speedPercent\":220,\"fastRecognitionEnabled\":true,\"useCustomTimingsMs\":true,\"domScanIntervalMs\":180,\"domClickDelayMs\":90,\"igLoadWaitMs\":500,\"igPollIntervalMs\":140,\"igVerifyDelayMs\":320,\"igTimeoutMs\":12000,\"returnToBrowserDelayMs\":900,\"preVerifyDelayMs\":1200,\"reverifyDelayMs\":3000,\"followStickyDwellMs\":1100,\"followConfirmGapMs\":350,\"humanJitterEnabled\":true,\"dataSaverEnabled\":true,\"strictStayOnIg\":true,\"visualColorCheckEnabled\":true,\"cycleBreakEnabled\":true,\"cycleMaxTasks\":60,\"cycleBreakMinutes\":20,\"maxTasksPerHour\":280,\"recommendedMaxSlots\":3,\"explanation\":\"Pixel 4a optimisé\"}"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        """.trimIndent()
+      }
+
+      override suspend fun postStreamGenerateContent(
+        modelName: String,
+        apiKey: String,
+        requestBody: JSONObject,
+        onSsePayload: suspend (JSONObject) -> Unit,
+      ) {
+        calledModels += modelName
+        if (modelName == "gemini-2.5-flash") {
+          throw GeminiApiException(httpCode = 429, apiStatus = "RESOURCE_EXHAUSTED", message = "Rate limit")
+        }
+        onSsePayload(JSONObject("""{"candidates":[{"content":{"parts":[{"text":"Salut "}]}}]}"""))
+        onSsePayload(JSONObject("""{"candidates":[{"content":{"parts":[{"text":"PR-Turbo !"}]}}]}"""))
+      }
+    }
+    val repo = SupportAiRepository(
+      apiKeyProvider = { "test-key" },
+      transport = fakeTransport,
+    )
+    val ctx = SafePrTurboDiagnosticContext(
+      activeSiteLabel = "PR Social",
+      browserPaneLabel = "Double",
+      speedPercent = 120,
+      fastRecognitionEnabled = true,
+      useCustomTimingsMs = false,
+      followOnlyMode = true,
+      useEmbeddedInstagram = true,
+      dataSaverEnabled = true,
+      visualColorCheckEnabled = true,
+      strictStayOnIg = true,
+      cycleBreakEnabled = true,
+      cycleMaxTasks = 50,
+      cycleBreakMinutes = 30,
+      preVerifyDelaySec = 3,
+      reverifyDelaySec = 6,
+      igTimeoutSec = 18,
+      maxTasksPerHour = 240,
+      followsDone = 5,
+      likesDone = 0,
+      errorsCount = 0,
+      crashCount = 0,
+      maintenanceActive = false,
+      themeName = "Sombre",
+      displayStyleLabel = "Standard",
+    )
+    val chunks = mutableListOf<Pair<String, String>>()
+    val reply = repo.streamReply(
+      history = listOf(SupportMessage(id = "1", isUser = true, text = "Test")),
+      userMessage = "Comment optimiser la vitesse ?",
+      diagnosticContext = ctx,
+    ) { partial, model -> chunks += partial to model }
+
+    assertEquals("Salut PR-Turbo !", reply)
+    assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"), calledModels)
+    assertEquals("Salut PR-Turbo !" to "gemini-2.5-flash-lite", chunks.last())
+
+    val plan = repo.analyzeAndRecommendDeviceConfig(
+      diagnosticContext = ctx,
+      telemetry = DeviceSpecsTelemetry(totalRamMb = 5632L, cpuCores = 8, recommendedMaxSlots = 3),
+    )
+    assertEquals(220, plan.speedPercent)
+    assertEquals(3, plan.recommendedMaxSlots)
+    assertEquals("gemini-2.5-flash", plan.modelTag)
+    assertEquals("Pixel 4a optimisé", plan.explanation)
   }
 }

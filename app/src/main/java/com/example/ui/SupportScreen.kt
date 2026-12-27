@@ -306,8 +306,6 @@ fun SupportScreen(
     // Error banner
     if (uiState is SupportUiState.Error) {
       val errMsg = (uiState as SupportUiState.Error).message
-      val isAppCheckErr = errMsg.contains("app check", ignoreCase = true) ||
-        errMsg.contains("attestation", ignoreCase = true)
       Surface(
         shape = RoundedCornerShape(14.dp),
         color = palette.dangerSoft,
@@ -316,53 +314,23 @@ fun SupportScreen(
           .fillMaxWidth()
           .padding(horizontal = 12.dp, vertical = 4.dp),
       ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(18.dp))
+          Text(
+            text = errMsg,
+            fontSize = 12.sp,
+            color = palette.textPrimary,
+            modifier = Modifier.weight(1f),
+          )
+          IconButton(
+            onClick = supportViewModel::dismissError,
+            modifier = Modifier.size(48.dp).testTag("support_dismiss_error_button"),
           ) {
-            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(18.dp))
-            Text(
-              text = errMsg,
-              fontSize = 12.sp,
-              color = palette.textPrimary,
-              modifier = Modifier.weight(1f),
-            )
-            IconButton(
-              onClick = supportViewModel::dismissError,
-              modifier = Modifier.size(48.dp).testTag("support_dismiss_error_button"),
-            ) {
-              Icon(Icons.Rounded.Close, contentDescription = "Fermer l'erreur", tint = palette.danger)
-            }
-          }
-          if (isAppCheckErr) {
-            androidx.compose.material3.OutlinedButton(
-              onClick = {
-                val sha = com.example.licensing.AppCheckInitStatus.signingSha256
-                val clipText = buildString {
-                  appendLine("Package: ${context.packageName}")
-                  if (sha.isNotBlank()) appendLine("SHA-256 APK: $sha")
-                  appendLine("Error: $errMsg")
-                }.trim()
-                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("PR-Turbo App Check Diagnostic", clipText))
-                Toast.makeText(context, "Diagnostic & SHA-256 copiés", Toast.LENGTH_SHORT).show()
-              },
-              border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.65f)),
-              shape = RoundedCornerShape(10.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .minimumInteractiveComponentSize()
-                .testTag("support_copy_appcheck_diag_button"),
-            ) {
-              Text(
-                text = "Copier SHA-256 & diagnostic App Check",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.danger,
-              )
-            }
+            Icon(Icons.Rounded.Close, contentDescription = "Fermer l'erreur", tint = palette.danger)
           }
         }
       }
