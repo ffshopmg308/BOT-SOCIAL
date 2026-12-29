@@ -125,7 +125,7 @@ CONNAISSANCE COMPLÈTE DE PR-TURBO :
    - PR Social (actif par défaut) ; TurboAbonnés est actuellement désactivé dans le sélecteur car jugé instable.
    - Onglet Instagram intégré (100 % navigateur) recommandé : connexion unique, cookies locaux sauvegardés, zéro IG Lite requis.
    - Vue Double (Split), mode flottant Picture-in-Picture (PiP), et mode Full Background (Service Keep-Alive + fenêtre flottante HUD).
-   - Espace Multi-Compte (Plus -> Espace Multi-Compte N1–N4) : jusqu'à 4 navigateurs complètement isolés (:slot_n1 à :slot_n4, cookies séparés via WebView.setDataDirectorySuffix), chacun avec son compte PR Social + Instagram propre, tournant ensemble en Full Background selon la RAM du téléphone.
+   - Espace Multi-Compte (Plus -> Espace Multi-Compte N1–N4, pré-release) : jusqu'à 4 navigateurs 100 % isolés via AndroidX WebKit ProfileStore (profils séparés prturbo_slot_1..4, cookies + localStorage + IndexedDB + cache indépendants, sans autofill croisé), chacun avec son compte PR Social + Instagram propre et un HUD flottant à 2 niveaux (1 : global simple de tous les bots, 2 : détail complet de chaque bot).
    - Inspection « pr.social/my-tasks » intégrée sur chaque slot + détection automatique des pauses dynamiques PR Social (10, 20, 40, 45, 50 min, 1h20…).
 2. Moteur d'automatisation & protections :
    - Modes : « Abonnements seuls » (recommandé) ou « Abonnements + Likes ».

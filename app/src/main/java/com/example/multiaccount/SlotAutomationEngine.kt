@@ -23,23 +23,29 @@ import org.json.JSONObject
 interface SlotWebExecutor {
   fun loadPrUrl(url: String)
   fun loadIgUrl(url: String)
+  fun hardReloadIgUrl(url: String) = loadIgUrl(url)
   fun reloadPr()
   fun evaluatePrJs(script: String)
   fun evaluateIgJs(script: String)
   fun clearSlotCookies()
+  fun bringPrToFront() {}
+  fun bringIgToFront() {}
 }
 
 /**
  * Isolated per-slot automation state machine for Navigateur N1..N4.
- * Runs in `:slot_nX` inside [BaseSlotWorkerService] using PR-Turbo's strict step gating,
- * anti-unfollow/anti-bounce verification, auto-recovery (never abrupt halt), dynamic
- * PR Social cooldown detection, and `pr.social/my-tasks` live inspection.
+ * Runs inside [MultiSlotWebViewHost] (AndroidX WebKit `ProfileStore`) or fallback `:slot_nX`
+ * [BaseSlotWorkerService], with PR-Turbo's strict step gating, anti-unfollow/anti-bounce
+ * verification, auto-recovery, dynamic PR Social cooldown detection, and `pr.social/my-tasks` inspection.
  */
 class SlotAutomationEngine(
   private val slotIndex: Int,
   private val context: Context,
   private val scope: CoroutineScope,
   private val web: SlotWebExecutor,
+  private val onDirectStatePush: ((Int, Bundle) -> Unit)? = null,
+  private val onDirectLog: ((Int, LogLevel, String, String?, LogCategory) -> Unit)? = null,
+  private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
   companion object {
     private const val FOLLOW_STICKY_DWELL_MS = 1_300L
@@ -161,7 +167,8 @@ class SlotAutomationEngine(
     telemetry = "Démarrage N$slotIndex en background…"
     alertMessage = null
     resetTaskTransientState()
-    SlotStateProvider.sendLog(context, slotIndex, LogLevel.SUCCESS, "Démarré en Full Background (Cycle #$cycleNumber)", category = LogCategory.SYSTEM)
+    logSlot(LogLevel.SUCCESS, "Démarré en Full Background (Cycle #$cycleNumber)", category = LogCategory.SYSTEM)
+    web.bringPrToFront()
     web.loadPrUrl(TaskSite.PR_SOCIAL.tasksUrl)
     startDomLoop()
     pushState(force = true)
@@ -229,7 +236,7 @@ class SlotAutomationEngine(
     inspectJob?.cancel()
     recoveryJob?.cancel()
     resetTaskTransientState()
-    SlotStateProvider.sendLog(context, slotIndex, LogLevel.INFO, "Arrêté : $reason", category = LogCategory.SYSTEM)
+    logSlot(LogLevel.INFO, "Arrêté : $reason", category = LogCategory.SYSTEM)
     pushState(force = true)
   }
 
@@ -441,7 +448,7 @@ class SlotAutomationEngine(
           } else {
             maxOf(secs * 1_000L, reverifyDelaySec * 1_000L) + (reverifyAttempts - 1) * 1_000L
           }
-          lastReverifyAllowedAtMs = System.currentTimeMillis() + waitMs
+          lastReverifyAllowedAtMs = clockMs() + waitMs
           telemetry = "Trop vite — Revérifier dans ${waitMs / 1_000L}s"
           pushState(force = true)
           reverifyJob = scope.launch {
@@ -493,7 +500,7 @@ class SlotAutomationEngine(
         }
         "task_in_progress_conflict" -> {
           val action = obj.optString("action", "resume")
-          val nowMs = System.currentTimeMillis()
+          val nowMs = clockMs()
           if (nowMs - lastInProgressConflictAtMs > 35_000L) {
             inProgressConflictCount = 0
           }
@@ -648,7 +655,7 @@ class SlotAutomationEngine(
 
       val eventUrl = obj.optString("url", "")
       if (event in setOf("ig_already_done", "ig_clicked", "ig_still_not_followed")) {
-        val elapsedMs = System.currentTimeMillis() - pendingStartedAtMs
+        val elapsedMs = clockMs() - pendingStartedAtMs
         val normEvent = normalizeUrlKey(eventUrl)
         val normTask = normalizeUrlKey(pendingIgUrl)
         val eventMatchesTarget = normEvent.isNotBlank() && normEvent == normTask
@@ -681,7 +688,7 @@ class SlotAutomationEngine(
         "ig_clicked" -> {
           igClickedForTask = true
           igHadAttemptForTask = true
-          igClickedAtMs = System.currentTimeMillis()
+          igClickedAtMs = clockMs()
           igAlreadyDoneCount = 0
           igAlreadyDoneFirstMs = 0L
           igStillBlueChecks = 0
@@ -693,7 +700,7 @@ class SlotAutomationEngine(
           igStillBlueChecks++
           igAlreadyDoneCount = 0
           igAlreadyDoneFirstMs = 0L
-          val elapsed = System.currentTimeMillis() - igClickedAtMs
+          val elapsed = clockMs() - igClickedAtMs
           if (igFollowAttempts in 1 until MAX_IG_FOLLOW_ATTEMPTS && (elapsed >= 500L || igStillBlueChecks >= 2)) {
             igStillBlueChecks = 0
             igClickedForTask = false
@@ -707,7 +714,7 @@ class SlotAutomationEngine(
               igClickedForTask = false
               isIgLoading = true
               telemetry = "Suivre bloqué → relance IG…"
-              web.loadIgUrl(pendingIgUrl)
+              web.hardReloadIgUrl(pendingIgUrl)
               pushState(force = true)
             } else {
               completeIgTask(success = false, alreadyDone = false, detail = "Bouton Suivre bloqué après relance")
@@ -722,7 +729,7 @@ class SlotAutomationEngine(
             igAlreadyDoneFirstMs = 0L
             return@runCatching
           }
-          val nowMs = System.currentTimeMillis()
+          val nowMs = clockMs()
           if (igClickedForTask && followStickyDwellMs > 0L && (nowMs - igClickedAtMs) < followStickyDwellMs) {
             telemetry = "Stabilisation suivi…"
             return@runCatching
@@ -756,7 +763,7 @@ class SlotAutomationEngine(
   private fun launchInstagramTask(url: String, action: IgActionType, handle: String) {
     if (!isRunning || isPaused) return
     val targetUrl = BrowserTaskEngine.normalizeInstagramTargetUrl(url)
-    val now = System.currentTimeMillis()
+    val now = clockMs()
     pendingIgUrl = targetUrl
     pendingAction = action
     pendingHandle = handle
@@ -783,6 +790,7 @@ class SlotAutomationEngine(
     phase = AutomationPhase.OPENING_IG_WEB
     phaseLabel = "Action IG (${action.label})"
     telemetry = "${action.label} ${handle.ifBlank { "IG" }}…"
+    web.bringIgToFront()
     web.loadIgUrl(targetUrl)
     startIgLoop(now)
     scheduleIgTimeout(now)
@@ -845,7 +853,8 @@ class SlotAutomationEngine(
       minOf(timings.returnToBrowserDelayMs, 500L).coerceAtLeast(0L)
     }
     preVerifyJob?.cancel()
-    preVerifyBlockedUntilMs = if (settleMs > 0L) System.currentTimeMillis() + settleMs else 0L
+    preVerifyBlockedUntilMs = if (settleMs > 0L) clockMs() + settleMs else 0L
+    web.bringPrToFront()
     preVerifyJob = scope.launch {
       if (settleMs > 0L) delay(settleMs)
       preVerifyBlockedUntilMs = 0L
@@ -874,8 +883,8 @@ class SlotAutomationEngine(
           igAlreadyDoneFirstMs = 0L
           isIgLoading = true
           telemetry = "Relance IG auto (aucun arrêt)…"
-          SlotStateProvider.sendLog(context, slotIndex, LogLevel.WARNING, "Délai IG atteint — relance auto sans arrêt", details = pendingIgUrl, category = LogCategory.WEB)
-          web.loadIgUrl(pendingIgUrl)
+          logSlot(LogLevel.WARNING, "Délai IG atteint — relance auto sans arrêt", details = pendingIgUrl, category = LogCategory.WEB)
+          web.hardReloadIgUrl(pendingIgUrl)
           scheduleIgTimeout(taskStartedAtMs)
           pushState(force = true)
           return@launch
@@ -907,12 +916,12 @@ class SlotAutomationEngine(
         delay(PrTurboSpeedEngine.applyJitter(initialWait, timings.jitterPercent))
       }
       while (isActive && isRunning && !isPaused && pendingStartedAtMs == taskStartedAtMs && pendingIgUrl.isNotBlank()) {
-        val elapsedMs = System.currentTimeMillis() - taskStartedAtMs
+        val elapsedMs = clockMs() - taskStartedAtMs
         if (elapsedMs >= 4_500L && !igNudged && (!igPageStartedSeen || igProgress <= 20)) {
           igNudged = true
           isIgLoading = true
           igProgress = 5
-          web.loadIgUrl(pendingIgUrl)
+          web.hardReloadIgUrl(pendingIgUrl)
         }
         if (!isIgLoading || igProgress >= 45 || elapsedMs >= 1_500L) {
           emitIgScan(forceAllowDuringLoad = true)
@@ -938,7 +947,7 @@ class SlotAutomationEngine(
       }
       return
     }
-    val now = System.currentTimeMillis()
+    val now = clockMs()
     if (preVerifyBlockedUntilMs > 0L && now < preVerifyBlockedUntilMs) return
     if (lastReverifyAllowedAtMs > 0L && now < lastReverifyAllowedAtMs) return
     val script = BrowserTaskEngine.buildDomActionScript(
@@ -1108,7 +1117,7 @@ class SlotAutomationEngine(
       paidCount = obj.optInt("paid", 0),
       todayEarningsText = obj.optString("today", ""),
       last30DaysEarningsText = obj.optString("last30d", ""),
-      lastCheckedAtMs = System.currentTimeMillis(),
+      lastCheckedAtMs = clockMs(),
     )
     SlotStateProvider.sendLog(
       context,
@@ -1244,7 +1253,7 @@ class SlotAutomationEngine(
   }
 
   private fun isRecentlySkipped(url: String, handle: String): Boolean {
-    val now = System.currentTimeMillis()
+    val now = clockMs()
     val uk = normalizeUrlKey(url)
     val ch = handle.trim().lowercase()
     synchronized(skippedHandles) {
@@ -1258,13 +1267,13 @@ class SlotAutomationEngine(
     val clean = key.trim().lowercase()
     if (clean.isBlank()) return
     synchronized(skippedHandles) {
-      skippedHandles[clean] = System.currentTimeMillis() + ttlMs
+      skippedHandles[clean] = clockMs() + ttlMs
       if (skippedHandles.size > 60) skippedHandles.keys.firstOrNull()?.let { skippedHandles.remove(it) }
     }
   }
 
   private fun skippedHandlesJson(): String {
-    val now = System.currentTimeMillis()
+    val now = clockMs()
     val arr = JSONArray()
     synchronized(skippedHandles) {
       val it = skippedHandles.entries.iterator()
@@ -1277,7 +1286,7 @@ class SlotAutomationEngine(
   }
 
   private fun pushState(force: Boolean) {
-    val now = System.currentTimeMillis()
+    val now = clockMs()
     if (!force && now - lastPushAtMs < 650L) return
     lastPushAtMs = now
     val b = Bundle().apply {
@@ -1307,6 +1316,23 @@ class SlotAutomationEngine(
         putLong("mtCheckedAtMs", myTasksSnapshot.lastCheckedAtMs)
       }
     }
-    SlotStateProvider.reportState(context, b)
+    if (onDirectStatePush != null) {
+      onDirectStatePush.invoke(slotIndex, b)
+    } else {
+      SlotStateProvider.reportState(context, b)
+    }
+  }
+
+  private fun logSlot(
+    level: LogLevel,
+    message: String,
+    details: String? = null,
+    category: LogCategory = LogCategory.WEB,
+  ) {
+    if (onDirectLog != null) {
+      onDirectLog.invoke(slotIndex, level, message, details, category)
+    } else {
+      SlotStateProvider.sendLog(context, slotIndex, level, message, details, category)
+    }
   }
 }

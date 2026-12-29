@@ -27,6 +27,8 @@ import com.example.MainActivity
 import com.example.R
 import com.example.multiaccount.MultiAccountHubState
 import com.example.multiaccount.MultiSlotCoordinator
+import com.example.multiaccount.MultiSlotWebViewHost
+import com.example.multiaccount.SlotIsolationManager
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +96,7 @@ class KeepAliveForegroundService : Service() {
           runCatching { overlay?.syncWithState(state, multi) }
             .onFailure { CrashLogStore.recordThrowable("FLOATING_HUD", it) }
 
-          syncSoloBackgroundPresentation(state)
+          syncBackgroundPresentation(state, multi)
 
           if (!shouldStayActive(state, multi)) {
             releaseBackgroundPresentation()
@@ -123,17 +125,23 @@ class KeepAliveForegroundService : Service() {
     }
   }
 
-  private fun syncSoloBackgroundPresentation(state: AutomationState) {
-    val needBackgroundHost = state.isRunning && !state.isAppInForeground && state.useEmbeddedInstagram
-    if (needBackgroundHost) {
-      ensureBackgroundPresentation()
+  private fun syncBackgroundPresentation(state: AutomationState, multi: MultiAccountHubState) {
+    val needSoloBg = state.isRunning && !state.isAppInForeground && state.useEmbeddedInstagram
+    val needMultiBg = multi.isAnySlotRunning && SlotIsolationManager.isMultiProfileSupported()
+    if (needSoloBg || needMultiBg) {
+      ensureBackgroundPresentation(attachSolo = needSoloBg, attachMulti = needMultiBg)
     } else {
       releaseBackgroundPresentation()
     }
   }
 
-  private fun ensureBackgroundPresentation() {
-    if (bgOffscreenRoot != null) return
+  private fun ensureBackgroundPresentation(attachSolo: Boolean = true, attachMulti: Boolean = false) {
+    val existingRoot = bgOffscreenRoot
+    if (existingRoot != null) {
+      if (attachSolo) SoloWebViewHost.attachBackground(existingRoot, bgPresentation?.window)
+      if (attachMulti) MultiSlotWebViewHost.attachBackground(existingRoot)
+      return
+    }
     val dmMetrics = resources.displayMetrics
     val density = dmMetrics.density.coerceAtLeast(1f)
     val densityDpi = dmMetrics.densityDpi.coerceAtLeast(160)
@@ -199,12 +207,18 @@ class KeepAliveForegroundService : Service() {
       root.layout(0, 0, widthPx, heightPx)
     }
 
-    SoloWebViewHost.attachBackground(root, createdPresentation?.window)
+    if (attachSolo) {
+      SoloWebViewHost.attachBackground(root, createdPresentation?.window)
+    }
+    if (attachMulti) {
+      MultiSlotWebViewHost.attachBackground(root)
+    }
   }
 
   private fun releaseBackgroundPresentation() {
     if (bgOffscreenRoot == null && bgPresentation == null && bgVirtualDisplay == null && bgImageReader == null) return
     SoloWebViewHost.detachBackground()
+    MultiSlotWebViewHost.detachBackground()
     runCatching { bgPresentation?.dismiss() }
     runCatching { bgVirtualDisplay?.release() }
     runCatching { bgImageReader?.setOnImageAvailableListener(null, null) }
@@ -230,7 +244,7 @@ class KeepAliveForegroundService : Service() {
     }
     val state = AutomationCoordinator.state.value
     val multi = MultiSlotCoordinator.state.value
-    syncSoloBackgroundPresentation(state)
+    syncBackgroundPresentation(state, multi)
     runCatching { overlay?.syncWithState(state, multi) }
     if (!startForegroundCompat(buildNotification(state, multi)) || !shouldStayActive(state, multi)) {
       releaseBackgroundPresentation()

@@ -145,7 +145,51 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
   }
 
   override fun loadIgUrl(url: String) {
-    handler.post { igWebView?.loadUrl(url) }
+    handler.post {
+      igWebView?.let { wv ->
+        wv.visibility = android.view.View.VISIBLE
+        wv.onResume()
+        wv.resumeTimers()
+        wv.bringToFront()
+        offscreenRoot?.requestLayout()
+        wv.loadUrl(url)
+      }
+    }
+  }
+
+  override fun hardReloadIgUrl(url: String) {
+    handler.post {
+      igWebView?.let { wv ->
+        wv.visibility = android.view.View.VISIBLE
+        wv.stopLoading()
+        wv.clearCache(false)
+        wv.onResume()
+        wv.resumeTimers()
+        wv.bringToFront()
+        offscreenRoot?.requestLayout()
+        wv.loadUrl(url)
+      }
+    }
+  }
+
+  override fun bringPrToFront() {
+    handler.post {
+      prWebView?.let { wv ->
+        wv.visibility = android.view.View.VISIBLE
+        wv.bringToFront()
+        offscreenRoot?.requestLayout()
+      }
+    }
+  }
+
+  override fun bringIgToFront() {
+    handler.post {
+      igWebView?.let { wv ->
+        wv.visibility = android.view.View.VISIBLE
+        wv.bringToFront()
+        offscreenRoot?.requestLayout()
+      }
+    }
   }
 
   override fun reloadPr() {
@@ -162,21 +206,20 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
 
   override fun clearSlotCookies() {
     handler.post {
-      runCatching {
-        val cm = CookieManager.getInstance()
-        cm.removeAllCookies { cm.flush() }
-        prWebView?.clearCache(true)
-        prWebView?.clearHistory()
-        igWebView?.clearCache(true)
-        igWebView?.clearHistory()
-      }
+      val views = listOfNotNull(prWebView, igWebView)
+      prWebView = null
+      igWebView = null
+      SlotIsolationManager.wipeSlotStorageCompletely(applicationContext, slotIndex, views)
     }
   }
 
   @SuppressLint("SetJavaScriptEnabled")
   private fun setupOffscreenContainerAndWebViews() {
-    val widthPx = 432
-    val heightPx = 920
+    val dmMetrics = resources.displayMetrics
+    val density = dmMetrics.density.coerceAtLeast(1f)
+    val densityDpi = dmMetrics.densityDpi.coerceAtLeast(160)
+    val widthPx = maxOf(dmMetrics.widthPixels, (420f * density).toInt(), 900).coerceAtMost(1440)
+    val heightPx = maxOf((dmMetrics.heightPixels * 0.88f).toInt(), (820f * density).toInt(), 1600).coerceAtMost(2880)
 
     var presentationRoot: FrameLayout? = null
     val createdPresentation = runCatching {
@@ -192,7 +235,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         "prturbo_slot_n$slotIndex",
         widthPx,
         heightPx,
-        160,
+        densityDpi,
         reader.surface,
         DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
       )
@@ -244,9 +287,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
   @SuppressLint("SetJavaScriptEnabled")
   private fun createConfiguredWebView(hostContext: Context, bridge: PrTurboWebBridge, isInstagram: Boolean): WebView {
     return WebView(hostContext).apply {
-      val cm = CookieManager.getInstance()
-      cm.setAcceptCookie(true)
-      cm.setAcceptThirdPartyCookies(this, true)
+      SlotIsolationManager.bindWebViewToSlot(this, slotIndex)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         runCatching { setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true) }
       }

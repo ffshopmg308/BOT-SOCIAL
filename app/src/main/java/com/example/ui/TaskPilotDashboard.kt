@@ -152,16 +152,23 @@ fun TaskPilotDashboard(
         )
       }
 
-      val blockTouchModifier = Modifier.pointerInput(Unit) {
-        awaitPointerEventScope {
-          while (true) {
-            awaitPointerEvent().changes.forEach { it.consume() }
-          }
-        }
+      if (effectiveTab != PrTurboTab.NAV) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .zIndex(1.5f)
+            .pointerInput(Unit) {
+              awaitPointerEventScope {
+                while (true) {
+                  awaitPointerEvent().changes.forEach { it.consume() }
+                }
+              }
+            },
+        )
       }
 
       if (effectiveTab == PrTurboTab.HOME) {
-        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f).then(blockTouchModifier)) {
+        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f)) {
           HomeDashboardCard(
             state = state,
             licenseState = licenseState,
@@ -212,7 +219,7 @@ fun TaskPilotDashboard(
       }
 
       if (effectiveTab == PrTurboTab.SPEED) {
-        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f).then(blockTouchModifier)) {
+        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f)) {
           SpeedSettingsScreen(
             state = state,
             onSpeedChange = viewModel::setSpeedPercent,
@@ -254,7 +261,7 @@ fun TaskPilotDashboard(
       }
 
       if (effectiveTab == PrTurboTab.MORE) {
-        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f).then(blockTouchModifier)) {
+        Surface(color = palette.bg, modifier = Modifier.fillMaxSize().zIndex(2f)) {
           when (moreSub) {
             MoreSubScreen.HUB -> MoreHubScreen(
               crashCount = state.crashReports.size,

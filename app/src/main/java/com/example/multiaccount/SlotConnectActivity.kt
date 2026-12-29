@@ -1,9 +1,12 @@
 package com.example.multiaccount
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Message
+import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,16 +51,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -66,9 +72,13 @@ import com.example.automation.InstagramWebEngine
 import com.example.automation.TaskSite
 
 /**
- * Isolated per-slot login activity (`android:process=":slot_n1"..":slot_n4"`) allowing the user
- * to connect a dedicated PR.SOCIAL account + Instagram account for Navigateur N1..N4 with
- * completely separate cookies & WebView storage.
+ * Per-slot login activity allowing the user to connect a dedicated PR.SOCIAL + Instagram account
+ * for Navigateur N1..N4.
+ *
+ * Uses [SlotConnectHostActivity] in the main process with AndroidX WebKit `ProfileStore`
+ * (`prturbo_slot_1..4`) when `MULTI_PROFILE` is supported so every slot is 100% isolated
+ * from Solo ("Default") and the other slots. Legacy `:slot_n1..:slot_n4` subclasses remain
+ * available as a fallback on older WebView builds.
  */
 open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : ComponentActivity() {
 
@@ -77,6 +87,10 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
   private var igConnectedState by mutableStateOf(false)
   private var prHintState by mutableStateOf("")
   private var igHintState by mutableStateOf("")
+  private var prCookiePresentState by mutableStateOf(false)
+  private var igCookiePresentState by mutableStateOf(false)
+  private var duplicateWarningState by mutableStateOf<String?>(null)
+  private var webViewGeneration by mutableIntStateOf(0)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -88,39 +102,47 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
 
-    checkInstagramSessionCookie()
+    refreshSlotStateFromHubAndCookies()
 
     setContent {
       SlotConnectScreen(
         slotIndex = slotIndex,
         initialTab = initialTab,
+        isolationLabel = SlotIsolationManager.isolationModeLabel(slotIndex),
+        webViewGeneration = webViewGeneration,
         prConnected = prConnectedState,
         igConnected = igConnectedState,
+        prCookiePresent = prCookiePresentState,
+        igCookiePresent = igCookiePresentState,
         prHint = prHintState,
         igHint = igHintState,
+        duplicateWarning = duplicateWarningState,
         onPrStateDetected = { connected, hint ->
           prConnectedState = connected
           if (hint.isNotBlank()) prHintState = hint
+          prCookiePresentState = SlotIsolationManager.hasPrCookies(slotIndex)
           reportBackToMain()
         },
         onIgStateDetected = { connected, hint ->
           igConnectedState = connected
           if (hint.isNotBlank()) igHintState = hint
+          igCookiePresentState = SlotIsolationManager.hasInstagramSessionCookie(slotIndex)
           reportBackToMain()
         },
-        onClearSlotCookies = {
-          runCatching {
-            val cm = CookieManager.getInstance()
-            cm.removeAllCookies { cm.flush() }
-          }
+        onClearSlotCookies = { activeViews ->
+          SlotIsolationManager.wipeSlotStorageCompletely(applicationContext, slotIndex, activeViews)
           prConnectedState = false
           igConnectedState = false
+          prCookiePresentState = false
+          igCookiePresentState = false
           prHintState = ""
           igHintState = ""
+          duplicateWarningState = null
           reportBackToMain()
+          webViewGeneration++
         },
         onDone = {
-          runCatching { CookieManager.getInstance().flush() }
+          SlotIsolationManager.flushSlotCookies(slotIndex)
           reportBackToMain()
           finish()
         },
@@ -129,16 +151,30 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
   }
 
   override fun onPause() {
-    runCatching { CookieManager.getInstance().flush() }
+    SlotIsolationManager.flushSlotCookies(slotIndex)
     reportBackToMain()
     super.onPause()
   }
 
-  private fun checkInstagramSessionCookie() {
-    val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.instagram.com").orEmpty() }.getOrDefault("")
-    if (cookies.contains("sessionid=")) {
-      igConnectedState = true
+  private fun refreshSlotStateFromHubAndCookies() {
+    val existing = if (SlotIsolationManager.isMultiProfileSupported()) {
+      MultiSlotCoordinator.state.value.slots.firstOrNull { it.slotIndex == slotIndex }
+    } else {
+      null
     }
+    igCookiePresentState = SlotIsolationManager.hasInstagramSessionCookie(slotIndex)
+    prCookiePresentState = SlotIsolationManager.hasPrCookies(slotIndex)
+    if (igCookiePresentState) {
+      igConnectedState = true
+      if (existing != null && existing.igAccountHint.isNotBlank()) {
+        igHintState = existing.igAccountHint
+      }
+    }
+    if (existing != null && existing.prConnected && prCookiePresentState) {
+      prConnectedState = true
+      prHintState = existing.prAccountHint
+    }
+    duplicateWarningState = existing?.duplicateWarning
   }
 
   private fun reportBackToMain() {
@@ -147,13 +183,22 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
       putInt(SlotStateProvider.KEY_SLOT_INDEX, slotIndex)
       putBoolean("prConnected", prConnectedState)
       putBoolean("igConnected", igConnectedState)
-      if (prHintState.isNotBlank()) putString("prAccountHint", prHintState)
-      if (igHintState.isNotBlank()) putString("igAccountHint", igHintState)
+      putBoolean("prCookiePresent", prCookiePresentState)
+      putBoolean("igCookiePresent", igCookiePresentState)
+      putString("prAccountHint", prHintState)
+      putString("igAccountHint", igHintState)
       putString("status", if (ready) SlotRunStatus.READY.name else SlotRunStatus.NOT_CONFIGURED.name)
       putString("phaseLabel", "Session isolée")
       putString("telemetry", if (ready) "Prêt pour lancement background" else "Connecte PR.SOCIAL et Instagram")
     }
-    SlotStateProvider.reportState(applicationContext, b)
+    if (SlotIsolationManager.isMultiProfileSupported()) {
+      MultiSlotCoordinator.applyInProcessSlotUpdate(slotIndex, b)
+      duplicateWarningState = MultiSlotCoordinator.state.value.slots
+        .firstOrNull { it.slotIndex == slotIndex }
+        ?.duplicateWarning
+    } else {
+      SlotStateProvider.reportState(applicationContext, b)
+    }
   }
 
   companion object {
@@ -164,6 +209,7 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
   }
 }
 
+class SlotConnectHostActivity : BaseSlotConnectActivity(1)
 class SlotConnectActivityN1 : BaseSlotConnectActivity(1)
 class SlotConnectActivityN2 : BaseSlotConnectActivity(2)
 class SlotConnectActivityN3 : BaseSlotConnectActivity(3)
@@ -174,27 +220,32 @@ class SlotConnectActivityN4 : BaseSlotConnectActivity(4)
 private fun SlotConnectScreen(
   slotIndex: Int,
   initialTab: String,
+  isolationLabel: String,
+  webViewGeneration: Int,
   prConnected: Boolean,
   igConnected: Boolean,
+  prCookiePresent: Boolean,
+  igCookiePresent: Boolean,
   prHint: String,
   igHint: String,
+  duplicateWarning: String?,
   onPrStateDetected: (Boolean, String) -> Unit,
   onIgStateDetected: (Boolean, String) -> Unit,
-  onClearSlotCookies: () -> Unit,
+  onClearSlotCookies: (List<WebView>) -> Unit,
   onDone: () -> Unit,
 ) {
   var activeTab by remember { mutableStateOf(initialTab) }
-  var prWeb by remember { mutableStateOf<WebView?>(null) }
-  var igWeb by remember { mutableStateOf<WebView?>(null) }
+  var prWeb by remember(webViewGeneration) { mutableStateOf<WebView?>(null) }
+  var igWeb by remember(webViewGeneration) { mutableStateOf<WebView?>(null) }
 
   BackHandler { onDone() }
 
   val bg = Color(0xFF0A0F14)
   val card = Color(0xFF121A22)
-  val border = Color(0xFF1F2D3B)
   val green = Color(0xFF10B981)
   val cyan = Color(0xFF06B6D4)
   val pink = Color(0xFFE11D48)
+  val amber = Color(0xFFF59E0B)
 
   Scaffold(
     containerColor = bg,
@@ -213,18 +264,25 @@ private fun SlotConnectScreen(
             Text("Navigateur $slotIndex • Connexion", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
               Icon(Icons.Rounded.Lock, contentDescription = null, tint = green, modifier = Modifier.size(12.dp))
-              Text("Session N$slotIndex strictement isolée", color = green, fontSize = 11.sp)
+              Text(
+                "$isolationLabel • PR: ${if (prCookiePresent) "Actif" else "Vierge"} • IG: ${if (igCookiePresent) "Actif" else "Vierge"}",
+                color = green,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
           }
           IconButton(
             onClick = {
-              onClearSlotCookies()
-              prWeb?.loadUrl(TaskSite.PR_SOCIAL.tasksUrl)
-              igWeb?.loadUrl(InstagramWebEngine.INSTAGRAM_HOME_URL)
+              val active = listOfNotNull(prWeb, igWeb)
+              prWeb = null
+              igWeb = null
+              onClearSlotCookies(active)
             },
             modifier = Modifier.testTag("slot_connect_clear_button"),
           ) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Effacer session", tint = Color(0xFF94A3B8))
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Effacer tout (compte vierge)", tint = Color(0xFFF87171))
           }
           Button(
             onClick = onDone,
@@ -238,12 +296,31 @@ private fun SlotConnectScreen(
           }
         }
 
+        if (!duplicateWarning.isNullOrBlank()) {
+          Spacer(Modifier.height(6.dp))
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF451A03),
+            border = BorderStroke(1.dp, amber),
+            modifier = Modifier.fillMaxWidth().testTag("slot_duplicate_warning"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(Icons.Rounded.Warning, contentDescription = null, tint = amber, modifier = Modifier.size(16.dp))
+              Text(duplicateWarning, color = Color(0xFFFDE68A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+          }
+        }
+
         Spacer(Modifier.height(8.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           SlotTabPill(
             title = if (prConnected) "PR.SOCIAL ✓" else "PR.SOCIAL",
-            subtitle = prHint.ifBlank { if (prConnected) "Connecté" else "Connexion requise" },
+            subtitle = prHint.ifBlank { if (prConnected) "Connecté" else "Compte vierge — connexion requise" },
             selected = activeTab == BaseSlotConnectActivity.TAB_PR,
             connected = prConnected,
             accent = cyan,
@@ -253,7 +330,7 @@ private fun SlotConnectScreen(
           )
           SlotTabPill(
             title = if (igConnected) "Instagram ✓" else "Instagram",
-            subtitle = igHint.ifBlank { if (igConnected) "Connecté" else "Connexion requise" },
+            subtitle = igHint.ifBlank { if (igConnected) "Connecté" else "Compte vierge — connexion requise" },
             selected = activeTab == BaseSlotConnectActivity.TAB_IG,
             connected = igConnected,
             accent = pink,
@@ -266,85 +343,141 @@ private fun SlotConnectScreen(
     },
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-      AndroidView(
-        modifier = Modifier
-          .fillMaxSize()
-          .zIndex(if (activeTab == BaseSlotConnectActivity.TAB_PR) 1f else 0f)
-          .alpha(if (activeTab == BaseSlotConnectActivity.TAB_PR) 1f else 0f),
-        factory = { ctx ->
-          WebView(ctx).apply {
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.userAgentString = BrowserTaskEngine.cleanChromeUserAgent(settings.userAgentString)
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webChromeClient = WebChromeClient()
-            webViewClient = object : WebViewClient() {
-              override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
-              override fun onPageFinished(view: WebView?, url: String?) {
-                val u = (url ?: "").lowercase()
-                val isLogin = u.contains("/login") || u.contains("/signin") || u.contains("/register") || u.contains("/connexion")
-                if (u.contains("pr.social") && !isLogin) {
-                  view?.evaluateJavascript(
-                    "(function(){var t=(document.body?document.body.innerText:'').slice(0,800).toLowerCase();var m=t.match(/@[a-z0-9._]{2,24}/);var logged=(t.indexOf('tâches')>=0||t.indexOf('tasks')>=0||t.indexOf('solde')>=0||t.indexOf('wallet')>=0||t.indexOf('$')>=0);return (logged?'1':'0')+'|'+(m?m[0]:'');})()",
-                  ) { res ->
-                    val cleaned = res?.trim('"').orEmpty()
-                    val parts = cleaned.split("|")
-                    if (parts.firstOrNull() == "1") {
-                      onPrStateDetected(true, parts.getOrNull(1).orEmpty())
+      key(webViewGeneration) {
+        val isPrActive = activeTab == BaseSlotConnectActivity.TAB_PR
+        AndroidView(
+          modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (isPrActive) 1f else 0f),
+          factory = { ctx ->
+            WebView(ctx).apply {
+              layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+              visibility = if (isPrActive) View.VISIBLE else View.GONE
+              SlotIsolationManager.bindWebViewToSlot(this, slotIndex)
+              settings.javaScriptEnabled = true
+              settings.domStorageEnabled = true
+              settings.databaseEnabled = true
+              settings.setSupportMultipleWindows(true)
+              settings.javaScriptCanOpenWindowsAutomatically = true
+              settings.userAgentString = BrowserTaskEngine.cleanChromeUserAgent(settings.userAgentString.orEmpty())
+              settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+              webChromeClient = createSlotPopupChromeClient(ctx, slotIndex, this)
+              webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+                override fun onPageFinished(view: WebView?, url: String?) {
+                  SlotIsolationManager.flushSlotCookies(slotIndex)
+                  val safeUrl = url.orEmpty()
+                  if (safeUrl.contains("pr.social", ignoreCase = true)) {
+                    view?.evaluateJavascript(SlotIsolationManager.buildStrictPrLoginCheckScript()) { res ->
+                      val (logged, handle) = SlotIsolationManager.parseStrictPrLoginResult(res, safeUrl)
+                      if (logged) {
+                        onPrStateDetected(true, handle)
+                      }
                     }
                   }
                 }
               }
+              loadUrl(TaskSite.PR_SOCIAL.tasksUrl)
+              prWeb = this
             }
-            loadUrl(TaskSite.PR_SOCIAL.tasksUrl)
-            prWeb = this
-          }
-        },
-      )
+          },
+          update = { wv ->
+            wv.visibility = if (isPrActive) View.VISIBLE else View.GONE
+          },
+        )
 
-      AndroidView(
-        modifier = Modifier
-          .fillMaxSize()
-          .zIndex(if (activeTab == BaseSlotConnectActivity.TAB_IG) 1f else 0f)
-          .alpha(if (activeTab == BaseSlotConnectActivity.TAB_IG) 1f else 0f),
-        factory = { ctx ->
-          WebView(ctx).apply {
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.userAgentString = BrowserTaskEngine.cleanChromeUserAgent(settings.userAgentString)
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webChromeClient = WebChromeClient()
-            webViewClient = object : WebViewClient() {
-              override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
-              override fun onPageFinished(view: WebView?, url: String?) {
-                val u = (url ?: "").lowercase()
-                val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.instagram.com").orEmpty() }.getOrDefault("")
-                val hasSession = cookies.contains("sessionid=")
-                val isAuth = u.contains("/accounts/login") || u.contains("/challenge/")
-                if (hasSession && !isAuth) {
-                  view?.evaluateJavascript(
-                    "(function(){var a=document.querySelector('a[href^=\"/\"][role=\"link\"] span');return a?(a.innerText||''):'';})()",
-                  ) { res ->
-                    val hint = res?.trim('"').orEmpty().takeIf { it.length in 2..30 && !it.contains(" ") }.orEmpty()
-                    onIgStateDetected(true, if (hint.isNotBlank()) "@${hint.removePrefix("@")}" else "")
+        val isIgActive = activeTab == BaseSlotConnectActivity.TAB_IG
+        AndroidView(
+          modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (isIgActive) 1f else 0f),
+          factory = { ctx ->
+            WebView(ctx).apply {
+              layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+              visibility = if (isIgActive) View.VISIBLE else View.GONE
+              SlotIsolationManager.bindWebViewToSlot(this, slotIndex)
+              settings.javaScriptEnabled = true
+              settings.domStorageEnabled = true
+              settings.databaseEnabled = true
+              settings.setSupportMultipleWindows(true)
+              settings.javaScriptCanOpenWindowsAutomatically = true
+              settings.userAgentString = BrowserTaskEngine.cleanChromeUserAgent(settings.userAgentString.orEmpty())
+              settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+              webChromeClient = createSlotPopupChromeClient(ctx, slotIndex, this)
+              webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+                override fun onPageFinished(view: WebView?, url: String?) {
+                  SlotIsolationManager.flushSlotCookies(slotIndex)
+                  val safeUrl = url.orEmpty()
+                  val hasSession = SlotIsolationManager.hasInstagramSessionCookie(slotIndex)
+                  val (basicLogged, _) = SlotIsolationManager.parseStrictIgLoginResult(null, safeUrl, hasSession)
+                  if (basicLogged) {
+                    view?.evaluateJavascript(SlotIsolationManager.buildStrictIgHandleCheckScript()) { res ->
+                      val (logged, handle) = SlotIsolationManager.parseStrictIgLoginResult(res, safeUrl, hasSession)
+                      if (logged) {
+                        onIgStateDetected(true, handle)
+                      }
+                    }
                   }
                 }
               }
+              loadUrl(InstagramWebEngine.INSTAGRAM_HOME_URL)
+              igWeb = this
             }
-            loadUrl(InstagramWebEngine.INSTAGRAM_HOME_URL)
-            igWeb = this
-          }
-        },
-      )
+          },
+          update = { wv ->
+            wv.visibility = if (isIgActive) View.VISIBLE else View.GONE
+          },
+        )
+      }
     }
+  }
+}
+
+private fun createSlotPopupChromeClient(
+  ctx: android.content.Context,
+  slotIndex: Int,
+  hostWebView: WebView,
+): WebChromeClient = object : WebChromeClient() {
+  override fun onCreateWindow(
+    view: WebView?,
+    isDialog: Boolean,
+    isUserGesture: Boolean,
+    resultMsg: Message?,
+  ): Boolean {
+    val temp = WebView(ctx)
+    SlotIsolationManager.bindWebViewToSlot(temp, slotIndex)
+    var destroyed = false
+    val destroyTemp = {
+      if (!destroyed) {
+        destroyed = true
+        runCatching { temp.destroy() }
+      }
+    }
+    hostWebView.postDelayed(destroyTemp, 4_000L)
+    temp.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+        val u = req?.url?.toString()
+        if (!u.isNullOrBlank()) hostWebView.loadUrl(u)
+        destroyTemp()
+        return true
+      }
+
+      override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+        if (!url.isNullOrBlank() && url != "about:blank") {
+          hostWebView.loadUrl(url)
+          destroyTemp()
+        }
+      }
+
+      override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+        destroyTemp()
+        return true
+      }
+    }
+    (resultMsg?.obj as? WebView.WebViewTransport)?.webView = temp
+    resultMsg?.sendToTarget()
+    return true
   }
 }
 
@@ -379,7 +512,7 @@ private fun SlotTabPill(
       }
       Column(modifier = Modifier.weight(1f)) {
         Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
-        Text(subtitle, color = if (connected) Color(0xFF34D399) else Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1)
+        Text(subtitle, color = if (connected) Color(0xFF34D399) else Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
   }

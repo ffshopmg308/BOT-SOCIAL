@@ -85,6 +85,13 @@
             android:exported="false" />
 
         <activity
+            android:name=".multiaccount.SlotConnectHostActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".multiaccount.SlotConnectActivityN1"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="false"

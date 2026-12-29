@@ -398,7 +398,7 @@ private fun BrowserSlotCard(
           }
           val balText = if (slot.liveBalanceUsd >= 0.0) String.format(" • $%.3f", slot.liveBalanceUsd) else ""
           Text(
-            "Session isolée • Cycle #${slot.cycleNumber} • ${slot.followsDone} ab. / ${slot.likesDone} lk$balText",
+            "${slot.isolationModeLabel} • Cycle #${slot.cycleNumber} • ${slot.followsDone} ab. / ${slot.likesDone} lk$balText",
             color = palette.textSecondary,
             fontSize = 11.sp,
             maxLines = 1,
@@ -444,13 +444,30 @@ private fun BrowserSlotCard(
               )
             }
             DropdownMenuItem(
-              text = { Text("Effacer cookies / session") },
+              text = { Text("Vider profil (compte vierge)") },
               onClick = {
                 menuExpanded = false
                 onClear()
               },
             )
           }
+        }
+      }
+
+      if (!slot.duplicateWarning.isNullOrBlank()) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = palette.amberSoft,
+          border = BorderStroke(1.dp, palette.amber),
+          modifier = Modifier.fillMaxWidth().testTag("multi_slot_duplicate_${slot.slotIndex}"),
+        ) {
+          Text(
+            "⚠ ${slot.duplicateWarning}",
+            color = palette.amber,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          )
         }
       }
 

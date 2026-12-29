@@ -71,6 +71,10 @@ data class BrowserSlotState(
   val igConnected: Boolean = false,
   val prAccountHint: String = "",
   val igAccountHint: String = "",
+  val prCookiePresent: Boolean = false,
+  val igCookiePresent: Boolean = false,
+  val isolationModeLabel: String = "Profil Chromium isolé",
+  val duplicateWarning: String? = null,
   val status: SlotRunStatus = SlotRunStatus.NOT_CONFIGURED,
   val phaseLabel: String = "Session isolée",
   val telemetry: String = "Connecte PR.SOCIAL et Instagram",
@@ -128,6 +132,9 @@ data class MultiAccountHubState(
 
   val totalLikes: Int
     get() = slots.sumOf { it.likesDone }
+
+  val totalSkipped: Int
+    get() = slots.sumOf { it.skippedCount }
 
   val totalErrors: Int
     get() = slots.sumOf { it.errorsCount }

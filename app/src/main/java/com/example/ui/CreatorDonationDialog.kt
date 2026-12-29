@@ -155,7 +155,7 @@ fun CreatorDonationDialog(
                   Icon(Icons.Rounded.Public, contentDescription = null, tint = PrCyanDark, modifier = Modifier.size(22.dp))
                   Column {
                     Text(
-                      text = "Page Facebook du créateur",
+                      text = "Page Facebook du créateur (Dons & soutien)",
                       style = MaterialTheme.typography.labelSmall,
                       fontWeight = FontWeight.Bold,
                       color = PrTextSecondary,
@@ -199,7 +199,7 @@ fun CreatorDonationDialog(
                 modifier = Modifier.size(18.dp),
               )
               Spacer(Modifier.width(8.dp))
-              Text("Ouvrir la page Facebook", fontWeight = FontWeight.Bold)
+              Text(stringResource(R.string.support_creator_button), fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(

@@ -23,7 +23,7 @@
     <string name="keepalive_channel_name">PR-Turbo — Pont actif</string>
     <string name="keepalive_channel_desc">Maintient le navigateur PR-Turbo, la fenêtre flottante et le retour automatique depuis Instagram Lite.</string>
 
-    <string name="donation_dialog_title">Merci de faire vivre PR-Turbo</string>
-    <string name="donation_dialog_subtitle">Derrière chaque ligne de code se cachent des nuits de travail, de la passion et l\'envie de vous offrir un outil toujours plus rapide. Un simple suivi, un partage ou un mot d\'encouragement sur ma page Facebook me donne toute la force de continuer pour vous.</string>
-    <string name="support_creator_button">Page Facebook du créateur</string>
+    <string name="donation_dialog_title">Soutenir financièrement PR-Turbo (Pré-release)</string>
+    <string name="donation_dialog_subtitle">PR-Turbo est actuellement en version pré-release (avant la sortie officielle) et demande énormément de travail de développement, de tests et de ressources serveur pour évoluer. Si vous souhaitez aider financièrement ce projet indépendant pour soutenir les prochaines mises à jour et finaliser la version officielle, même un petit don fait toute la différence. Contactez-moi directement via ma page Facebook ci-dessous pour contribuer.</string>
+    <string name="support_creator_button">Aider financièrement via Facebook</string>
 </resources>

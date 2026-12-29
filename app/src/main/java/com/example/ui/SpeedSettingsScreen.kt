@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -95,6 +96,7 @@ fun SpeedSettingsScreen(
   onClearCookies: () -> Unit,
   onResetStats: () -> Unit,
   modifier: Modifier = Modifier,
+  scrollState: ScrollState = rememberScrollState(),
 ) {
   val palette = LocalPrTurboTheme.current
   val timings = state.timings
@@ -104,7 +106,7 @@ fun SpeedSettingsScreen(
     modifier = modifier
       .fillMaxWidth()
       .background(palette.bg)
-      .verticalScroll(rememberScrollState())
+      .verticalScroll(scrollState)
       .padding(horizontal = 16.dp, vertical = 14.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
