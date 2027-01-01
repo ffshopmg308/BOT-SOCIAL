@@ -1685,16 +1685,20 @@
       e.preventDefault();
       const b = cachedBots.find((x) => x.id === profileBotId);
       if (!b) return;
-      const res = await callRpc("admin_update_bot_note", {
-        p_session_token: sessionToken,
-        p_bot_id: b.id,
-        p_note: $("profile-note-input").value || "",
-      });
-      if (res && res.ok) {
-        showToast("Note enregistrée.");
-        await loadDashboard();
-      } else {
-        handleRpcFailure(res, "Sauvegarde note impossible.");
+      try {
+        const res = await callRpc("admin_update_bot_note", {
+          p_session_token: sessionToken,
+          p_bot_id: b.id,
+          p_note: $("profile-note-input").value || "",
+        });
+        if (res && res.ok) {
+          showToast("Note enregistrée.");
+          await loadDashboard();
+        } else {
+          handleRpcFailure(res, "Sauvegarde note impossible.");
+        }
+      } catch (err) {
+        showToast(err.message || "Erreur réseau.");
       }
     });
     $("profile-toggle-btn").addEventListener("click", () => {

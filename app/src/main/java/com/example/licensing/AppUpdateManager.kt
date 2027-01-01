@@ -93,12 +93,14 @@ object AppUpdateManager {
 
   fun openInstallPermissionSettings(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      runCatching {
+      try {
         val intent = Intent(
           Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
           Uri.parse("package:${context.packageName}"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+      } catch (_: Exception) {
+        // Device Settings activity unavailable.
       }
     }
   }
@@ -125,9 +127,21 @@ object AppUpdateManager {
     val fileName = "PR-Turbo-$safeVersion.apk"
 
     val downloadDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-    if (downloadDir != null && !downloadDir.exists()) downloadDir.mkdirs()
-    val destFile = File(downloadDir ?: File(ctx.cacheDir, "updates").apply { mkdirs() }, fileName)
-    if (destFile.exists()) runCatching { destFile.delete() }
+    if (downloadDir == null) {
+      _downloadState.value = UpdateDownloadState.Error(
+        "Stockage externe indisponible. Utilise le bouton navigateur ci-dessous.",
+      )
+      return
+    }
+    if (!downloadDir.exists()) downloadDir.mkdirs()
+    val destFile = File(downloadDir, fileName)
+    if (destFile.exists()) {
+      try {
+        destFile.delete()
+      } catch (_: Exception) {
+        // Ignore stale file delete failures; DownloadManager will overwrite or fail cleanly.
+      }
+    }
 
     val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
     if (dm == null) {
@@ -143,11 +157,7 @@ object AppUpdateManager {
         setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
         setAllowedOverMetered(true)
         setAllowedOverRoaming(true)
-        if (downloadDir != null) {
-          setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, fileName)
-        } else {
-          setDestinationUri(Uri.fromFile(destFile))
-        }
+        setDestinationInExternalFilesDir(ctx, Environment.DIRECTORY_DOWNLOADS, fileName)
       }
     }.getOrElse { err ->
       _downloadState.value = UpdateDownloadState.Error("URL de mise à jour refusée : ${err.message ?: "invalide"}")
@@ -164,12 +174,14 @@ object AppUpdateManager {
 
     withContext(Dispatchers.IO) {
       var finished = false
+      var missingCount = 0
       while (!finished && activeDownloadId == downloadId) {
         val query = DownloadManager.Query().setFilterById(downloadId)
         var cursor: Cursor? = null
         try {
           cursor = dm.query(query)
           if (cursor != null && cursor.moveToFirst()) {
+            missingCount = 0
             val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
             val bytesIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
             val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
@@ -181,8 +193,10 @@ object AppUpdateManager {
                 finished = true
                 if (destFile.exists() && destFile.length() > 10_000L) {
                   _downloadState.value = UpdateDownloadState.ReadyToInstall(destFile)
-                  withContext(Dispatchers.Main) {
-                    launchApkInstaller(ctx, destFile)
+                  if (isInstallPermissionGranted(ctx)) {
+                    withContext(Dispatchers.Main) {
+                      launchApkInstaller(ctx, destFile)
+                    }
                   }
                 } else {
                   _downloadState.value = UpdateDownloadState.Error("Fichier APK incomplet. Réessaie ou utilise le lien navigateur.")
@@ -203,6 +217,12 @@ object AppUpdateManager {
                 }
                 _downloadState.update { UpdateDownloadState.Downloading(pct, label) }
               }
+            }
+          } else {
+            missingCount += 1
+            if (missingCount >= 4) {
+              finished = true
+              _downloadState.value = UpdateDownloadState.Error("Téléchargement annulé ou introuvable.")
             }
           }
         } catch (_: Exception) {

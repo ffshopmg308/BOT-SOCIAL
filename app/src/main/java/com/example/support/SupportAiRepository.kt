@@ -222,7 +222,10 @@ internal object HttpUrlGeminiRestTransport : GeminiRestTransport {
       }
       readStreamText(conn.inputStream)
     } finally {
-      runCatching { conn.disconnect() }
+      try {
+        conn.disconnect()
+      } catch (_: Exception) {
+      }
     }
   }
 
@@ -282,7 +285,10 @@ internal object HttpUrlGeminiRestTransport : GeminiRestTransport {
         }
       }
     } finally {
-      runCatching { conn.disconnect() }
+      try {
+        conn.disconnect()
+      } catch (_: Exception) {
+      }
     }
   }
 
@@ -295,13 +301,14 @@ internal object HttpUrlGeminiRestTransport : GeminiRestTransport {
 internal fun parseGeminiHttpError(httpCode: Int, rawBody: String): GeminiApiException {
   var apiStatus = ""
   var apiMsg = ""
-  runCatching {
+  try {
     val root = JSONObject(rawBody)
     val err = root.optJSONObject("error")
     if (err != null) {
       apiStatus = err.optString("status", "")
       apiMsg = err.optString("message", "")
     }
+  } catch (_: Exception) {
   }
   val cleanMsg = apiMsg.ifBlank { rawBody.trim().take(280) }.ifBlank { "HTTP $httpCode" }
   return GeminiApiException(

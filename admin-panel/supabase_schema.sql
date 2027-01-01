@@ -271,6 +271,7 @@ ON CONFLICT (username)
 DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 -- 5. Fonctions utilitaires internes
+DROP FUNCTION IF EXISTS public._log_security(text, text, text, text);
 CREATE OR REPLACE FUNCTION public._log_security(
   p_actor_type text,
   p_actor_label text,
@@ -295,6 +296,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public._log_security(text, text, text, text) FROM PUBLIC, anon, authenticated;
 
+DROP FUNCTION IF EXISTS public._require_admin_session(text);
 CREATE OR REPLACE FUNCTION public._require_admin_session(p_session_token text)
 RETURNS uuid
 LANGUAGE plpgsql
@@ -324,6 +326,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public._require_admin_session(text) FROM PUBLIC, anon, authenticated;
 
+DROP FUNCTION IF EXISTS public._require_bot(text);
 CREATE OR REPLACE FUNCTION public._require_bot(p_bot_token text)
 RETURNS public.bots
 LANGUAGE plpgsql
@@ -359,6 +362,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public._require_bot(text) FROM PUBLIC, anon, authenticated;
 
+DROP FUNCTION IF EXISTS public._random_code_12();
 CREATE OR REPLACE FUNCTION public._random_code_12()
 RETURNS text
 LANGUAGE plpgsql
@@ -381,6 +385,7 @@ $$;
 REVOKE ALL ON FUNCTION public._random_code_12() FROM PUBLIC, anon, authenticated;
 
 -- 6. RPC Android : Activation code à usage unique + pseudo unique + liaison appareil
+DROP FUNCTION IF EXISTS public.activate_bot_code(text, text, text, text);
 CREATE OR REPLACE FUNCTION public.activate_bot_code(
   p_code text,
   p_pseudo text,
@@ -481,107 +486,10 @@ BEGIN
 END;
 $$;
 
--- 7. RPC Android : Heartbeat + statut maintenance + notifications non lues
-CREATE OR REPLACE FUNCTION public.bot_heartbeat(
-  p_bot_token text,
-  p_follows integer DEFAULT 0,
-  p_likes integer DEFAULT 0,
-  p_total_tasks integer DEFAULT 0,
-  p_earnings_usd numeric DEFAULT 0,
-  p_app_version text DEFAULT ''
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, extensions
-AS $$
-DECLARE
-  v_bot public.bots%ROWTYPE;
-  v_maint public.app_settings%ROWTYPE;
-  v_is_banned boolean := false;
-  v_effective_active boolean := false;
-  v_msg text := '';
-  v_unread integer := 0;
-BEGIN
-  IF p_bot_token IS NULL OR length(trim(p_bot_token)) < 20 THEN
-    RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHORIZED', 'message', 'Session bot invalide.');
-  END IF;
-
-  SELECT * INTO v_bot
-  FROM public.bots
-  WHERE bot_token = trim(p_bot_token)
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RETURN jsonb_build_object('ok', false, 'code', 'NOT_FOUND', 'message', 'Bot introuvable ou supprimé.');
-  END IF;
-
-  SELECT * INTO v_maint FROM public.app_settings WHERE id = 1;
-
-  IF v_bot.banned_until IS NOT NULL AND v_bot.banned_until <= now() THEN
-    UPDATE public.bots
-    SET banned_until = NULL, ban_reason = ''
-    WHERE id = v_bot.id;
-    v_bot.banned_until := NULL;
-    v_bot.ban_reason := '';
-  END IF;
-
-  v_is_banned := v_bot.banned_until IS NOT NULL AND v_bot.banned_until > now();
-  v_effective_active := v_bot.is_active AND NOT v_is_banned AND NOT coalesce(v_maint.maintenance_active, false);
-
-  IF coalesce(v_maint.maintenance_active, false) THEN
-    v_msg := coalesce(nullif(trim(v_maint.maintenance_message), ''), 'Maintenance en cours par l''administrateur. Les bots reprendront automatiquement à la fin.');
-  ELSIF v_is_banned THEN
-    v_msg := 'Bot banni temporairement jusqu''au ' || to_char(v_bot.banned_until AT TIME ZONE 'UTC', 'DD/MM HH24:MI') || ' UTC.';
-    IF length(trim(coalesce(v_bot.ban_reason, ''))) > 0 THEN
-      v_msg := v_msg || ' Motif : ' || v_bot.ban_reason;
-    END IF;
-  ELSIF NOT v_bot.is_active THEN
-    v_msg := 'Ce bot a été désactivé par l''administrateur.';
-  END IF;
-
-  UPDATE public.bots
-  SET
-    follows_done = GREATEST(follows_done, GREATEST(coalesce(p_follows, 0), 0)),
-    likes_done = GREATEST(likes_done, GREATEST(coalesce(p_likes, 0), 0)),
-    total_tasks = GREATEST(total_tasks, GREATEST(coalesce(p_total_tasks, 0), 0)),
-    earnings_usd = GREATEST(earnings_usd, GREATEST(coalesce(p_earnings_usd, 0), 0)),
-    app_version = CASE WHEN length(trim(coalesce(p_app_version, ''))) > 0 THEN left(trim(p_app_version), 40) ELSE app_version END,
-    last_seen_at = now()
-  WHERE id = v_bot.id;
-
-  SELECT count(*)::int INTO v_unread
-  FROM public.admin_notifications n
-  WHERE (
-    n.target_type = 'all'
-    OR v_bot.id = ANY(n.target_bot_ids)
-  )
-  AND n.created_at >= v_bot.created_at - interval '1 day'
-  AND NOT EXISTS (
-    SELECT 1 FROM public.bot_notification_reads r
-    WHERE r.bot_id = v_bot.id AND r.notification_id = n.id
-  );
-
-  RETURN jsonb_build_object(
-    'ok', true,
-    'bot_id', v_bot.id,
-    'pseudo', v_bot.pseudo,
-    'bio', v_bot.bio,
-    'avatar_emoji', v_bot.avatar_emoji,
-    'theme_id', v_bot.theme_id,
-    'display_style', v_bot.display_style,
-    'is_active', v_effective_active,
-    'is_banned', v_is_banned,
-    'banned_until', v_bot.banned_until,
-    'maintenance_active', coalesce(v_maint.maintenance_active, false),
-    'maintenance_message', coalesce(v_maint.maintenance_message, ''),
-    'unread_notifications', v_unread,
-    'message', v_msg
-  );
-END;
-$$;
+-- 7. RPC Android : Heartbeat déplacé en section 17 (migration v3, signature 13 paramètres)
 
 -- 8. RPC Android : Profil utilisateur (bio, emoji, thème, style) + rotation token sécurisée
+DROP FUNCTION IF EXISTS public.bot_update_profile(text, text, text, text, text);
 CREATE OR REPLACE FUNCTION public.bot_update_profile(
   p_bot_token text,
   p_bio text DEFAULT '',
@@ -614,6 +522,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.bot_rotate_token(text);
 CREATE OR REPLACE FUNCTION public.bot_rotate_token(p_bot_token text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -639,6 +548,7 @@ END;
 $$;
 
 -- 9. RPC Android : Notifications reçues depuis l'Admin
+DROP FUNCTION IF EXISTS public.bot_get_notifications(text, integer);
 CREATE OR REPLACE FUNCTION public.bot_get_notifications(
   p_bot_token text,
   p_limit integer DEFAULT 40
@@ -681,6 +591,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.bot_mark_notifications_read(text, uuid[]);
 CREATE OR REPLACE FUNCTION public.bot_mark_notifications_read(
   p_bot_token text,
   p_notification_ids uuid[] DEFAULT NULL
@@ -710,6 +621,7 @@ $$;
 
 -- 10. RPC Android : Chat entre utilisateurs (Global / Individuel DM / Groupe)
 --     Sécurité : aucun bot_token, aucun code d'activation ni device_id n'est exposé.
+DROP FUNCTION IF EXISTS public.bot_list_chat_peers(text);
 CREATE OR REPLACE FUNCTION public.bot_list_chat_peers(p_bot_token text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -766,6 +678,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.bot_create_chat_group(text, text, text, uuid[]);
 CREATE OR REPLACE FUNCTION public.bot_create_chat_group(
   p_bot_token text,
   p_name text,
@@ -808,6 +721,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.bot_join_chat_group(text, uuid);
 CREATE OR REPLACE FUNCTION public.bot_join_chat_group(
   p_bot_token text,
   p_group_id uuid
@@ -839,6 +753,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.bot_get_chat_messages(text, text, uuid, uuid, integer);
 CREATE OR REPLACE FUNCTION public.bot_get_chat_messages(
   p_bot_token text,
   p_channel_type text DEFAULT 'global',
@@ -929,6 +844,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.bot_send_chat_message(text, text, text, uuid, uuid);
 CREATE OR REPLACE FUNCTION public.bot_send_chat_message(
   p_bot_token text,
   p_channel_type text,
@@ -1003,6 +919,7 @@ END;
 $$;
 
 -- 11. RPC Panel Admin : Connexion sécurisée avec anti-bruteforce
+DROP FUNCTION IF EXISTS public.admin_login(text, text);
 CREATE OR REPLACE FUNCTION public.admin_login(
   p_username text,
   p_password text
@@ -1058,6 +975,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_logout(text);
 CREATE OR REPLACE FUNCTION public.admin_logout(p_session_token text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1071,6 +989,7 @@ END;
 $$;
 
 -- 12. RPC Panel Admin : Dashboard complet (bots, codes, maintenance, notifs, audit sécurité)
+DROP FUNCTION IF EXISTS public.admin_get_dashboard(text, text, text, integer);
 CREATE OR REPLACE FUNCTION public.admin_get_dashboard(
   p_session_token text,
   p_code_filter text DEFAULT 'all',
@@ -1218,6 +1137,7 @@ END;
 $$;
 
 -- 13. RPC Panel Admin : Mode Maintenance (snapshot des bots actifs -> désactivation -> restauration exacte)
+DROP FUNCTION IF EXISTS public.admin_set_maintenance(text, boolean, text);
 CREATE OR REPLACE FUNCTION public.admin_set_maintenance(
   p_session_token text,
   p_active boolean,
@@ -1276,6 +1196,7 @@ END;
 $$;
 
 -- 14. RPC Panel Admin : Envoyer une notification (tous, un bot, ou sélection)
+DROP FUNCTION IF EXISTS public.admin_send_notification(text, text, text, text, text, uuid[]);
 CREATE OR REPLACE FUNCTION public.admin_send_notification(
   p_session_token text,
   p_title text,
@@ -1319,6 +1240,7 @@ END;
 $$;
 
 -- 15. RPCs existants préservés & mis à jour
+DROP FUNCTION IF EXISTS public.admin_generate_codes(text, integer);
 CREATE OR REPLACE FUNCTION public.admin_generate_codes(
   p_session_token text,
   p_count integer
@@ -1362,6 +1284,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_create_custom_code(text, text);
 CREATE OR REPLACE FUNCTION public.admin_create_custom_code(
   p_session_token text,
   p_code text
@@ -1390,6 +1313,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_toggle_bot(text, uuid, boolean);
 CREATE OR REPLACE FUNCTION public.admin_toggle_bot(
   p_session_token text,
   p_bot_id uuid,
@@ -1418,6 +1342,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_toggle_all_bots(text, boolean, boolean);
 CREATE OR REPLACE FUNCTION public.admin_toggle_all_bots(
   p_session_token text,
   p_is_active boolean,
@@ -1450,6 +1375,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_ban_bot(text, uuid, integer, text);
 CREATE OR REPLACE FUNCTION public.admin_ban_bot(
   p_session_token text,
   p_bot_id uuid,
@@ -1493,6 +1419,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_delete_bot(text, uuid, boolean);
 CREATE OR REPLACE FUNCTION public.admin_delete_bot(
   p_session_token text,
   p_bot_id uuid,
@@ -1525,6 +1452,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_bulk_bot_action(text, uuid[], text, integer, text);
 CREATE OR REPLACE FUNCTION public.admin_bulk_bot_action(
   p_session_token text,
   p_bot_ids uuid[],
@@ -1590,6 +1518,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_update_bot_note(text, uuid, text);
 CREATE OR REPLACE FUNCTION public.admin_update_bot_note(
   p_session_token text,
   p_bot_id uuid,
@@ -1618,6 +1547,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_delete_unused_code(text, text);
 CREATE OR REPLACE FUNCTION public.admin_delete_unused_code(
   p_session_token text,
   p_code text
@@ -1642,6 +1572,7 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_purge_unused_codes(text);
 CREATE OR REPLACE FUNCTION public.admin_purge_unused_codes(
   p_session_token text
 )
@@ -1726,6 +1657,7 @@ UPDATE public.bots
 SET last_active_at = COALESCE(last_active_at, last_seen_at, created_at)
 WHERE last_active_at IS NULL;
 
+DROP FUNCTION IF EXISTS public._update_info_json();
 CREATE OR REPLACE FUNCTION public._update_info_json()
 RETURNS jsonb
 LANGUAGE sql
@@ -1748,6 +1680,7 @@ $$;
 -- Applique la règle stricte d'inactivité :
 --   >= 2 jours sans activité réelle -> désactivation automatique
 --   >= 2 jours supplémentaires (4 jours total) -> ban définitif (nouveau code requis)
+DROP FUNCTION IF EXISTS public._apply_inactivity_enforcement();
 CREATE OR REPLACE FUNCTION public._apply_inactivity_enforcement()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1795,6 +1728,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.public_get_update_info();
 CREATE OR REPLACE FUNCTION public.public_get_update_info()
 RETURNS jsonb
 LANGUAGE sql
@@ -1817,6 +1751,7 @@ $$;
 
 -- RPC publique sécurisée pour le 2e site (codes DISPONIBLES uniquement + classement gains réels + bannière MAJ)
 -- Ne renvoie JAMAIS bot_token, device_id, notes privées, ni les codes déjà utilisés.
+DROP FUNCTION IF EXISTS public.public_get_available_codes_and_leaderboard();
 CREATE OR REPLACE FUNCTION public.public_get_available_codes_and_leaderboard()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -2001,6 +1936,7 @@ END;
 $$;
 
 -- Publication de mise à jour obligatoire depuis le site admin (lien HTTPS obligatoire)
+DROP FUNCTION IF EXISTS public.admin_publish_update(text, boolean, text, integer, text, text, text, boolean);
 CREATE OR REPLACE FUNCTION public.admin_publish_update(
   p_session_token text,
   p_update_required boolean,
@@ -2051,6 +1987,7 @@ END;
 $$;
 
 -- Nettoyage / balayage manuel d'inactivité depuis l'admin
+DROP FUNCTION IF EXISTS public.admin_run_inactivity_sweep(text);
 CREATE OR REPLACE FUNCTION public.admin_run_inactivity_sweep(p_session_token text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -2070,6 +2007,7 @@ END;
 $$;
 
 -- Comparaison numérique sûre de versions semver (ex: 1.10.0 > 1.2.0)
+DROP FUNCTION IF EXISTS public._semver_lt(text, text);
 CREATE OR REPLACE FUNCTION public._semver_lt(p_current text, p_target text)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -2096,6 +2034,7 @@ END;
 $$;
 
 -- Suppression massive intelligente par critère (full contrôle admin)
+DROP FUNCTION IF EXISTS public.admin_delete_bots_by_criteria(text, text, text, boolean);
 CREATE OR REPLACE FUNCTION public.admin_delete_bots_by_criteria(
   p_session_token text,
   p_criteria text,
@@ -2171,4 +2110,9 @@ GRANT EXECUTE ON FUNCTION public.bot_heartbeat(text, integer, integer, integer, 
 GRANT EXECUTE ON FUNCTION public.admin_publish_update(text, boolean, text, integer, text, text, text, boolean) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_run_inactivity_sweep(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_bots_by_criteria(text, text, text, boolean) TO anon, authenticated;
+
+-- Sécurisation des fonctions internes v3 (non appelables directement via PostgREST)
+REVOKE ALL ON FUNCTION public._update_info_json() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._apply_inactivity_enforcement() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._semver_lt(text, text) FROM PUBLIC, anon, authenticated;
 
