@@ -181,6 +181,55 @@ CREATE TABLE IF NOT EXISTS public.security_audit_logs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Migrations non-destructives sur toutes les tables (compatibilité bases v1/v2 existantes)
+ALTER TABLE public.admin_users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.admin_sessions ADD COLUMN IF NOT EXISTS admin_id uuid REFERENCES public.admin_users(id) ON DELETE CASCADE;
+ALTER TABLE public.admin_sessions ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.admin_sessions ADD COLUMN IF NOT EXISTS expires_at timestamptz NOT NULL DEFAULT (now() + interval '24 hours');
+
+ALTER TABLE public.activation_codes ADD COLUMN IF NOT EXISTS used boolean NOT NULL DEFAULT false;
+ALTER TABLE public.activation_codes ADD COLUMN IF NOT EXISTS is_custom boolean NOT NULL DEFAULT false;
+ALTER TABLE public.activation_codes ADD COLUMN IF NOT EXISTS used_by_bot_id uuid;
+ALTER TABLE public.activation_codes ADD COLUMN IF NOT EXISTS used_at timestamptz;
+ALTER TABLE public.activation_codes ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS follows_done integer NOT NULL DEFAULT 0;
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS likes_done integer NOT NULL DEFAULT 0;
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS total_tasks integer NOT NULL DEFAULT 0;
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS earnings_usd numeric(12,4) NOT NULL DEFAULT 0;
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS app_version text NOT NULL DEFAULT '';
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.admin_notifications ADD COLUMN IF NOT EXISTS title text NOT NULL DEFAULT '';
+ALTER TABLE public.admin_notifications ADD COLUMN IF NOT EXISTS message text NOT NULL DEFAULT '';
+ALTER TABLE public.admin_notifications ADD COLUMN IF NOT EXISTS severity text NOT NULL DEFAULT 'info';
+ALTER TABLE public.admin_notifications ADD COLUMN IF NOT EXISTS target_type text NOT NULL DEFAULT 'all';
+ALTER TABLE public.admin_notifications ADD COLUMN IF NOT EXISTS target_bot_ids uuid[] NOT NULL DEFAULT '{}'::uuid[];
+ALTER TABLE public.admin_notifications ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.bot_notification_reads ADD COLUMN IF NOT EXISTS read_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.chat_groups ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE public.chat_groups ADD COLUMN IF NOT EXISTS created_by_bot_id uuid REFERENCES public.bots(id) ON DELETE SET NULL;
+ALTER TABLE public.chat_groups ADD COLUMN IF NOT EXISTS member_bot_ids uuid[] NOT NULL DEFAULT '{}'::uuid[];
+ALTER TABLE public.chat_groups ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS channel_type text NOT NULL DEFAULT 'global';
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS sender_bot_id uuid REFERENCES public.bots(id) ON DELETE CASCADE;
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS recipient_bot_id uuid REFERENCES public.bots(id) ON DELETE CASCADE;
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS group_id uuid REFERENCES public.chat_groups(id) ON DELETE CASCADE;
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS body text NOT NULL DEFAULT '';
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.security_audit_logs ADD COLUMN IF NOT EXISTS actor_type text NOT NULL DEFAULT 'system';
+ALTER TABLE public.security_audit_logs ADD COLUMN IF NOT EXISTS actor_label text NOT NULL DEFAULT '';
+ALTER TABLE public.security_audit_logs ADD COLUMN IF NOT EXISTS event_type text NOT NULL DEFAULT '';
+ALTER TABLE public.security_audit_logs ADD COLUMN IF NOT EXISTS detail text NOT NULL DEFAULT '';
+ALTER TABLE public.security_audit_logs ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
 -- Index performants
 CREATE INDEX IF NOT EXISTS idx_activation_codes_used_created ON public.activation_codes(used, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bots_last_seen ON public.bots(last_seen_at DESC);
@@ -1389,7 +1438,10 @@ BEGIN
     is_active = coalesce(p_is_active, false),
     disabled_by_maintenance = false,
     banned_until = CASE WHEN coalesce(p_clear_bans, false) THEN NULL ELSE banned_until END,
-    ban_reason = CASE WHEN coalesce(p_clear_bans, false) THEN '' ELSE ban_reason END
+    ban_reason = CASE WHEN coalesce(p_clear_bans, false) THEN '' ELSE ban_reason END,
+    is_permanently_banned = CASE WHEN coalesce(p_clear_bans, false) THEN false ELSE is_permanently_banned END,
+    permanently_banned_at = CASE WHEN coalesce(p_clear_bans, false) THEN NULL ELSE permanently_banned_at END,
+    deactivated_at = CASE WHEN coalesce(p_clear_bans, false) THEN NULL ELSE deactivated_at END
   WHERE true;
   GET DIAGNOSTICS v_count = ROW_COUNT;
   RETURN jsonb_build_object('ok', true, 'updated_count', v_count, 'is_active', coalesce(p_is_active, false));
@@ -1426,7 +1478,8 @@ BEGIN
   ELSE
     v_until := NULL;
     UPDATE public.bots
-    SET banned_until = NULL, ban_reason = '', is_active = true, disabled_by_maintenance = false
+    SET banned_until = NULL, ban_reason = '', is_active = true, disabled_by_maintenance = false,
+        is_permanently_banned = false, permanently_banned_at = NULL, deactivated_at = NULL
     WHERE id = p_bot_id
     RETURNING pseudo INTO v_pseudo;
   END IF;
@@ -1509,7 +1562,10 @@ BEGIN
       UPDATE public.bots SET banned_until = now() + make_interval(mins => v_mins), ban_reason = v_reason WHERE id = ANY(p_bot_ids);
       GET DIAGNOSTICS v_count = ROW_COUNT;
     WHEN 'unban' THEN
-      UPDATE public.bots SET banned_until = NULL, ban_reason = '', is_active = true, disabled_by_maintenance = false WHERE id = ANY(p_bot_ids);
+      UPDATE public.bots
+      SET banned_until = NULL, ban_reason = '', is_active = true, disabled_by_maintenance = false,
+          is_permanently_banned = false, permanently_banned_at = NULL, deactivated_at = NULL
+      WHERE id = ANY(p_bot_ids);
       GET DIAGNOSTICS v_count = ROW_COUNT;
     WHEN 'delete' THEN
       SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE id = ANY(p_bot_ids);
@@ -2013,6 +2069,32 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+-- Comparaison numérique sûre de versions semver (ex: 1.10.0 > 1.2.0)
+CREATE OR REPLACE FUNCTION public._semver_lt(p_current text, p_target text)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_cur text[] := string_to_array(regexp_replace(split_part(coalesce(p_current, '0'), '-', 1), '[^0-9.]', '', 'g'), '.');
+  v_tgt text[] := string_to_array(regexp_replace(split_part(coalesce(p_target, '0'), '-', 1), '[^0-9.]', '', 'g'), '.');
+  v_len integer := GREATEST(coalesce(array_length(v_cur, 1), 0), coalesce(array_length(v_tgt, 1), 0));
+  v_i integer;
+  v_a integer;
+  v_b integer;
+BEGIN
+  FOR v_i IN 1..v_len LOOP
+    v_a := CASE WHEN v_i <= coalesce(array_length(v_cur, 1), 0) AND v_cur[v_i] ~ '^[0-9]+$' THEN v_cur[v_i]::int ELSE 0 END;
+    v_b := CASE WHEN v_i <= coalesce(array_length(v_tgt, 1), 0) AND v_tgt[v_i] ~ '^[0-9]+$' THEN v_tgt[v_i]::int ELSE 0 END;
+    IF v_a <> v_b THEN
+      RETURN v_a < v_b;
+    END IF;
+  END LOOP;
+  RETURN false;
+END;
+$$;
+
 -- Suppression massive intelligente par critère (full contrôle admin)
 CREATE OR REPLACE FUNCTION public.admin_delete_bots_by_criteria(
   p_session_token text,
@@ -2056,9 +2138,9 @@ BEGIN
     END IF;
     SELECT array_agg(activation_code) INTO v_codes
     FROM public.bots
-    WHERE regexp_replace(COALESCE(app_version, '0'), '[^0-9.]', '', 'g') < v_ver_target;
+    WHERE public._semver_lt(app_version, v_ver_target);
     DELETE FROM public.bots
-    WHERE regexp_replace(COALESCE(app_version, '0'), '[^0-9.]', '', 'g') < v_ver_target;
+    WHERE public._semver_lt(app_version, v_ver_target);
     GET DIAGNOSTICS v_count = ROW_COUNT;
   ELSIF v_crit = 'all' THEN
     SELECT array_agg(activation_code) INTO v_codes FROM public.bots;
