@@ -57,10 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.example.automation.AutomationConfig
 import com.example.licensing.LicenseManager
 import com.example.licensing.LicenseState
-import com.example.ui.theme.PrAmber
-import com.example.ui.theme.PrCyan
-import com.example.ui.theme.PrNavy
-import com.example.ui.theme.PrRed
+import com.example.ui.theme.LocalPrTurboTheme
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,6 +65,7 @@ fun LicenseGateScreen(
   licenseState: LicenseState,
   onRetryOnline: () -> Unit,
 ) {
+  val palette = LocalPrTurboTheme.current
   val scope = rememberCoroutineScope()
   var codeInput by rememberSaveable { mutableStateOf("") }
   var pseudoInput by rememberSaveable { mutableStateOf("") }
@@ -75,42 +73,39 @@ fun LicenseGateScreen(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFF0B1120))
+      .background(palette.bg)
       .safeDrawingPadding()
       .padding(horizontal = 20.dp),
     contentAlignment = Alignment.Center,
   ) {
     Column(
       modifier = Modifier
-        .widthIn(max = 420.dp)
+        .widthIn(max = 440.dp)
         .fillMaxWidth()
         .verticalScroll(rememberScrollState()),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+      val badgeColor = when {
+        licenseState.isPermanentlyBanned || licenseState.isAccountDeleted || !licenseState.isEnabled -> palette.danger
+        licenseState.isOfflineLocked -> palette.amber
+        else -> palette.primary
+      }
       Surface(
         shape = CircleShape,
-        color = PrNavy,
-        border = BorderStroke(2.dp, when {
-          !licenseState.isEnabled -> PrRed
-          licenseState.isOfflineLocked -> PrAmber
-          else -> PrCyan
-        }),
+        color = palette.surfaceHigh,
+        border = BorderStroke(2.dp, badgeColor),
         modifier = Modifier.size(68.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = when {
-              !licenseState.isEnabled -> Icons.Rounded.Block
+              licenseState.isPermanentlyBanned || licenseState.isAccountDeleted || !licenseState.isEnabled -> Icons.Rounded.Block
               licenseState.isOfflineLocked -> Icons.Rounded.CloudOff
               else -> Icons.Rounded.Shield
             },
             contentDescription = "Licence PR-Turbo",
-            tint = when {
-              !licenseState.isEnabled -> PrRed
-              licenseState.isOfflineLocked -> PrAmber
-              else -> PrCyan
-            },
+            tint = badgeColor,
             modifier = Modifier.size(34.dp),
           )
         }
@@ -119,13 +114,15 @@ fun LicenseGateScreen(
       Text(
         text = when {
           !licenseState.isConfigured -> "Configuration requise"
+          licenseState.isPermanentlyBanned -> "Compte banni définitivement"
+          licenseState.isAccountDeleted -> "Compte supprimé"
           licenseState.isActivated && licenseState.isBanned -> "Bot suspendu"
           licenseState.isActivated && licenseState.maintenanceActive && !licenseState.isEnabled -> "Maintenance en cours"
           licenseState.isActivated && !licenseState.isEnabled -> "Bot désactivé"
           licenseState.isOfflineLocked -> "Vérification hors ligne"
           else -> "Activation PR-Turbo"
         },
-        color = Color.White,
+        color = palette.textPrimary,
         fontSize = 22.sp,
         fontWeight = FontWeight.ExtraBold,
         textAlign = TextAlign.Center,
@@ -133,8 +130,8 @@ fun LicenseGateScreen(
 
       Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF111B2E),
-        border = BorderStroke(1.dp, Color(0xFF1E2E4A)),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.border),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Column(
@@ -148,28 +145,127 @@ fun LicenseGateScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Icon(Icons.Rounded.Warning, contentDescription = null, tint = PrAmber, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Warning, contentDescription = null, tint = palette.amber, modifier = Modifier.size(20.dp))
                 Text(
                   text = "Supabase non connecté",
-                  color = PrAmber,
+                  color = palette.amber,
                   fontWeight = FontWeight.Bold,
                   fontSize = 14.sp,
                 )
               }
               Text(
                 text = "Accès bloqué : cette version n'est pas connectée au serveur de licences (SUPABASE_URL / SUPABASE_ANON_KEY manquants). Ajoute-les dans les Secrets GitHub Actions et compile un nouvel APK.",
-                color = Color(0xFFCBD5E1),
+                color = palette.textSecondary,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 textAlign = TextAlign.Center,
               )
               Text(
                 text = "Sans code d'activation valide, le bot ne peut pas s'ouvrir.",
-                color = Color(0xFFFCA5A5),
+                color = palette.danger,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
               )
+            }
+
+            licenseState.isPermanentlyBanned -> {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.dangerSoft,
+                border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = licenseState.lockMessage ?: "Ce compte a été banni définitivement après 4 jours d'inactivité (2 j désactivé + 2 j avant ban définitif). Tu ne peux plus réutiliser ce compte.",
+                  color = palette.danger,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  textAlign = TextAlign.Center,
+                  lineHeight = 19.sp,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+              if (licenseState.botPseudo.isNotBlank()) {
+                Surface(shape = RoundedCornerShape(99.dp), color = palette.surfaceHigh) {
+                  Text(
+                    text = "Ancien bot : ${licenseState.botPseudo}",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                  )
+                }
+              }
+              Text(
+                text = "Pour continuer à utiliser PR-Turbo, installe toute mise à jour disponible puis entre un nouveau code d'activation.",
+                color = palette.textMuted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+              )
+              Button(
+                onClick = {
+                  scope.launch {
+                    LicenseManager.checkUpdateOnly()
+                    LicenseManager.clearDeletedOrBannedForNewCode()
+                  }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(50.dp)
+                  .minimumInteractiveComponentSize()
+                  .testTag("license_new_code_after_ban_button"),
+              ) {
+                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Entrer un nouveau code", fontWeight = FontWeight.Bold)
+              }
+            }
+
+            licenseState.isAccountDeleted -> {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.dangerSoft,
+                border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = licenseState.lockMessage ?: "Ce compte/bot a été supprimé par l'administrateur. Il ne fonctionnera plus sans un nouveau code d'activation.",
+                  color = palette.danger,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  textAlign = TextAlign.Center,
+                  lineHeight = 19.sp,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+              Text(
+                text = "Toute mise à jour obligatoire sera vérifiée avant la réactivation.",
+                color = palette.textMuted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+              )
+              Button(
+                onClick = {
+                  scope.launch {
+                    LicenseManager.checkUpdateOnly()
+                    LicenseManager.clearDeletedOrBannedForNewCode()
+                  }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(50.dp)
+                  .minimumInteractiveComponentSize()
+                  .testTag("license_new_code_after_delete_button"),
+              ) {
+                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Entrer un nouveau code", fontWeight = FontWeight.Bold)
+              }
             }
 
             licenseState.isActivated && (!licenseState.isEnabled || licenseState.isBanned) -> {
@@ -179,7 +275,7 @@ fun LicenseGateScreen(
                   licenseState.maintenanceActive -> licenseState.maintenanceMessage.ifBlank { "Maintenance serveur en cours. Ton bot sera réactivé automatiquement." }
                   else -> "Ce bot a été désactivé par l'administrateur."
                 },
-                color = if (licenseState.maintenanceActive && !licenseState.isBanned) Color(0xFFFDE68A) else Color(0xFFFCA5A5),
+                color = if (licenseState.maintenanceActive && !licenseState.isBanned) palette.amber else palette.danger,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -188,17 +284,17 @@ fun LicenseGateScreen(
               if (licenseState.isBanned && !licenseState.bannedUntil.isNullOrBlank()) {
                 Text(
                   text = "Fin estimée : ${licenseState.bannedUntil}",
-                  color = Color(0xFFFDE68A),
+                  color = palette.amber,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
                   textAlign = TextAlign.Center,
                 )
               }
               if (licenseState.botPseudo.isNotBlank()) {
-                Surface(shape = RoundedCornerShape(99.dp), color = Color(0xFF1E293B)) {
+                Surface(shape = RoundedCornerShape(99.dp), color = palette.surfaceHigh) {
                   Text(
                     text = "Bot : ${licenseState.botPseudo}",
-                    color = Color(0xFFE2E8F0),
+                    color = palette.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -209,16 +305,16 @@ fun LicenseGateScreen(
                 text = if (licenseState.maintenanceActive && !licenseState.isBanned) {
                   "Dès que la maintenance est terminée, appuie sur Vérifier le statut."
                 } else {
-                  "Contacte l'administrateur pour réactiver ton accès puis appuie sur Vérifier."
+                  "Si ce compte est désactivé pour inactivité (≥ 2 jours), après 2 jours de plus sans activité il sera banni définitivement. Contacte l'admin puis appuie sur Vérifier."
                 },
-                color = Color(0xFF94A3B8),
+                color = palette.textMuted,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
               )
               Button(
                 onClick = onRetryOnline,
                 enabled = !licenseState.isChecking,
-                colors = ButtonDefaults.buttonColors(containerColor = PrCyan, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                   .fillMaxWidth()
@@ -227,7 +323,7 @@ fun LicenseGateScreen(
                   .testTag("license_recheck_button"),
               ) {
                 if (licenseState.isChecking) {
-                  CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                  CircularProgressIndicator(color = palette.onPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
                   Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.width(8.dp))
@@ -239,7 +335,7 @@ fun LicenseGateScreen(
             licenseState.isOfflineLocked -> {
               Text(
                 text = licenseState.lockMessage ?: "Connexion Internet requise pour vérifier ta licence.",
-                color = Color(0xFFFDE68A),
+                color = palette.amber,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
                 lineHeight = 19.sp,
@@ -247,7 +343,7 @@ fun LicenseGateScreen(
               OutlinedButton(
                 onClick = onRetryOnline,
                 enabled = !licenseState.isChecking,
-                border = BorderStroke(1.dp, PrAmber),
+                border = BorderStroke(1.dp, palette.amber),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                   .fillMaxWidth()
@@ -256,11 +352,11 @@ fun LicenseGateScreen(
                   .testTag("license_offline_retry_button"),
               ) {
                 if (licenseState.isChecking) {
-                  CircularProgressIndicator(color = PrAmber, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                  CircularProgressIndicator(color = palette.amber, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
-                  Icon(Icons.Rounded.Refresh, contentDescription = null, tint = PrAmber, modifier = Modifier.size(18.dp))
+                  Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.amber, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.width(8.dp))
-                  Text("Réessayer", color = PrAmber, fontWeight = FontWeight.Bold)
+                  Text("Réessayer", color = palette.amber, fontWeight = FontWeight.Bold)
                 }
               }
             }
@@ -268,35 +364,35 @@ fun LicenseGateScreen(
             else -> {
               Text(
                 text = "Entre ton code d'activation à 12 caractères (usage unique) et choisis un pseudo unique pour identifier ce bot.",
-                color = Color(0xFFCBD5E1),
+                color = palette.textSecondary,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 textAlign = TextAlign.Center,
               )
 
               val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color(0xFFE2E8F0),
-                focusedBorderColor = PrCyan,
-                unfocusedBorderColor = Color(0xFF334155),
-                focusedLabelColor = PrCyan,
-                unfocusedLabelColor = Color(0xFF94A3B8),
-                cursorColor = PrCyan,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                focusedBorderColor = palette.primary,
+                unfocusedBorderColor = palette.border,
+                focusedLabelColor = palette.primary,
+                unfocusedLabelColor = palette.textMuted,
+                cursorColor = palette.primary,
               )
 
               OutlinedTextField(
                 value = codeInput,
                 onValueChange = { codeInput = LicenseManager.normalizeActivationCode(it) },
                 label = { Text("Code d'activation (12 car.)") },
-                placeholder = { Text("Ex: A7K9M2P4Q8X1", color = Color(0xFF475569)) },
-                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = PrCyan) },
+                placeholder = { Text("Ex: A7K9M2P4Q8X1", color = palette.textMuted) },
+                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = palette.primary) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                   capitalization = KeyboardCapitalization.Characters,
                   keyboardType = KeyboardType.Ascii,
                 ),
                 supportingText = {
-                  Text("${codeInput.length}/12 caractères", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                  Text("${codeInput.length}/12 caractères", color = palette.textMuted, fontSize = 11.sp)
                 },
                 colors = fieldColors,
                 shape = RoundedCornerShape(14.dp),
@@ -307,8 +403,8 @@ fun LicenseGateScreen(
                 value = pseudoInput,
                 onValueChange = { if (it.length <= 24) pseudoInput = it },
                 label = { Text("Pseudo unique du bot") },
-                placeholder = { Text("Ex: Johan_Bot1", color = Color(0xFF475569)) },
-                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = PrCyan) },
+                placeholder = { Text("Ex: Johan_Bot1", color = palette.textMuted) },
+                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.primary) },
                 singleLine = true,
                 colors = fieldColors,
                 shape = RoundedCornerShape(14.dp),
@@ -317,14 +413,14 @@ fun LicenseGateScreen(
 
               if (!licenseState.errorMessage.isNullOrBlank()) {
                 Surface(
-                  color = Color(0xFF450A0A),
-                  border = BorderStroke(1.dp, PrRed),
+                  color = palette.dangerSoft,
+                  border = BorderStroke(1.dp, palette.danger),
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Text(
                     text = licenseState.errorMessage,
-                    color = Color(0xFFFECACA),
+                    color = palette.danger,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(10.dp),
                     textAlign = TextAlign.Center,
@@ -335,6 +431,8 @@ fun LicenseGateScreen(
               Button(
                 onClick = {
                   scope.launch {
+                    val upd = LicenseManager.checkUpdateOnly()
+                    if (upd?.isUpdateRequired() == true) return@launch
                     LicenseManager.activate(
                       rawCode = codeInput,
                       rawPseudo = pseudoInput,
@@ -343,7 +441,7 @@ fun LicenseGateScreen(
                   }
                 },
                 enabled = !licenseState.isChecking && codeInput.length == 12 && pseudoInput.trim().length >= 3,
-                colors = ButtonDefaults.buttonColors(containerColor = PrCyan, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                   .fillMaxWidth()
@@ -352,7 +450,7 @@ fun LicenseGateScreen(
                   .testTag("license_activate_button"),
               ) {
                 if (licenseState.isChecking) {
-                  CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                  CircularProgressIndicator(color = palette.onPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.width(8.dp))
                   Text("Vérification…", fontWeight = FontWeight.Bold)
                 } else {
@@ -366,7 +464,7 @@ fun LicenseGateScreen(
 
       Text(
         text = AutomationConfig.appDisplayTitle(),
-        color = Color(0xFF64748B),
+        color = palette.textMuted,
         fontSize = 11.sp,
       )
     }

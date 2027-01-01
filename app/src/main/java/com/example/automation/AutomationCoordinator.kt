@@ -136,6 +136,7 @@ object AutomationCoordinator {
   private var shouldCancelCurrentModal = false
   private var allowVerifyForCurrentTask = false
   private var isRecoveringInProgressTask = false
+  @Volatile private var isInspectingMyTasksStats = false
   private var inProgressConflictCount = 0
   private var lastInProgressConflictAtMs = 0L
   private var myTasksRecoveryJob: Job? = null
@@ -360,6 +361,7 @@ object AutomationCoordinator {
     shouldCancelCurrentModal = false
     allowVerifyForCurrentTask = false
     isRecoveringInProgressTask = false
+    isInspectingMyTasksStats = false
     inProgressConflictCount = 0
     lastInProgressConflictAtMs = 0L
     myTasksRecoveryJob?.cancel()
@@ -513,6 +515,7 @@ object AutomationCoordinator {
     shouldCancelCurrentModal = false
     allowVerifyForCurrentTask = false
     isRecoveringInProgressTask = false
+    isInspectingMyTasksStats = false
     inProgressConflictCount = 0
     lastInProgressConflictAtMs = 0L
     myTasksRecoveryJob?.cancel()
@@ -900,6 +903,21 @@ object AutomationCoordinator {
     val alert = BrowserTaskEngine.detectPageAlert(url, title, "")
     if (alert == PageAlertType.LOGIN_REQUIRED || alert == PageAlertType.GOOGLE_OAUTH) {
       triggerUserAlert(alert, "Connecte-toi manuellement puis appuie sur Reprendre.")
+    } else if (isInspectingMyTasksStats && url.contains("/my-tasks", ignoreCase = true)) {
+      val scrapeJs = """
+        (function() {
+          try {
+            if (!window.PrTurboBridge) return;
+            var text = (document.body ? (document.body.innerText || document.body.textContent || '') : '').replace(/\u00a0/g, ' ');
+            window.PrTurboBridge.onDomEvent(JSON.stringify({
+              event: 'my_tasks_stats_snapshot',
+              url: location.href || '',
+              text: text.slice(0, 6000)
+            }));
+          } catch (e) {}
+        })();
+      """.trimIndent()
+      _browserCommands.tryEmit(BrowserCommand.InjectRawPrJs(scrapeJs))
     } else if (isRecoveringInProgressTask && _state.value.isRunning && !_state.value.isPaused && url.contains("/my-tasks", ignoreCase = true)) {
       emitImmediateDomScan()
     } else if (_state.value.isRunning && !_state.value.isPaused && _state.value.pendingTask == null) {
@@ -1085,7 +1103,7 @@ object AutomationCoordinator {
             }
             return@runCatching
           }
-          "ig_loading" -> return@runCatching
+          "ig_scrolling_for_heart", "ig_loading" -> return@runCatching
         }
       }
 
@@ -1390,6 +1408,13 @@ object AutomationCoordinator {
           )
         }
 
+        "ig_scrolling_for_heart" -> {
+          _state.update {
+            it.copy(hudTelemetry = reason.ifBlank { "Recherche du cœur ❤️ (scroll)…" })
+          }
+          debugLog("IG Like scroll", details = reason, throttledKey = "ig_like_scroll", minIntervalMs = 1_200L)
+        }
+
         "ig_loading" -> {
           // STRICT RULE: NEVER return to PR Social on ig_loading!
           // Stay on Instagram until the button is actually confirmed Followed/Liked by text+color+image.
@@ -1471,12 +1496,53 @@ object AutomationCoordinator {
         }
 
         "pr_cooldown_detected" -> {
-          val minutes = obj.optInt("minutes", 15).coerceIn(2, 300)
+          val minutes = obj.optInt("minutes", 15).coerceIn(1, 720)
           startCooldownWaitMs(
             reason = "Pause PR Social détectée ($minutes min)",
             durationMs = minutes * 60_000L,
             resetCycleAfter = false,
           )
+        }
+
+        "my_tasks_stats_snapshot" -> {
+          isInspectingMyTasksStats = false
+          val rawText = obj.optString("text", "")
+          val snap = PrSocialMyTasksParser.parseFromText(rawText)
+          _state.update {
+            it.copy(
+              myTasksSnapshot = snap,
+              liveBalanceUsd = if (snap.todayEarningsUsd > 0.0 && it.liveBalanceUsd < 0.0) snap.todayEarningsUsd else it.liveBalanceUsd,
+              hudTelemetry = if (it.phase == AutomationPhase.COOLING_DOWN) {
+                "Pause • ${snap.verifyingCount} vérif. • ${snap.paidCount} payées • ${snap.lifetimeEarningsText}"
+              } else {
+                it.hudTelemetry
+              },
+            )
+          }
+          log(
+            LogLevel.SUCCESS,
+            "Mes tâches : ${snap.verifyingCount} en vérif. • ${snap.paidCount} payées • ${snap.rejectedCount} rejet. • Total ${snap.lifetimeEarningsText.ifBlank { "—" }}",
+            category = LogCategory.WEB,
+          )
+          if (LicenseManager.isSupabaseConfigured()) {
+            scope.launch {
+              val s = _state.value
+              LicenseManager.verifyOnline(
+                follows = s.followsDone,
+                likes = s.likesDone,
+                totalTasks = s.totalCompletedTasks,
+                earningsUsd = maxOf(s.reportedEarningsUsd, snap.lifetimeEarningsUsd),
+                initialCheck = false,
+                todayEarningsUsd = snap.todayEarningsUsd,
+                last30DaysEarningsUsd = snap.last30DaysEarningsUsd,
+                lifetimeEarningsUsd = snap.lifetimeEarningsUsd,
+                verifyingCount = snap.verifyingCount,
+                paidCount = snap.paidCount,
+                rejectedCount = snap.rejectedCount,
+                hasActiveWork = false,
+              )
+            }
+          }
         }
 
         "places_taken" -> {
@@ -2472,15 +2538,23 @@ object AutomationCoordinator {
     licenseHeartbeatJob = scope.launch {
       while (_state.value.isRunning) {
         val s = _state.value
+        val mt = s.myTasksSnapshot
         val allowed = LicenseManager.verifyOnline(
           follows = s.followsDone,
           likes = s.likesDone,
           totalTasks = s.totalCompletedTasks,
-          earningsUsd = s.reportedEarningsUsd,
+          earningsUsd = maxOf(s.reportedEarningsUsd, mt.lifetimeEarningsUsd),
           initialCheck = false,
+          todayEarningsUsd = mt.todayEarningsUsd,
+          last30DaysEarningsUsd = mt.last30DaysEarningsUsd,
+          lifetimeEarningsUsd = mt.lifetimeEarningsUsd,
+          verifyingCount = mt.verifyingCount,
+          paidCount = mt.paidCount,
+          rejectedCount = mt.rejectedCount,
+          hasActiveWork = s.isRunning && !s.isPaused && s.phase != AutomationPhase.COOLING_DOWN,
         )
         if (!allowed) {
-          stopAutomation("Bot désactivé à distance par l'administrateur")
+          stopAutomation("Accès bloqué par le serveur (mise à jour, ban ou désactivation)")
           return@launch
         }
         delay(120_000L)
@@ -2649,20 +2723,32 @@ object AutomationCoordinator {
     log(LogLevel.INFO, reason, category = LogCategory.SYSTEM)
     cooldownJob = scope.launch {
       var remainingMs = durationMs
+      val inspectDuringWait = durationMs >= 20_000L && _state.value.activeSite == TaskSite.PR_SOCIAL
+      if (inspectDuringWait) {
+        isInspectingMyTasksStats = true
+        delay(1_200L)
+        if (_state.value.isRunning && !_state.value.isPaused && isInspectingMyTasksStats) {
+          log(LogLevel.INFO, "Pause active → vérification automatique de Mes tâches…", category = LogCategory.WEB)
+          _browserCommands.tryEmit(BrowserCommand.LoadUrl(PrSocialMyTasksParser.PR_MY_TASKS_URL))
+        }
+      }
       while (remainingMs > 0L && _state.value.isRunning && !_state.value.isPaused) {
         val remSec = ((remainingMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
         val mm = remSec / 60
         val ss = remSec % 60
+        val mt = _state.value.myTasksSnapshot
+        val mtTag = if (mt.hasData) " • ${mt.verifyingCount} vérif. / ${mt.paidCount} payées" else ""
         _state.update {
           it.copy(
             cooldownRemainingSec = remSec,
-            hudTelemetry = String.format("Pause cycle • reprise dans %02d:%02d", mm, ss),
+            hudTelemetry = String.format("Pause • reprise %02d:%02d%s", mm, ss, mtTag),
           )
         }
         val step = minOf(1_000L, remainingMs)
         delay(step)
         remainingMs -= step
       }
+      isInspectingMyTasksStats = false
       if (_state.value.isRunning && !_state.value.isPaused) {
         _state.update {
           it.copy(
@@ -2671,6 +2757,9 @@ object AutomationCoordinator {
             phase = AutomationPhase.SCANNING_BROWSER,
             hudTelemetry = "Fin de pause — reprise rapide",
           )
+        }
+        if (inspectDuringWait) {
+          _browserCommands.tryEmit(BrowserCommand.LoadUrl(TaskSite.PR_SOCIAL.tasksUrl))
         }
         log(LogLevel.SUCCESS, "Fin de pause — reprise automatique du cycle", category = LogCategory.SYSTEM)
       }

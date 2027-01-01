@@ -31,9 +31,12 @@ data class LicenseState(
   val isEnabled: Boolean = true,
   val isOfflineLocked: Boolean = false,
   val isBanned: Boolean = false,
+  val isPermanentlyBanned: Boolean = false,
+  val isAccountDeleted: Boolean = false,
   val bannedUntil: String? = null,
   val maintenanceActive: Boolean = false,
   val maintenanceMessage: String = "",
+  val updateInfo: AppUpdateInfo = AppUpdateInfo(),
   val unreadNotifications: Int = 0,
   val botPseudo: String = "",
   val activationCodeMasked: String = "",
@@ -45,11 +48,14 @@ data class LicenseState(
   val errorMessage: String? = null,
   val lockMessage: String? = null,
 ) {
+  val isUpdateRequired: Boolean
+    get() = updateInfo.isUpdateRequired()
+
   val requiresGate: Boolean
-    get() = !(isConfigured && isActivated && isEnabled && !isOfflineLocked && !isBanned)
+    get() = !(isConfigured && isActivated && isEnabled && !isOfflineLocked && !isBanned && !isPermanentlyBanned && !isAccountDeleted && !isUpdateRequired)
 
   val canRunBot: Boolean
-    get() = isConfigured && isActivated && isEnabled && !isOfflineLocked && !isBanned && !maintenanceActive
+    get() = isConfigured && isActivated && isEnabled && !isOfflineLocked && !isBanned && !isPermanentlyBanned && !isAccountDeleted && !maintenanceActive && !isUpdateRequired
 }
 
 sealed class ActivateResult {
@@ -63,6 +69,7 @@ sealed class HeartbeatResult {
     val pseudo: String,
     val message: String?,
     val isBanned: Boolean = false,
+    val isPermanentlyBanned: Boolean = false,
     val bannedUntil: String? = null,
     val maintenanceActive: Boolean = false,
     val maintenanceMessage: String = "",
@@ -71,9 +78,10 @@ sealed class HeartbeatResult {
     val avatarEmoji: String = "",
     val themeId: String = "",
     val displayStyle: String = "",
+    val updateInfo: AppUpdateInfo = AppUpdateInfo(),
   ) : HeartbeatResult()
 
-  data class Unauthorized(val message: String) : HeartbeatResult()
+  data class Unauthorized(val message: String, val updateInfo: AppUpdateInfo = AppUpdateInfo()) : HeartbeatResult()
   data class NetworkError(val message: String) : HeartbeatResult()
 }
 
@@ -92,6 +100,7 @@ object LicenseManager {
   private val KEY_ENABLED = booleanPreferencesKey("is_enabled")
   private val KEY_LOCK_REASON = stringPreferencesKey("lock_reason")
   private val KEY_BANNED = booleanPreferencesKey("is_banned")
+  private val KEY_PERM_BANNED = booleanPreferencesKey("is_permanently_banned")
   private val KEY_BANNED_UNTIL = stringPreferencesKey("banned_until")
   private val KEY_MAINTENANCE_ACTIVE = booleanPreferencesKey("maintenance_active")
   private val KEY_MAINTENANCE_MSG = stringPreferencesKey("maintenance_message")
@@ -99,6 +108,12 @@ object LicenseManager {
   private val KEY_AVATAR = stringPreferencesKey("profile_avatar")
   private val KEY_THEME_ID = stringPreferencesKey("profile_theme_id")
   private val KEY_DISPLAY_STYLE = stringPreferencesKey("profile_display_style")
+  private val KEY_UPDATE_ENABLED = booleanPreferencesKey("update_enabled")
+  private val KEY_UPDATE_VER_NAME = stringPreferencesKey("update_ver_name")
+  private val KEY_UPDATE_VER_CODE = stringPreferencesKey("update_ver_code")
+  private val KEY_UPDATE_SIZE = stringPreferencesKey("update_size")
+  private val KEY_UPDATE_CHANGELOG = stringPreferencesKey("update_changelog")
+  private val KEY_UPDATE_URL = stringPreferencesKey("update_url")
 
   private val CODE_REGEX = Regex("^[A-Z0-9]{12}$")
   private val PSEUDO_REGEX = Regex("^[A-Za-z0-9_.-]{3,24}$")
@@ -177,16 +192,39 @@ object LicenseManager {
     }
   }
 
+  fun parseUpdateInfo(obj: JSONObject?): AppUpdateInfo {
+    if (obj == null) return AppUpdateInfo()
+    val uObj = obj.optJSONObject("update") ?: obj
+    val enabled = uObj.optBoolean("update_required", uObj.optBoolean("enabled", false))
+    val vName = uObj.optString("latest_version_name", uObj.optString("version_name", "")).trim()
+    val vCode = uObj.optInt("latest_version_code", uObj.optInt("version_code", 0)).coerceAtLeast(0)
+    val sizeText = uObj.optString("update_apk_size", uObj.optString("apk_size", "")).trim()
+    val changelog = uObj.optString("update_changelog", uObj.optString("changelog", "")).trim()
+    val url = uObj.optString("update_download_url", uObj.optString("download_url", "")).trim()
+    val force = uObj.optBoolean("force_update", true)
+    return AppUpdateInfo(
+      enabled = enabled,
+      latestVersionName = vName,
+      latestVersionCode = vCode,
+      apkSizeText = sizeText,
+      changelog = changelog,
+      downloadUrl = url,
+      forceUpdate = force,
+    )
+  }
+
   fun parseHeartbeatResponse(rawJson: String): HeartbeatResult {
     return runCatching {
       val obj = JSONObject(rawJson)
       val ok = obj.optBoolean("ok", false)
+      val updateInfo = parseUpdateInfo(obj)
       if (ok) {
         HeartbeatResult.Ok(
           isEnabled = obj.optBoolean("is_active", true),
           pseudo = obj.optString("pseudo", ""),
           message = obj.optString("message", "").takeIf { it.isNotBlank() },
           isBanned = obj.optBoolean("is_banned", false),
+          isPermanentlyBanned = obj.optBoolean("is_permanently_banned", false),
           bannedUntil = obj.optString("banned_until", "").takeIf { it.isNotBlank() && it != "null" },
           maintenanceActive = obj.optBoolean("maintenance_active", false),
           maintenanceMessage = obj.optString("maintenance_message", ""),
@@ -195,14 +233,15 @@ object LicenseManager {
           avatarEmoji = obj.optString("avatar_emoji", ""),
           themeId = obj.optString("theme_id", ""),
           displayStyle = obj.optString("display_style", ""),
+          updateInfo = updateInfo,
         )
       } else {
         val code = obj.optString("code", "")
-        val msg = obj.optString("message", "Licence invalide ou révoquée.")
+        val msg = obj.optString("message", "Licence invalide ou supprimée. Un nouveau code est requis.")
         if (code == "NOT_FOUND" || code == "UNAUTHORIZED") {
-          HeartbeatResult.Unauthorized(msg)
+          HeartbeatResult.Unauthorized(msg, updateInfo)
         } else {
-          HeartbeatResult.Ok(isEnabled = false, pseudo = "", message = msg)
+          HeartbeatResult.Ok(isEnabled = false, pseudo = "", message = msg, updateInfo = updateInfo)
         }
       }
     }.getOrElse {
@@ -264,20 +303,31 @@ object LicenseManager {
     val enabled = prefs[KEY_ENABLED] ?: true
     val lockReason = prefs[KEY_LOCK_REASON]
     val banned = prefs[KEY_BANNED] ?: false
+    val permBanned = prefs[KEY_PERM_BANNED] ?: false
     val bannedUntil = prefs[KEY_BANNED_UNTIL]
     val maintenanceActive = prefs[KEY_MAINTENANCE_ACTIVE] ?: false
     val maintenanceMsg = prefs[KEY_MAINTENANCE_MSG].orEmpty()
+    val savedUpdate = AppUpdateInfo(
+      enabled = prefs[KEY_UPDATE_ENABLED] ?: false,
+      latestVersionName = prefs[KEY_UPDATE_VER_NAME].orEmpty(),
+      latestVersionCode = prefs[KEY_UPDATE_VER_CODE]?.toIntOrNull() ?: 0,
+      apkSizeText = prefs[KEY_UPDATE_SIZE].orEmpty(),
+      changelog = prefs[KEY_UPDATE_CHANGELOG].orEmpty(),
+      downloadUrl = prefs[KEY_UPDATE_URL].orEmpty(),
+    )
 
     _state.update {
       it.copy(
         isConfigured = configured,
         isInitialized = true,
-        isActivated = activated && cachedToken.isNotBlank(),
-        isEnabled = enabled,
+        isActivated = activated && cachedToken.isNotBlank() && !permBanned,
+        isEnabled = enabled && !permBanned,
         isBanned = banned,
+        isPermanentlyBanned = permBanned,
         bannedUntil = bannedUntil,
         maintenanceActive = maintenanceActive,
         maintenanceMessage = maintenanceMsg,
+        updateInfo = savedUpdate,
         botPseudo = pseudo,
         activationCodeMasked = maskedCode,
         bio = prefs[KEY_BIO].orEmpty(),
@@ -289,8 +339,62 @@ object LicenseManager {
       )
     }
 
-    if (configured && activated && cachedToken.isNotBlank()) {
-      verifyOnline(follows = 0, likes = 0, totalTasks = 0, earningsUsd = 0.0, initialCheck = true)
+    if (configured) {
+      checkUpdateOnly()
+      if (activated && cachedToken.isNotBlank()) {
+        verifyOnline(follows = 0, likes = 0, totalTasks = 0, earningsUsd = 0.0, initialCheck = true)
+      }
+    }
+  }
+
+  /**
+   * Checks whether a mandatory update is active even when the user is unactivated, deleted,
+   * or permanently banned, so outdated APKs are blocked before re-activation.
+   */
+  suspend fun checkUpdateOnly(): AppUpdateInfo? {
+    if (!isSupabaseConfigured()) return null
+    val (status, body) = postRpc("public_get_update_info", "{}")
+    if (status !in 200..299 || body.isBlank()) return null
+    val parsed = runCatching { parseUpdateInfo(JSONObject(body)) }.getOrNull() ?: return null
+    persistUpdateInfo(parsed)
+    _state.update { it.copy(updateInfo = parsed) }
+    return parsed
+  }
+
+  suspend fun clearDeletedOrBannedForNewCode() {
+    cachedToken = ""
+    secureVault?.clearBotToken()
+    appContext?.licenseDataStore?.edit {
+      it.remove(KEY_BOT_TOKEN)
+      it[KEY_ACTIVATED] = false
+      it[KEY_ENABLED] = true
+      it[KEY_BANNED] = false
+      it[KEY_PERM_BANNED] = false
+      it.remove(KEY_BANNED_UNTIL)
+      it.remove(KEY_LOCK_REASON)
+    }
+    _state.update {
+      it.copy(
+        isActivated = false,
+        isEnabled = true,
+        isBanned = false,
+        isPermanentlyBanned = false,
+        isAccountDeleted = false,
+        bannedUntil = null,
+        errorMessage = null,
+        lockMessage = null,
+      )
+    }
+  }
+
+  private suspend fun persistUpdateInfo(info: AppUpdateInfo) {
+    appContext?.licenseDataStore?.edit {
+      it[KEY_UPDATE_ENABLED] = info.enabled
+      it[KEY_UPDATE_VER_NAME] = info.latestVersionName
+      it[KEY_UPDATE_VER_CODE] = info.latestVersionCode.toString()
+      it[KEY_UPDATE_SIZE] = info.apkSizeText
+      it[KEY_UPDATE_CHANGELOG] = info.changelog
+      it[KEY_UPDATE_URL] = info.downloadUrl
     }
   }
 
@@ -349,6 +453,7 @@ object LicenseManager {
           it[KEY_ACTIVATED] = true
           it[KEY_ENABLED] = parsed.isEnabled
           it[KEY_BANNED] = false
+          it[KEY_PERM_BANNED] = false
           it.remove(KEY_BANNED_UNTIL)
           it.remove(KEY_LOCK_REASON)
         }
@@ -359,6 +464,8 @@ object LicenseManager {
             isEnabled = parsed.isEnabled,
             isOfflineLocked = false,
             isBanned = false,
+            isPermanentlyBanned = false,
+            isAccountDeleted = false,
             bannedUntil = null,
             botPseudo = parsed.pseudo.ifBlank { pseudo },
             activationCodeMasked = maskCode(code),
@@ -387,6 +494,13 @@ object LicenseManager {
     earningsUsd: Double,
     appVersion: String = BuildConfig.VERSION_NAME,
     initialCheck: Boolean = false,
+    todayEarningsUsd: Double = 0.0,
+    last30DaysEarningsUsd: Double = 0.0,
+    lifetimeEarningsUsd: Double = 0.0,
+    verifyingCount: Int = 0,
+    paidCount: Int = 0,
+    rejectedCount: Int = 0,
+    hasActiveWork: Boolean = false,
   ): Boolean {
     if (!isSupabaseConfigured()) return true
     if (cachedToken.isBlank()) {
@@ -396,13 +510,21 @@ object LicenseManager {
     if (initialCheck) {
       _state.update { it.copy(isChecking = true, errorMessage = null) }
     }
+    val effectiveLifetime = maxOf(earningsUsd, lifetimeEarningsUsd).coerceAtLeast(0.0)
     val payload = JSONObject()
       .put("p_bot_token", cachedToken)
       .put("p_follows", follows.coerceAtLeast(0))
       .put("p_likes", likes.coerceAtLeast(0))
       .put("p_total_tasks", totalTasks.coerceAtLeast(0))
-      .put("p_earnings_usd", earningsUsd.coerceAtLeast(0.0))
+      .put("p_earnings_usd", effectiveLifetime)
       .put("p_app_version", appVersion)
+      .put("p_today_earnings_usd", todayEarningsUsd.coerceAtLeast(0.0))
+      .put("p_last_30d_earnings_usd", last30DaysEarningsUsd.coerceAtLeast(0.0))
+      .put("p_lifetime_earnings_usd", effectiveLifetime)
+      .put("p_verifying_tasks", verifyingCount.coerceAtLeast(0))
+      .put("p_paid_tasks", paidCount.coerceAtLeast(0))
+      .put("p_rejected_tasks", rejectedCount.coerceAtLeast(0))
+      .put("p_has_active_work", hasActiveWork)
       .toString()
 
     val (code, body) = postRpc("bot_heartbeat", payload)
@@ -434,17 +556,22 @@ object LicenseManager {
     return when (val parsed = parseHeartbeatResponse(body)) {
       is HeartbeatResult.Ok -> {
         val ctx = appContext
-        val blocked = !parsed.isEnabled || parsed.isBanned
+        persistUpdateInfo(parsed.updateInfo)
+        val updateNeeded = parsed.updateInfo.isUpdateRequired()
+        val blocked = !parsed.isEnabled || parsed.isBanned || parsed.isPermanentlyBanned || updateNeeded
         val reason = when {
+          updateNeeded -> "Mise à jour obligatoire v${parsed.updateInfo.latestVersionName} requise."
+          parsed.isPermanentlyBanned -> parsed.message ?: "Compte banni définitivement après inactivité prolongée. Un nouveau code est requis."
           parsed.isBanned -> parsed.message ?: "Ce bot est temporairement suspendu par l'administrateur."
           parsed.maintenanceActive && !parsed.isEnabled ->
             parsed.maintenanceMessage.ifBlank { parsed.message ?: "Maintenance en cours. Réactivation automatique ensuite." }
-          !parsed.isEnabled -> parsed.message ?: "Ce bot a été désactivé par l'administrateur."
+          !parsed.isEnabled -> parsed.message ?: "Ce bot a été désactivé (admin ou inactivité ≥ 2 jours)."
           else -> null
         }
         ctx?.licenseDataStore?.edit {
-          it[KEY_ENABLED] = parsed.isEnabled
+          it[KEY_ENABLED] = parsed.isEnabled && !parsed.isPermanentlyBanned
           it[KEY_BANNED] = parsed.isBanned
+          it[KEY_PERM_BANNED] = parsed.isPermanentlyBanned
           if (parsed.bannedUntil != null) it[KEY_BANNED_UNTIL] = parsed.bannedUntil else it.remove(KEY_BANNED_UNTIL)
           it[KEY_MAINTENANCE_ACTIVE] = parsed.maintenanceActive
           it[KEY_MAINTENANCE_MSG] = parsed.maintenanceMessage
@@ -458,12 +585,15 @@ object LicenseManager {
         _state.update {
           it.copy(
             isChecking = false,
-            isEnabled = parsed.isEnabled,
+            isEnabled = parsed.isEnabled && !parsed.isPermanentlyBanned,
             isOfflineLocked = false,
             isBanned = parsed.isBanned,
+            isPermanentlyBanned = parsed.isPermanentlyBanned,
+            isAccountDeleted = false,
             bannedUntil = parsed.bannedUntil,
             maintenanceActive = parsed.maintenanceActive,
             maintenanceMessage = parsed.maintenanceMessage,
+            updateInfo = parsed.updateInfo,
             unreadNotifications = parsed.unreadNotifications,
             botPseudo = parsed.pseudo.ifBlank { it.botPseudo },
             bio = parsed.bio.ifBlank { it.bio },
@@ -479,11 +609,15 @@ object LicenseManager {
       is HeartbeatResult.Unauthorized -> {
         cachedToken = ""
         secureVault?.clearBotToken()
+        if (parsed.updateInfo.enabled) {
+          persistUpdateInfo(parsed.updateInfo)
+        }
         appContext?.licenseDataStore?.edit {
           it.remove(KEY_BOT_TOKEN)
           it[KEY_ACTIVATED] = false
           it[KEY_ENABLED] = false
           it[KEY_BANNED] = false
+          it[KEY_PERM_BANNED] = false
           it.remove(KEY_BANNED_UNTIL)
         }
         _state.update {
@@ -492,8 +626,12 @@ object LicenseManager {
             isActivated = false,
             isEnabled = false,
             isBanned = false,
+            isPermanentlyBanned = false,
+            isAccountDeleted = true,
             bannedUntil = null,
+            updateInfo = if (parsed.updateInfo.enabled) parsed.updateInfo else it.updateInfo,
             errorMessage = parsed.message,
+            lockMessage = "Compte supprimé ou révoqué. Entre un nouveau code d'activation après mise à jour.",
           )
         }
         false

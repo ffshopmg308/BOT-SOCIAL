@@ -127,7 +127,7 @@ class KeepAliveForegroundService : Service() {
 
   private fun syncBackgroundPresentation(state: AutomationState, multi: MultiAccountHubState) {
     val needSoloBg = state.isRunning && !state.isAppInForeground && state.useEmbeddedInstagram
-    val needMultiBg = multi.isAnySlotRunning && SlotIsolationManager.isMultiProfileSupported()
+    val needMultiBg = multi.slots.any { it.isActiveInBackground && !SlotIsolationManager.shouldUseDedicatedProcess(it.slotIndex) }
     if (needSoloBg || needMultiBg) {
       ensureBackgroundPresentation(attachSolo = needSoloBg, attachMulti = needMultiBg)
     } else {

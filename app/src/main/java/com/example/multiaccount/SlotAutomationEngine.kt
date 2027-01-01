@@ -753,6 +753,10 @@ class SlotAutomationEngine(
             )
           }
         }
+        "ig_scrolling_for_heart" -> {
+          telemetry = reason.ifBlank { "Scroll recherche cœur ❤️…" }
+          pushState(force = false)
+        }
         "ig_loading" -> {
           telemetry = reason.ifBlank { "Chargement profil IG…" }
         }
@@ -1048,11 +1052,18 @@ class SlotAutomationEngine(
     pushState(force = true)
     cooldownJob = scope.launch {
       var remainingMs = durationMs
+      if (durationMs >= 20_000L && !isInspectingMyTasks) {
+        delay(800L)
+        if (isRunning && !isPaused && !isInspectingMyTasks) {
+          runMyTasksInspectionNow()
+        }
+      }
       while (isActive && remainingMs > 0L && isRunning) {
         if (!isPaused) {
           val remSec = ((remainingMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
           cooldownRemainingSec = remSec
-          telemetry = String.format("Pause • reprise %02d:%02d", remSec / 60, remSec % 60)
+          val mtTag = if (myTasksSnapshot.hasData) " • ${myTasksSnapshot.verifyingCount} vérif. / ${myTasksSnapshot.paidCount} payées" else ""
+          telemetry = String.format("Pause • reprise %02d:%02d%s", remSec / 60, remSec % 60, mtTag)
           if (remSec % 5 == 0 || remSec <= 10) pushState(force = true)
           val step = minOf(1_000L, remainingMs)
           delay(step)
@@ -1110,27 +1121,35 @@ class SlotAutomationEngine(
   private fun handleMyTasksEvent(obj: JSONObject) {
     isInspectingMyTasks = false
     inspectJob?.cancel()
-    myTasksSnapshot = MyTasksSnapshot(
-      inProgressCount = obj.optInt("inProgress", 0),
-      verifyingCount = obj.optInt("verifying", 0),
-      rejectedCount = obj.optInt("rejected", 0),
-      paidCount = obj.optInt("paid", 0),
-      todayEarningsText = obj.optString("today", ""),
-      last30DaysEarningsText = obj.optString("last30d", ""),
-      lastCheckedAtMs = clockMs(),
-    )
+    val rawText = obj.optString("text", "")
+    myTasksSnapshot = if (rawText.isNotBlank()) {
+      com.example.automation.PrSocialMyTasksParser.parseFromText(rawText, clockMs())
+    } else {
+      MyTasksSnapshot(
+        inProgressCount = obj.optInt("inProgress", 0),
+        verifyingCount = obj.optInt("verifying", 0),
+        rejectedCount = obj.optInt("rejected", 0),
+        paidCount = obj.optInt("paid", 0),
+        todayEarningsText = obj.optString("today", ""),
+        last30DaysEarningsText = obj.optString("last30d", ""),
+        lastCheckedAtMs = clockMs(),
+      )
+    }
+    if (myTasksSnapshot.lifetimeEarningsUsd > liveBalanceUsd) {
+      liveBalanceUsd = maxOf(liveBalanceUsd, myTasksSnapshot.todayEarningsUsd)
+    }
     SlotStateProvider.sendLog(
       context,
       slotIndex,
       LogLevel.INFO,
-      "Mes tâches : ${myTasksSnapshot.verifyingCount} vérif. • ${myTasksSnapshot.rejectedCount} rejet. • ${myTasksSnapshot.paidCount} payées (${myTasksSnapshot.todayEarningsText})",
+      "Mes tâches : ${myTasksSnapshot.verifyingCount} vérif. • ${myTasksSnapshot.rejectedCount} rejet. • ${myTasksSnapshot.paidCount} payées • Total ${myTasksSnapshot.lifetimeEarningsText}",
       category = LogCategory.WEB,
     )
-    if (isRunning) {
+    if (isRunning && cooldownRemainingSec <= 0) {
       telemetry = "Mes tâches lu ✓ (${myTasksSnapshot.verifyingCount} vérif.)"
       web.loadPrUrl(TaskSite.PR_SOCIAL.tasksUrl)
     } else {
-      telemetry = "Mes tâches mis à jour ✓"
+      telemetry = "Pause • ${myTasksSnapshot.verifyingCount} vérif. • ${myTasksSnapshot.lifetimeEarningsText}"
     }
     pushState(force = true)
   }
@@ -1139,27 +1158,11 @@ class SlotAutomationEngine(
     (function() {
       try {
         if (!window.PrTurboBridge) return;
-        var text = (document.body ? document.body.innerText : '') || '';
-        function parseK(s) {
-          var clean = String(s || '').replace(/\s+/g, '').replace(',', '.');
-          if (/k$/i.test(clean)) return Math.round(parseFloat(clean) * 1000) || 0;
-          return parseInt(clean.replace(/[^0-9]/g, ''), 10) || 0;
-        }
-        function findStat(labelRegex) {
-          var m = text.match(new RegExp('([0-9]+(?:[.,][0-9]+)?[kK]?)\\s+' + labelRegex, 'i'));
-          return m ? parseK(m[1]) : 0;
-        }
-        var todayM = text.match(/aujourd['’]hui[\s\n]*(\$[0-9]+(?:[.,][0-9]+)?)/i);
-        var d30M = text.match(/30\s+derniers\s+jours[\s\n]*(\$[0-9]+(?:[.,][0-9]+)?)/i);
+        var text = (document.body ? (document.body.innerText || document.body.textContent || '') : '').replace(/\u00a0/g, ' ');
         window.PrTurboBridge.onDomEvent(JSON.stringify({
           event: 'my_tasks_snapshot',
           url: location.href || '',
-          inProgress: findStat('en\\s+cours'),
-          verifying: findStat('en\\s+v[eé]rification'),
-          rejected: findStat('rejet[eé]e?s?'),
-          paid: findStat('pay[eé]e?s?'),
-          today: todayM ? todayM[1] : '',
-          last30d: d30M ? d30M[1] : ''
+          text: text.slice(0, 6000)
         }));
       } catch (e) {}
     })();
@@ -1311,8 +1314,16 @@ class SlotAutomationEngine(
         putInt("mtVerifying", myTasksSnapshot.verifyingCount)
         putInt("mtRejected", myTasksSnapshot.rejectedCount)
         putInt("mtPaid", myTasksSnapshot.paidCount)
+        putInt("mtTotalListed", myTasksSnapshot.totalListedTasks)
         putString("mtToday", myTasksSnapshot.todayEarningsText)
+        putDouble("mtTodayUsd", myTasksSnapshot.todayEarningsUsd)
+        putInt("mtTodayVerified", myTasksSnapshot.todayVerifiedTasks)
         putString("mt30d", myTasksSnapshot.last30DaysEarningsText)
+        putDouble("mt30dUsd", myTasksSnapshot.last30DaysEarningsUsd)
+        putInt("mt30dVerified", myTasksSnapshot.last30DaysVerifiedTasks)
+        putString("mtLifetime", myTasksSnapshot.lifetimeEarningsText)
+        putDouble("mtLifetimeUsd", myTasksSnapshot.lifetimeEarningsUsd)
+        putInt("mtLifetimeVerified", myTasksSnapshot.lifetimeVerifiedTasks)
         putLong("mtCheckedAtMs", myTasksSnapshot.lastCheckedAtMs)
       }
     }

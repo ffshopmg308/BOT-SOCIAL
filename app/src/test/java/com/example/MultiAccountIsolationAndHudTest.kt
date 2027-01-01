@@ -56,9 +56,13 @@ class MultiAccountIsolationAndHudTest {
   fun profileNamesAreStrictlyDistinctAndNeverUseSoloDefault() {
     val names = (1..4).map { SlotIsolationManager.profileNameForSlot(it) }
     assertEquals(4, names.distinct().size)
+    assertEquals(
+      listOf("prturbo_chrome_n1", "prturbo_brave_n2", "prturbo_firefox_n3", "prturbo_edge_n4"),
+      names,
+    )
     names.forEach { name ->
       assertNotEquals("Default", name)
-      assertTrue(name.startsWith("prturbo_slot_"))
+      assertTrue(name.startsWith("prturbo_"))
     }
   }
 

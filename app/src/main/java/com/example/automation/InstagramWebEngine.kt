@@ -368,6 +368,25 @@ object InstagramWebEngine {
               emit('ig_clicked', { label: clean(likeBtn.innerText || likeBtn.getAttribute('aria-label')), visualState: lbMeta.visualState, rect: lbMeta.rect });
               return;
             }
+            // Scroll down automatically if the post/reel heart button is below the visible viewport
+            var scrollSteps = (typeof window.__prIgLikeScrollSteps === 'number') ? window.__prIgLikeScrollSteps : 0;
+            var maxScrollY = Math.max(0, (document.documentElement.scrollHeight || 0) - (window.innerHeight || 0));
+            if (scrollSteps < 8 && (window.scrollY || 0) < maxScrollY - 12) {
+              window.__prIgLikeScrollSteps = scrollSteps + 1;
+              var deltaY = Math.round(Math.max(240, (window.innerHeight || 640) * 0.65));
+              try {
+                window.scrollBy({ top: deltaY, behavior: 'smooth' });
+              } catch (e) {
+                window.scrollBy(0, deltaY);
+              }
+              emit('ig_scrolling_for_heart', {
+                reason: 'Recherche du cœur ❤️ (scroll ' + window.__prIgLikeScrollSteps + '/8)…',
+                step: window.__prIgLikeScrollSteps,
+                scrollY: Math.round(window.scrollY || 0),
+                btnCount: allBtns.length
+              });
+              return;
+            }
             emit('ig_loading', {
               reason: 'Chargement du bouton J\'aime…',
               btnCount: allBtns.length,

@@ -92,7 +92,7 @@ object MultiSlotCoordinator {
   fun openConnectScreen(context: Context, slotIndex: Int, initialTab: String) {
     val idx = slotIndex.coerceIn(1, MultiAccountHubState.MAX_SLOTS)
     selectSlot(idx)
-    val cls = if (SlotIsolationManager.isMultiProfileSupported()) {
+    val cls = if (!SlotIsolationManager.shouldUseDedicatedProcess(idx)) {
       SlotConnectHostActivity::class.java
     } else {
       when (idx) {
@@ -121,9 +121,8 @@ object MultiSlotCoordinator {
       return
     }
     val ctx = appContext ?: return
-    val useInProcess = SlotIsolationManager.isMultiProfileSupported()
     readySlots.forEach { slot ->
-      if (useInProcess) {
+      if (!SlotIsolationManager.shouldUseDedicatedProcess(slot.slotIndex)) {
         MultiSlotWebViewHost.startSlot(ctx, slot.slotIndex)
       } else {
         sendServiceAction(slot.slotIndex, BaseSlotWorkerService.ACTION_START)
@@ -131,7 +130,7 @@ object MultiSlotCoordinator {
     }
     AutomationCoordinator.log(
       LogLevel.SUCCESS,
-      "Lancement Multi-Compte : ${readySlots.size} navigateur(s) 100% isolé(s) en Full Background",
+      "Lancement Multi-Compte : ${readySlots.size} navigateur(s) 100% isolé(s) (Chrome/Brave/Firefox/Edge)",
       category = LogCategory.SYSTEM,
     )
     syncKeepAliveOverlay()
@@ -141,7 +140,7 @@ object MultiSlotCoordinator {
     val slot = _state.value.slots.firstOrNull { it.slotIndex == slotIndex } ?: return
     if (!slot.isReady) return
     val ctx = appContext ?: return
-    if (SlotIsolationManager.isMultiProfileSupported()) {
+    if (!SlotIsolationManager.shouldUseDedicatedProcess(slotIndex)) {
       MultiSlotWebViewHost.toggleSlot(ctx, slotIndex)
     } else {
       val action = if (slot.status == SlotRunStatus.RUNNING || slot.status == SlotRunStatus.PAUSED || slot.status == SlotRunStatus.COOLING_DOWN) {
@@ -155,7 +154,7 @@ object MultiSlotCoordinator {
   }
 
   fun stopSlot(slotIndex: Int) {
-    if (SlotIsolationManager.isMultiProfileSupported()) {
+    if (!SlotIsolationManager.shouldUseDedicatedProcess(slotIndex)) {
       MultiSlotWebViewHost.stopSlot(slotIndex)
     } else {
       sendServiceAction(slotIndex, BaseSlotWorkerService.ACTION_STOP)
@@ -178,10 +177,9 @@ object MultiSlotCoordinator {
   }
 
   fun stopAllSlots() {
-    if (SlotIsolationManager.isMultiProfileSupported()) {
-      MultiSlotWebViewHost.stopAllSlots()
-    } else {
-      (1..MultiAccountHubState.MAX_SLOTS).forEach { idx ->
+    MultiSlotWebViewHost.stopAllSlots()
+    (1..MultiAccountHubState.MAX_SLOTS).forEach { idx ->
+      if (SlotIsolationManager.shouldUseDedicatedProcess(idx)) {
         sendServiceAction(idx, BaseSlotWorkerService.ACTION_STOP)
       }
     }
@@ -202,9 +200,8 @@ object MultiSlotCoordinator {
   }
 
   fun pauseAllSlots() {
-    val useInProcess = SlotIsolationManager.isMultiProfileSupported()
     _state.value.slots.filter { it.isActiveInBackground }.forEach { slot ->
-      if (useInProcess) {
+      if (!SlotIsolationManager.shouldUseDedicatedProcess(slot.slotIndex)) {
         MultiSlotWebViewHost.pauseSlot(slot.slotIndex)
       } else {
         sendServiceAction(slot.slotIndex, BaseSlotWorkerService.ACTION_PAUSE_ONLY)
@@ -215,9 +212,8 @@ object MultiSlotCoordinator {
 
   fun resumeAllSlots() {
     val ctx = appContext ?: return
-    val useInProcess = SlotIsolationManager.isMultiProfileSupported()
     _state.value.slots.filter { it.status == SlotRunStatus.PAUSED }.forEach { slot ->
-      if (useInProcess) {
+      if (!SlotIsolationManager.shouldUseDedicatedProcess(slot.slotIndex)) {
         MultiSlotWebViewHost.resumeSlot(ctx, slot.slotIndex)
       } else {
         sendServiceAction(slot.slotIndex, BaseSlotWorkerService.ACTION_RESUME_ONLY)
@@ -228,7 +224,7 @@ object MultiSlotCoordinator {
 
   fun inspectMyTasks(slotIndex: Int) {
     val ctx = appContext ?: return
-    if (SlotIsolationManager.isMultiProfileSupported()) {
+    if (!SlotIsolationManager.shouldUseDedicatedProcess(slotIndex)) {
       MultiSlotWebViewHost.inspectMyTasks(ctx, slotIndex)
     } else {
       sendServiceAction(slotIndex, BaseSlotWorkerService.ACTION_INSPECT_MY_TASKS)
@@ -237,7 +233,7 @@ object MultiSlotCoordinator {
 
   fun clearSlotSession(slotIndex: Int) {
     val ctx = appContext
-    if (ctx != null && SlotIsolationManager.isMultiProfileSupported()) {
+    if (ctx != null && !SlotIsolationManager.shouldUseDedicatedProcess(slotIndex)) {
       MultiSlotWebViewHost.wipeSlotAndDestroy(ctx, slotIndex)
     } else {
       sendServiceAction(slotIndex, BaseSlotWorkerService.ACTION_CLEAR_SESSION)
@@ -289,13 +285,22 @@ object MultiSlotCoordinator {
               verifyingCount = b.getInt("mtVerifying", cur.myTasksSnapshot.verifyingCount),
               rejectedCount = b.getInt("mtRejected", cur.myTasksSnapshot.rejectedCount),
               paidCount = b.getInt("mtPaid", cur.myTasksSnapshot.paidCount),
+              totalListedTasks = b.getInt("mtTotalListed", cur.myTasksSnapshot.totalListedTasks),
               todayEarningsText = b.getString("mtToday").orEmpty(),
+              todayEarningsUsd = b.getDouble("mtTodayUsd", cur.myTasksSnapshot.todayEarningsUsd),
+              todayVerifiedTasks = b.getInt("mtTodayVerified", cur.myTasksSnapshot.todayVerifiedTasks),
               last30DaysEarningsText = b.getString("mt30d").orEmpty(),
+              last30DaysEarningsUsd = b.getDouble("mt30dUsd", cur.myTasksSnapshot.last30DaysEarningsUsd),
+              last30DaysVerifiedTasks = b.getInt("mt30dVerified", cur.myTasksSnapshot.last30DaysVerifiedTasks),
+              lifetimeEarningsText = b.getString("mtLifetime").orEmpty(),
+              lifetimeEarningsUsd = b.getDouble("mtLifetimeUsd", cur.myTasksSnapshot.lifetimeEarningsUsd),
+              lifetimeVerifiedTasks = b.getInt("mtLifetimeVerified", cur.myTasksSnapshot.lifetimeVerifiedTasks),
               lastCheckedAtMs = b.getLong("mtCheckedAtMs", System.currentTimeMillis()),
             )
           } else {
             cur.myTasksSnapshot
           }
+          val identity = SlotIsolationManager.identityForSlot(slotIndex)
           cur.copy(
             prConnected = prConn,
             igConnected = igConn,
@@ -304,6 +309,10 @@ object MultiSlotCoordinator {
             prCookiePresent = if (b.containsKey("prCookiePresent")) b.getBoolean("prCookiePresent") else (prConn || cur.prCookiePresent),
             igCookiePresent = if (b.containsKey("igCookiePresent")) b.getBoolean("igCookiePresent") else (igConn || cur.igCookiePresent),
             isolationModeLabel = SlotIsolationManager.isolationModeLabel(slotIndex),
+            browserIdentityLabel = b.getString("browserIdentityLabel") ?: identity.displayName,
+            browserBrandTag = b.getString("browserBrandTag") ?: identity.shortTag,
+            isolationVerified = if (b.containsKey("isolationVerified")) b.getBoolean("isolationVerified") else cur.isolationVerified,
+            cookieFingerprintHash = b.getString("cookieFingerprintHash")?.takeIf { it.isNotBlank() } ?: cur.cookieFingerprintHash,
             status = resolvedStatus,
             phaseLabel = b.getString("phaseLabel") ?: cur.phaseLabel,
             telemetry = b.getString("telemetry") ?: cur.telemetry,

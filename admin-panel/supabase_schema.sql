@@ -1047,8 +1047,16 @@ BEGIN
       app_version,
       last_seen_at,
       created_at,
+      COALESCE(is_permanently_banned, false) AS is_permanently_banned,
+      last_active_at,
+      COALESCE(today_earnings_usd, 0) AS today_earnings_usd,
+      COALESCE(last_30d_earnings_usd, 0) AS last_30d_earnings_usd,
+      GREATEST(COALESCE(lifetime_earnings_usd, 0), COALESCE(earnings_usd, 0)) AS lifetime_earnings_usd,
+      COALESCE(verifying_tasks, 0) AS verifying_tasks,
+      COALESCE(paid_tasks, 0) AS paid_tasks,
+      COALESCE(rejected_tasks, 0) AS rejected_tasks,
       (banned_until IS NOT NULL AND banned_until > now()) AS is_banned,
-      (is_active AND (banned_until IS NULL OR banned_until <= now()) AND last_seen_at >= now() - interval '5 minutes') AS is_online
+      (is_active AND NOT COALESCE(is_permanently_banned, false) AND (banned_until IS NULL OR banned_until <= now()) AND last_seen_at >= now() - interval '5 minutes') AS is_online
     FROM public.bots
     ORDER BY last_seen_at DESC
   ) t;
@@ -1551,7 +1559,7 @@ $$;
 
 -- 16. Permissions explicites sur les RPC uniquement
 GRANT EXECUTE ON FUNCTION public.activate_bot_code(text, text, text, text) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.bot_heartbeat(text, integer, integer, integer, numeric, text) TO anon, authenticated;
+-- (Grant de bot_heartbeat déplacé en section 17 après migration v3)
 GRANT EXECUTE ON FUNCTION public.bot_update_profile(text, text, text, text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.bot_rotate_token(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.bot_get_notifications(text, integer) TO anon, authenticated;
@@ -1577,3 +1585,458 @@ GRANT EXECUTE ON FUNCTION public.admin_bulk_bot_action(text, uuid[], text, integ
 GRANT EXECUTE ON FUNCTION public.admin_update_bot_note(text, uuid, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_unused_code(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_purge_unused_codes(text) TO anon, authenticated;
+
+-- ============================================================================
+-- 17. MIGRATION v3 (Non-destructive) :
+--     - Mise à jour obligatoire (version, taille, changelog, lien HTTPS)
+--     - Inactivité automatique (2j -> désactivé, +2j / 4j total -> ban définitif)
+--     - Gains réels DEPUIS LE DÉBUT + classement Leaderboard
+--     - Suppression massive par critère (sélection, désactivés, bans, version < X, TOUT)
+--     - RPC publique sécurisée pour le site des codes disponibles & leaderboard
+-- ============================================================================
+
+ALTER TABLE public.app_settings
+  ADD COLUMN IF NOT EXISTS update_required boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS latest_version_name text NOT NULL DEFAULT '1.0.5',
+  ADD COLUMN IF NOT EXISTS latest_version_code integer NOT NULL DEFAULT 105,
+  ADD COLUMN IF NOT EXISTS update_apk_size text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS update_changelog text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS update_download_url text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS force_update boolean NOT NULL DEFAULT true;
+
+ALTER TABLE public.bots
+  ADD COLUMN IF NOT EXISTS is_permanently_banned boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS deactivated_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS permanently_banned_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS last_active_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS today_earnings_usd numeric(12,4) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS last_30d_earnings_usd numeric(12,4) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS lifetime_earnings_usd numeric(12,4) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS verifying_tasks integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS paid_tasks integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS rejected_tasks integer NOT NULL DEFAULT 0;
+
+UPDATE public.bots
+SET last_active_at = COALESCE(last_active_at, last_seen_at, created_at)
+WHERE last_active_at IS NULL;
+
+CREATE OR REPLACE FUNCTION public._update_info_json()
+RETURNS jsonb
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+  SELECT jsonb_build_object(
+    'update_required', COALESCE(s.update_required, false),
+    'latest_version_name', COALESCE(s.latest_version_name, '1.0.5'),
+    'latest_version_code', COALESCE(s.latest_version_code, 105),
+    'update_apk_size', COALESCE(s.update_apk_size, ''),
+    'update_changelog', COALESCE(s.update_changelog, ''),
+    'update_download_url', COALESCE(s.update_download_url, ''),
+    'force_update', COALESCE(s.force_update, true)
+  )
+  FROM public.app_settings s
+  LIMIT 1;
+$$;
+
+-- Applique la règle stricte d'inactivité :
+--   >= 2 jours sans activité réelle -> désactivation automatique
+--   >= 2 jours supplémentaires (4 jours total) -> ban définitif (nouveau code requis)
+CREATE OR REPLACE FUNCTION public._apply_inactivity_enforcement()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_disabled_count integer := 0;
+  v_perm_banned_count integer := 0;
+BEGIN
+  UPDATE public.bots
+  SET
+    is_active = false,
+    disabled_by_maintenance = false,
+    deactivated_at = COALESCE(deactivated_at, now())
+  WHERE is_active = true
+    AND is_permanently_banned = false
+    AND COALESCE(last_active_at, last_seen_at, created_at) <= now() - interval '2 days';
+  GET DIAGNOSTICS v_disabled_count = ROW_COUNT;
+
+  UPDATE public.bots
+  SET
+    is_active = false,
+    is_permanently_banned = true,
+    permanently_banned_at = COALESCE(permanently_banned_at, now()),
+    ban_reason = 'Ban définitif automatique (inactivité ≥ 4 jours)'
+  WHERE is_permanently_banned = false
+    AND COALESCE(last_active_at, last_seen_at, created_at) <= now() - interval '4 days'
+    AND (deactivated_at IS NULL OR deactivated_at <= now() - interval '2 days');
+  GET DIAGNOSTICS v_perm_banned_count = ROW_COUNT;
+
+  IF v_disabled_count > 0 OR v_perm_banned_count > 0 THEN
+    PERFORM public._log_security(
+      'system',
+      'inactivity_sweep',
+      'INACTIVITY_ENFORCED',
+      format('Désactivés: %s • Ban déf.: %s', v_disabled_count, v_perm_banned_count)
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'disabled_count', v_disabled_count,
+    'perm_banned_count', v_perm_banned_count
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.public_get_update_info()
+RETURNS jsonb
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+  SELECT COALESCE(
+    public._update_info_json(),
+    jsonb_build_object(
+      'update_required', false,
+      'latest_version_name', '1.0.5',
+      'latest_version_code', 105,
+      'update_apk_size', '',
+      'update_changelog', '',
+      'update_download_url', '',
+      'force_update', true
+    )
+  );
+$$;
+
+-- RPC publique sécurisée pour le 2e site (codes DISPONIBLES uniquement + classement gains réels + bannière MAJ)
+-- Ne renvoie JAMAIS bot_token, device_id, notes privées, ni les codes déjà utilisés.
+CREATE OR REPLACE FUNCTION public.public_get_available_codes_and_leaderboard()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_codes jsonb;
+  v_board jsonb;
+  v_update jsonb;
+  v_avail_count integer := 0;
+BEGIN
+  PERFORM public._apply_inactivity_enforcement();
+
+  SELECT count(*)::integer INTO v_avail_count
+  FROM public.activation_codes
+  WHERE used = false;
+
+  SELECT COALESCE(jsonb_agg(row_to_json(c)), '[]'::jsonb) INTO v_codes
+  FROM (
+    SELECT code, is_custom, created_at
+    FROM public.activation_codes
+    WHERE used = false
+    ORDER BY created_at DESC
+    LIMIT 500
+  ) c;
+
+  SELECT COALESCE(jsonb_agg(row_to_json(b)), '[]'::jsonb) INTO v_board
+  FROM (
+    SELECT
+      pseudo,
+      COALESCE(avatar_emoji, '⚡') AS avatar_emoji,
+      GREATEST(COALESCE(lifetime_earnings_usd, 0), COALESCE(earnings_usd, 0)) AS lifetime_earnings_usd,
+      COALESCE(today_earnings_usd, 0) AS today_earnings_usd,
+      COALESCE(total_tasks, 0) AS total_tasks,
+      COALESCE(paid_tasks, 0) AS paid_tasks,
+      COALESCE(verifying_tasks, 0) AS verifying_tasks,
+      COALESCE(is_active, false) AND NOT COALESCE(is_permanently_banned, false) AS is_active,
+      COALESCE(is_permanently_banned, false) AS is_permanently_banned,
+      app_version
+    FROM public.bots
+    ORDER BY GREATEST(COALESCE(lifetime_earnings_usd, 0), COALESCE(earnings_usd, 0)) DESC, total_tasks DESC
+    LIMIT 50
+  ) b;
+
+  v_update := public.public_get_update_info();
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'available_count', v_avail_count,
+    'codes', v_codes,
+    'leaderboard', v_board,
+    'update', v_update
+  );
+END;
+$$;
+
+-- Heartbeat v3 (remplace proprement l'ancienne signature 6 paramètres sans ambiguïté)
+DROP FUNCTION IF EXISTS public.bot_heartbeat(text, integer, integer, integer, numeric, text);
+CREATE OR REPLACE FUNCTION public.bot_heartbeat(
+  p_bot_token text,
+  p_follows integer DEFAULT 0,
+  p_likes integer DEFAULT 0,
+  p_total_tasks integer DEFAULT 0,
+  p_earnings_usd numeric DEFAULT 0,
+  p_app_version text DEFAULT '',
+  p_today_earnings_usd numeric DEFAULT 0,
+  p_last_30d_earnings_usd numeric DEFAULT 0,
+  p_lifetime_earnings_usd numeric DEFAULT 0,
+  p_verifying_tasks integer DEFAULT 0,
+  p_paid_tasks integer DEFAULT 0,
+  p_rejected_tasks integer DEFAULT 0,
+  p_has_active_work boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_bot public.bots%ROWTYPE;
+  v_maint public.app_settings%ROWTYPE;
+  v_update jsonb;
+  v_is_banned boolean := false;
+  v_effective_active boolean := false;
+  v_unread integer := 0;
+  v_msg text := NULL;
+  v_best_life numeric(12,4);
+BEGIN
+  PERFORM public._apply_inactivity_enforcement();
+  v_update := public.public_get_update_info();
+  SELECT * INTO v_maint FROM public.app_settings LIMIT 1;
+
+  SELECT * INTO v_bot
+  FROM public.bots
+  WHERE bot_token = trim(coalesce(p_bot_token, ''))
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'NOT_FOUND',
+      'message', 'Compte supprimé ou révoqué. Un nouveau code est requis.',
+      'update', v_update
+    );
+  END IF;
+
+  v_best_life := GREATEST(
+    COALESCE(v_bot.lifetime_earnings_usd, 0),
+    COALESCE(v_bot.earnings_usd, 0),
+    GREATEST(COALESCE(p_earnings_usd, 0), 0),
+    GREATEST(COALESCE(p_lifetime_earnings_usd, 0), 0)
+  );
+
+  UPDATE public.bots
+  SET
+    follows_done = GREATEST(COALESCE(follows_done, 0), GREATEST(COALESCE(p_follows, 0), 0)),
+    likes_done = GREATEST(COALESCE(likes_done, 0), GREATEST(COALESCE(p_likes, 0), 0)),
+    total_tasks = GREATEST(COALESCE(total_tasks, 0), GREATEST(COALESCE(p_total_tasks, 0), 0)),
+    earnings_usd = v_best_life,
+    lifetime_earnings_usd = v_best_life,
+    today_earnings_usd = GREATEST(COALESCE(p_today_earnings_usd, 0), 0),
+    last_30d_earnings_usd = GREATEST(COALESCE(p_last_30d_earnings_usd, 0), 0),
+    verifying_tasks = GREATEST(COALESCE(p_verifying_tasks, 0), 0),
+    paid_tasks = GREATEST(COALESCE(paid_tasks, 0), 0),
+    rejected_tasks = GREATEST(COALESCE(rejected_tasks, 0), 0),
+    app_version = CASE WHEN trim(coalesce(p_app_version, '')) <> '' THEN left(trim(p_app_version), 32) ELSE app_version END,
+    last_seen_at = now(),
+    last_active_at = CASE
+      WHEN COALESCE(p_has_active_work, false)
+        OR GREATEST(COALESCE(p_total_tasks, 0), 0) > COALESCE(total_tasks, 0)
+        OR GREATEST(COALESCE(p_lifetime_earnings_usd, 0), 0) > COALESCE(lifetime_earnings_usd, 0)
+      THEN now()
+      ELSE last_active_at
+    END
+  WHERE id = v_bot.id
+  RETURNING * INTO v_bot;
+
+  v_is_banned := (v_bot.banned_until IS NOT NULL AND v_bot.banned_until > now());
+  v_effective_active := COALESCE(v_bot.is_active, false)
+    AND NOT COALESCE(v_bot.is_permanently_banned, false)
+    AND NOT v_is_banned
+    AND NOT COALESCE(v_maint.maintenance_active, false);
+
+  SELECT count(*)::integer INTO v_unread
+  FROM public.admin_notifications n
+  WHERE (n.target_type = 'all' OR v_bot.id = ANY(n.target_bot_ids))
+    AND n.created_at >= v_bot.created_at - interval '7 days'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.bot_notification_reads r
+      WHERE r.bot_id = v_bot.id AND r.notification_id = n.id
+    );
+
+  IF COALESCE(v_bot.is_permanently_banned, false) THEN
+    v_msg := COALESCE(NULLIF(v_bot.ban_reason, ''), 'Ban définitif après inactivité prolongée. Un nouveau code est requis.');
+  ELSIF v_is_banned THEN
+    v_msg := COALESCE(NULLIF(v_bot.ban_reason, ''), 'Bot temporairement suspendu par l''administrateur.');
+  ELSIF COALESCE(v_maint.maintenance_active, false) THEN
+    v_msg := COALESCE(NULLIF(v_maint.maintenance_message, ''), 'Maintenance serveur en cours.');
+  ELSIF NOT COALESCE(v_bot.is_active, false) THEN
+    v_msg := 'Bot désactivé (admin ou inactivité ≥ 2 jours).';
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'pseudo', v_bot.pseudo,
+    'bio', COALESCE(v_bot.bio, ''),
+    'avatar_emoji', COALESCE(v_bot.avatar_emoji, '⚡'),
+    'theme_id', COALESCE(v_bot.theme_id, 'cyan_daylight'),
+    'display_style', COALESCE(v_bot.display_style, 'modern'),
+    'is_active', v_effective_active,
+    'is_banned', v_is_banned,
+    'is_permanently_banned', COALESCE(v_bot.is_permanently_banned, false),
+    'banned_until', v_bot.banned_until,
+    'maintenance_active', COALESCE(v_maint.maintenance_active, false),
+    'maintenance_message', COALESCE(v_maint.maintenance_message, ''),
+    'unread_notifications', v_unread,
+    'message', v_msg,
+    'update', v_update
+  );
+END;
+$$;
+
+-- Publication de mise à jour obligatoire depuis le site admin (lien HTTPS obligatoire)
+CREATE OR REPLACE FUNCTION public.admin_publish_update(
+  p_session_token text,
+  p_update_required boolean,
+  p_version_name text,
+  p_version_code integer,
+  p_apk_size text DEFAULT '',
+  p_changelog text DEFAULT '',
+  p_download_url text DEFAULT '',
+  p_force_update boolean DEFAULT true
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_url text := trim(coalesce(p_download_url, ''));
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+  IF p_update_required AND v_url <> '' AND NOT (v_url ~* '^https://') THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'Le lien de téléchargement doit commencer par https://');
+  END IF;
+
+  UPDATE public.app_settings
+  SET
+    update_required = COALESCE(p_update_required, false),
+    latest_version_name = left(trim(coalesce(p_version_name, '1.0.5')), 32),
+    latest_version_code = GREATEST(COALESCE(p_version_code, 105), 1),
+    update_apk_size = left(trim(coalesce(p_apk_size, '')), 40),
+    update_changelog = left(trim(coalesce(p_changelog, '')), 1500),
+    update_download_url = left(v_url, 600),
+    force_update = COALESCE(p_force_update, true),
+    updated_at = now()
+  WHERE id = 1;
+
+  PERFORM public._log_security(
+    'admin',
+    'update_publisher',
+    CASE WHEN p_update_required THEN 'UPDATE_PUBLISHED' ELSE 'UPDATE_DISABLED' END,
+    format('v%s (code %s) • %s', trim(coalesce(p_version_name, '')), COALESCE(p_version_code, 0), left(trim(coalesce(p_apk_size, '')), 20))
+  );
+
+  RETURN jsonb_build_object('ok', true, 'update', public.public_get_update_info());
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- Nettoyage / balayage manuel d'inactivité depuis l'admin
+CREATE OR REPLACE FUNCTION public.admin_run_inactivity_sweep(p_session_token text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_res jsonb;
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+  v_res := public._apply_inactivity_enforcement();
+  RETURN jsonb_build_object('ok', true, 'result', v_res);
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+-- Suppression massive intelligente par critère (full contrôle admin)
+CREATE OR REPLACE FUNCTION public.admin_delete_bots_by_criteria(
+  p_session_token text,
+  p_criteria text,
+  p_version_lt text DEFAULT '',
+  p_release_codes boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin_id uuid;
+  v_crit text := lower(trim(coalesce(p_criteria, '')));
+  v_codes text[];
+  v_count integer := 0;
+  v_ver_target text := regexp_replace(trim(coalesce(p_version_lt, '')), '[^0-9.]', '', 'g');
+BEGIN
+  v_admin_id := public._require_admin_session(p_session_token);
+
+  IF v_crit = 'disabled' THEN
+    SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE is_active = false AND is_permanently_banned = false;
+    DELETE FROM public.bots WHERE is_active = false AND is_permanently_banned = false;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSIF v_crit = 'banned' THEN
+    SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE (banned_until IS NOT NULL AND banned_until > now()) OR is_permanently_banned = true;
+    DELETE FROM public.bots WHERE (banned_until IS NOT NULL AND banned_until > now()) OR is_permanently_banned = true;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSIF v_crit = 'perm_banned' THEN
+    SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE is_permanently_banned = true;
+    DELETE FROM public.bots WHERE is_permanently_banned = true;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSIF v_crit = 'inactive_2d' THEN
+    SELECT array_agg(activation_code) INTO v_codes FROM public.bots WHERE COALESCE(last_active_at, last_seen_at, created_at) <= now() - interval '2 days';
+    DELETE FROM public.bots WHERE COALESCE(last_active_at, last_seen_at, created_at) <= now() - interval '2 days';
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSIF v_crit = 'older_version' THEN
+    IF v_ver_target = '' THEN
+      RETURN jsonb_build_object('ok', false, 'message', 'Précise la version limite (ex: 1.0.5).');
+    END IF;
+    SELECT array_agg(activation_code) INTO v_codes
+    FROM public.bots
+    WHERE regexp_replace(COALESCE(app_version, '0'), '[^0-9.]', '', 'g') < v_ver_target;
+    DELETE FROM public.bots
+    WHERE regexp_replace(COALESCE(app_version, '0'), '[^0-9.]', '', 'g') < v_ver_target;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSIF v_crit = 'all' THEN
+    SELECT array_agg(activation_code) INTO v_codes FROM public.bots;
+    DELETE FROM public.bots;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+  ELSE
+    RETURN jsonb_build_object('ok', false, 'message', 'Critère de suppression invalide.');
+  END IF;
+
+  IF v_codes IS NOT NULL THEN
+    IF COALESCE(p_release_codes, false) THEN
+      UPDATE public.activation_codes SET used = false, used_by_bot_id = NULL, used_at = NULL WHERE code = ANY(v_codes);
+    ELSE
+      UPDATE public.activation_codes SET used_by_bot_id = NULL WHERE code = ANY(v_codes);
+    END IF;
+  END IF;
+
+  PERFORM public._log_security('admin', v_crit, 'BULK_DELETE_CRITERIA', format('%s bot(s) supprimé(s) • codes libérés: %s', v_count, COALESCE(p_release_codes, false)));
+  RETURN jsonb_build_object('ok', true, 'deleted_count', v_count, 'criteria', v_crit);
+EXCEPTION WHEN OTHERS THEN
+  RETURN jsonb_build_object('ok', false, 'code', 'SESSION_EXPIRED', 'message', 'Session admin expirée.');
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.public_get_update_info() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.public_get_available_codes_and_leaderboard() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bot_heartbeat(text, integer, integer, integer, numeric, text, numeric, numeric, numeric, integer, integer, integer, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_publish_update(text, boolean, text, integer, text, text, text, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_run_inactivity_sweep(text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_bots_by_criteria(text, text, text, boolean) TO anon, authenticated;
+

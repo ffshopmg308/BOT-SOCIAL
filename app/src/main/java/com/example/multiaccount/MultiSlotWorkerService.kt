@@ -141,7 +141,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
   }
 
   override fun loadPrUrl(url: String) {
-    handler.post { prWebView?.loadUrl(url) }
+    handler.post { prWebView?.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex)) }
   }
 
   override fun loadIgUrl(url: String) {
@@ -152,7 +152,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         wv.resumeTimers()
         wv.bringToFront()
         offscreenRoot?.requestLayout()
-        wv.loadUrl(url)
+        wv.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex))
       }
     }
   }
@@ -167,7 +167,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         wv.resumeTimers()
         wv.bringToFront()
         offscreenRoot?.requestLayout()
-        wv.loadUrl(url)
+        wv.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex))
       }
     }
   }
@@ -297,7 +297,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
         javaScriptEnabled = true
         domStorageEnabled = true
         databaseEnabled = true
-        userAgentString = BrowserTaskEngine.cleanChromeUserAgent(userAgentString)
+        userAgentString = SlotIsolationManager.buildDistinctUserAgent(slotIndex, userAgentString.orEmpty())
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         mediaPlaybackRequiresUserGesture = true
         // Keep loadsImagesAutomatically=true so Instagram React & captchas load cleanly;
@@ -366,11 +366,13 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
           val u = url.orEmpty()
+          view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
           if (isInstagram) engine?.onIgPageStarted(u) else engine?.onPrPageStarted(u)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
           val u = url.orEmpty()
+          view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
           if (isInstagram) {
             view?.evaluateJavascript(DataSaverInterceptor.buildInstagramMediaKillerScript(engine?.dataSaverEnabled ?: true), null)
             engine?.onIgPageFinished(u)
@@ -463,7 +465,7 @@ open class BaseSlotWorkerService(protected open val defaultSlotIndex: Int = 1) :
     val pi = PendingIntent.getActivity(this, 4100 + slotIndex, openIntent, flags)
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle("PR-Turbo • Navigateur $slotIndex (Isolé)")
+      .setContentTitle("PR-Turbo • N$slotIndex (${SlotIsolationManager.identityForSlot(slotIndex).shortTag} isolé)")
       .setContentText(body)
       .setContentIntent(pi)
       .setOngoing(true)

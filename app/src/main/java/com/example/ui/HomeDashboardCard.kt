@@ -342,6 +342,51 @@ fun HomeDashboardCard(
       }
     }
 
+    if (state.myTasksSnapshot.hasData) {
+      val mt = state.myTasksSnapshot
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.border),
+        modifier = Modifier.fillMaxWidth().testTag("home_my_tasks_card"),
+      ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "Mes tâches (PR Social)",
+              color = palette.textPrimary,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.ExtraBold,
+            )
+            if (mt.lifetimeEarningsText.isNotBlank()) {
+              Surface(shape = RoundedCornerShape(99.dp), color = palette.secondarySoft) {
+                Text(
+                  text = "Total : ${mt.lifetimeEarningsText}",
+                  color = palette.secondary,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.ExtraBold,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            MiniStatPill("Vérif.", "${mt.verifyingCount}", palette.amber, Modifier.weight(1f))
+            MiniStatPill("Payées", "${mt.paidCount}", palette.secondary, Modifier.weight(1f))
+            MiniStatPill("Rejet.", "${mt.rejectedCount}", palette.danger, Modifier.weight(1f))
+            MiniStatPill("Auj.", mt.todayEarningsText.ifBlank { "—" }, palette.primary, Modifier.weight(1f))
+          }
+        }
+      }
+    }
+
     // Espace Multi-Compte (N1-N4) Full Background entry banner
     Surface(
       shape = RoundedCornerShape(16.dp),
@@ -635,3 +680,41 @@ private fun SetupCheckRow(
     }
   }
 }
+
+@Composable
+private fun MiniStatPill(
+  label: String,
+  value: String,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val palette = LocalPrTurboTheme.current
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = palette.bgSecondary,
+    border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = value,
+        color = accent,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.ExtraBold,
+        maxLines = 1,
+      )
+      Text(
+        text = label,
+        color = palette.textMuted,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+      )
+    }
+  }
+}
+

@@ -206,7 +206,7 @@ object MultiSlotWebViewHost {
           wv.visibility = View.VISIBLE
           wv.onResume()
           wv.resumeTimers()
-          wv.loadUrl(url)
+          wv.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex))
         }
       }
 
@@ -222,7 +222,7 @@ object MultiSlotWebViewHost {
           wv.resumeTimers()
           wv.bringToFront()
           slotContainer.requestLayout()
-          wv.loadUrl(url)
+          wv.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex))
         }
       }
 
@@ -240,7 +240,7 @@ object MultiSlotWebViewHost {
             rebuilt.resumeTimers()
             rebuilt.bringToFront()
             slotContainer.requestLayout()
-            rebuilt.loadUrl(url)
+            rebuilt.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex))
           } else {
             ensureWebViewNonZeroSize(current, slotContainer, widthPx, heightPx)
             current.visibility = View.VISIBLE
@@ -250,7 +250,7 @@ object MultiSlotWebViewHost {
             current.resumeTimers()
             current.bringToFront()
             slotContainer.requestLayout()
-            current.loadUrl(url)
+            current.loadUrl(url, SlotIsolationManager.extraHeadersForSlot(slotIndex))
           }
         }
       }
@@ -383,7 +383,7 @@ object MultiSlotWebViewHost {
         javaScriptEnabled = true
         domStorageEnabled = true
         databaseEnabled = true
-        userAgentString = BrowserTaskEngine.cleanChromeUserAgent(userAgentString.orEmpty())
+        userAgentString = SlotIsolationManager.buildDistinctUserAgent(slotIndex, userAgentString.orEmpty())
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         mediaPlaybackRequiresUserGesture = true
         loadsImagesAutomatically = true
@@ -506,12 +506,14 @@ object MultiSlotWebViewHost {
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
           val u = url.orEmpty()
+          view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
           if (isInstagram) runtime.engine.onIgPageStarted(u) else runtime.engine.onPrPageStarted(u)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
           val u = url.orEmpty()
           SlotIsolationManager.flushSlotCookies(slotIndex)
+          view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
           if (isInstagram) {
             view?.evaluateJavascript(DataSaverInterceptor.buildInstagramMediaKillerScript(runtime.engine.dataSaverEnabled), null)
             runtime.engine.onIgPageFinished(u)

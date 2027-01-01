@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PR-Turbo — Codes Disponibles &amp; Classement</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <span class="brand-mark">PR-TURBO</span>
+        <span class="brand-sub">Portail Public • Codes &amp; Classement</span>
+      </div>
+      <div class="topbar-actions">
+        <span id="sync-status" class="sync-label">Synchronisation…</span>
+        <button id="theme-toggle-btn" type="button" class="btn btn-ghost" aria-label="Changer le thème Noir et Blanc">Clair / Sombre</button>
+        <button id="refresh-btn" type="button" class="btn btn-primary">Actualiser</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="config-warning" class="banner banner-warn hidden" role="alert">
+      Configure <strong>public-portal/config.js</strong> avec ton URL Supabase et ta clé publique <code>anon</code> pour afficher les codes disponibles et le classement en direct.
+    </div>
+
+    <!-- Bannière Mise à jour (affichée uniquement si MAJ publiée en HTTPS) -->
+    <section id="update-banner" class="banner banner-update hidden" aria-label="Mise à jour de l'application">
+      <div class="update-banner-main">
+        <div class="update-meta-row">
+          <span id="update-badge" class="badge badge-solid">MISE À JOUR</span>
+          <strong id="update-version-title">Nouvelle version disponible</strong>
+          <span id="update-size-badge" class="badge badge-outline hidden"></span>
+        </div>
+        <p id="update-changelog" class="update-changelog"></p>
+      </div>
+      <a id="update-download-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary hidden">Télécharger l'APK</a>
+    </section>
+
+    <section class="hero-stats" aria-label="Résumé en direct">
+      <article class="kpi-card">
+        <span class="kpi-label">Codes disponibles</span>
+        <strong id="kpi-available-codes" class="kpi-value">0</strong>
+        <span class="kpi-sub">Prêts à être activés dans l'app</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Bots classés</span>
+        <strong id="kpi-ranked-bots" class="kpi-value">0</strong>
+        <span class="kpi-sub">Classement sur gains réels</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Record actuel</span>
+        <strong id="kpi-top-earning" class="kpi-value">$0.00</strong>
+        <span class="kpi-sub">Cumul depuis le début</span>
+      </article>
+    </section>
+
+    <section class="portal-grid">
+      <!-- Codes disponibles UNIQUEMENT -->
+      <article class="panel" aria-label="Codes d'activation disponibles">
+        <div class="panel-head">
+          <div>
+            <h2>Codes disponibles</h2>
+            <p class="muted">Seuls les codes non utilisés s'affichent ici. Actualisation auto toutes les 30 s.</p>
+          </div>
+          <span id="codes-count-badge" class="badge badge-outline">0 dispo</span>
+        </div>
+
+        <input
+          id="code-search-input"
+          type="search"
+          class="search-input"
+          placeholder="Rechercher un code (ex: PRT, 2027)…"
+          aria-label="Rechercher un code disponible"
+        />
+
+        <div id="codes-empty" class="empty-state hidden">Aucun code disponible pour le moment. Reviens bientôt !</div>
+        <div id="codes-list" class="codes-grid" role="list"></div>
+      </article>
+
+      <!-- Classement Gains Réels -->
+      <article class="panel" aria-label="Classement des meilleurs gains">
+        <div class="panel-head">
+          <div>
+            <h2>Classement des gains</h2>
+            <p class="muted">Top 50 basé sur les gains réels <strong>DEPUIS LE DÉBUT</strong>.</p>
+          </div>
+          <span id="leaderboard-badge" class="badge badge-outline">Top 0</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rang</th>
+                <th>Membre</th>
+                <th>Total</th>
+                <th>Tâches</th>
+                <th>État</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>PR-Turbo — Portail public sécurisé (aucune donnée privée ni code déjà utilisé n'est exposé).</span>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

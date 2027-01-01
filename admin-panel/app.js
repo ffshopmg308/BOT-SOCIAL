@@ -13,6 +13,16 @@
   let cachedMaintenance = { active: false, message: "", affected_bots: 0 };
   let cachedNotifications = [];
   let cachedSecurityLogs = [];
+  let cachedUpdate = {
+    update_required: false,
+    latest_version_name: "1.0.5",
+    latest_version_code: 105,
+    update_apk_size: "",
+    update_changelog: "",
+    update_download_url: "",
+    force_update: true,
+  };
+  let cachedLeaderboard = [];
   let lastGeneratedCodes = [];
   let refreshTimer = null;
   let codeSearchTimer = null;
@@ -85,6 +95,8 @@
     cachedMaintenance = { active: false, message: "", affected_bots: 0 };
     cachedNotifications = [];
     cachedSecurityLogs = [];
+    cachedLeaderboard = [];
+    loadDashboard._updateHydrated = false;
     selectedBotIds.clear();
     closeAllModals();
     if (refreshTimer) {
@@ -128,10 +140,25 @@
     return d.length > 14 ? `${d.slice(0, 6)}…${d.slice(-6)}` : d;
   }
 
+  function isBotPermBanned(bot) {
+    return Boolean(bot && bot.is_permanently_banned);
+  }
+
   function isBotBanned(bot) {
     if (!bot || !bot.banned_until) return false;
     const ms = Date.parse(bot.banned_until);
     return isFinite(ms) && ms > Date.now();
+  }
+
+  function isSafeHttpsUrl(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return false;
+    try {
+      const u = new URL(s);
+      return u.protocol === "https:";
+    } catch (_) {
+      return false;
+    }
   }
 
   function formatRemainingBan(iso) {
@@ -380,22 +407,24 @@
     const sortBy = $("bot-sort").value || "last_seen";
 
     const filtered = cachedBots.filter((b) => {
+      const permBanned = isBotPermBanned(b);
       const banned = isBotBanned(b);
-      const working = Boolean(b.is_online) && Boolean(b.is_active) && !banned;
-      const activeOffline = Boolean(b.is_active) && !banned && !b.is_online;
-      const disabled = !b.is_active && !banned;
+      const working = Boolean(b.is_online) && Boolean(b.is_active) && !banned && !permBanned;
+      const activeOffline = Boolean(b.is_active) && !banned && !permBanned && !b.is_online;
+      const disabled = !b.is_active && !banned && !permBanned;
 
       if (statusFilter === "working" && !working) return false;
       if (statusFilter === "active_offline" && !activeOffline) return false;
       if (statusFilter === "disabled" && !disabled) return false;
       if (statusFilter === "banned" && !banned) return false;
+      if (statusFilter === "perm_banned" && !permBanned) return false;
 
       if (versionFilter !== "all" && String(b.app_version || "").trim() !== versionFilter) {
         return false;
       }
 
       const tasks = Number(b.total_tasks || 0);
-      const earnings = Number(b.earnings_usd || 0);
+      const earnings = Math.max(Number(b.lifetime_earnings_usd || 0), Number(b.earnings_usd || 0));
       if (activityFilter === "earning" && earnings <= 0) return false;
       if (activityFilter === "active_tasks" && tasks <= 0) return false;
       if (activityFilter === "zero_tasks" && tasks > 0) return false;
@@ -420,7 +449,9 @@
 
     filtered.sort((a, b) => {
       if (sortBy === "earnings_desc") {
-        return Number(b.earnings_usd || 0) - Number(a.earnings_usd || 0);
+        const eb = Math.max(Number(b.lifetime_earnings_usd || 0), Number(b.earnings_usd || 0));
+        const ea = Math.max(Number(a.lifetime_earnings_usd || 0), Number(a.earnings_usd || 0));
+        return eb - ea;
       }
       if (sortBy === "tasks_desc") {
         return Number(b.total_tasks || 0) - Number(a.total_tasks || 0);
@@ -513,7 +544,11 @@
       // Statut
       const statusTd = document.createElement("td");
       const pill = document.createElement("span");
-      if (banned) {
+      const permBanned = isBotPermBanned(bot);
+      if (permBanned) {
+        pill.className = "status-pill pill-perm-banned";
+        pill.textContent = "Ban définitif";
+      } else if (banned) {
         pill.className = "status-pill pill-banned";
         pill.textContent = `Banni (${formatRemainingBan(bot.banned_until)})`;
       } else if (!bot.is_active) {
@@ -528,7 +563,12 @@
       }
       statusTd.appendChild(pill);
 
-      if (banned) {
+      if (permBanned) {
+        const sub = document.createElement("span");
+        sub.className = "ban-subtext";
+        sub.textContent = bot.ban_reason || "Nouveau code requis";
+        statusTd.appendChild(sub);
+      } else if (banned) {
         const sub = document.createElement("span");
         sub.className = "ban-subtext";
         const reasonTxt = bot.ban_reason ? ` · ${bot.ban_reason}` : "";
@@ -703,6 +743,94 @@
     }
   }
 
+  function renderUpdatePublisher(hydrateInputs) {
+    const u = cachedUpdate || {};
+    const required = Boolean(u.update_required);
+    const pill = $("update-status-pill");
+    pill.textContent = required ? "MAJ OBLIGATOIRE ACTIVE" : "Aucune MAJ forcée";
+    pill.className = required ? "status-pill pill-urgent" : "status-pill pill-active";
+    const metaParts = [`v${u.latest_version_name || "1.0.5"} (code ${u.latest_version_code || 105})`];
+    if (u.update_apk_size) metaParts.push(String(u.update_apk_size));
+    $("update-current-meta").textContent = `Actuelle : ${metaParts.join(" · ")}`;
+
+    if (hydrateInputs) {
+      $("update-version-name").value = String(u.latest_version_name || "1.0.5");
+      $("update-version-code").value = String(u.latest_version_code || 105);
+      $("update-apk-size").value = String(u.update_apk_size || "");
+      $("update-download-url").value = String(u.update_download_url || "");
+      $("update-changelog").value = String(u.update_changelog || "");
+      $("update-required-toggle").checked = required;
+    }
+  }
+
+  function renderLeaderboard() {
+    const tbody = $("leaderboard-tbody");
+    clearNode(tbody);
+    const rows = cachedLeaderboard.length > 0
+      ? cachedLeaderboard
+      : [...cachedBots]
+          .sort((a, b) => Math.max(Number(b.lifetime_earnings_usd || 0), Number(b.earnings_usd || 0)) - Math.max(Number(a.lifetime_earnings_usd || 0), Number(a.earnings_usd || 0)))
+          .slice(0, 50)
+          .map((b) => ({
+            pseudo: b.pseudo,
+            avatar_emoji: b.avatar_emoji || "⚡",
+            lifetime_earnings_usd: Math.max(Number(b.lifetime_earnings_usd || 0), Number(b.earnings_usd || 0)),
+            today_earnings_usd: Number(b.today_earnings_usd || 0),
+            total_tasks: Number(b.total_tasks || 0),
+            paid_tasks: Number(b.paid_tasks || 0),
+            verifying_tasks: Number(b.verifying_tasks || 0),
+            is_active: Boolean(b.is_active) && !isBotPermBanned(b),
+            is_permanently_banned: isBotPermBanned(b),
+            app_version: b.app_version || "—",
+          }));
+
+    $("leaderboard-count-badge").textContent = `Top ${rows.length}`;
+    if (rows.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7;
+      td.className = "muted";
+      td.textContent = "Aucun gain enregistré pour l'instant.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    rows.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+      const rankTd = document.createElement("td");
+      const medal = document.createElement("span");
+      const rank = idx + 1;
+      medal.className = `rank-medal${rank <= 3 ? ` rank-${rank}` : ""}`;
+      medal.textContent = rank === 1 ? "🥇 1" : rank === 2 ? "🥈 2" : rank === 3 ? "🥉 3" : `#${rank}`;
+      rankTd.appendChild(medal);
+      tr.appendChild(rankTd);
+
+      tr.appendChild(makeCell(`${row.avatar_emoji || "⚡"} ${row.pseudo || "—"}`, "bot-cell-main"));
+      tr.appendChild(makeCell(formatUsd(row.lifetime_earnings_usd || 0), "text-emerald mono"));
+      tr.appendChild(makeCell(formatUsd(row.today_earnings_usd || 0), "muted mono"));
+      tr.appendChild(makeCell(`${row.total_tasks || 0} / ${row.paid_tasks || 0} / ${row.verifying_tasks || 0}`));
+
+      const stTd = document.createElement("td");
+      const pill = document.createElement("span");
+      if (row.is_permanently_banned) {
+        pill.className = "status-pill pill-perm-banned";
+        pill.textContent = "Ban déf.";
+      } else if (row.is_active) {
+        pill.className = "status-pill pill-online";
+        pill.textContent = "Actif";
+      } else {
+        pill.className = "status-pill pill-disabled";
+        pill.textContent = "Désactivé";
+      }
+      stTd.appendChild(pill);
+      tr.appendChild(stTd);
+
+      tr.appendChild(makeCell(row.app_version || "—", "muted"));
+      tbody.appendChild(tr);
+    });
+  }
+
   // --- Filtrage & Tri des Codes ---
 
   function getSortedCodes() {
@@ -816,10 +944,25 @@
       cachedMaintenance = data.maintenance || { active: false, message: "", affected_bots: 0 };
       cachedNotifications = Array.isArray(data.notifications) ? data.notifications : [];
       cachedSecurityLogs = Array.isArray(data.security_logs) ? data.security_logs : [];
+
+      const firstHydrate = !loadDashboard._updateHydrated;
+      try {
+        const pub = await callRpc("public_get_available_codes_and_leaderboard", {});
+        if (pub && pub.ok) {
+          if (pub.update) cachedUpdate = pub.update;
+          if (Array.isArray(pub.leaderboard)) cachedLeaderboard = pub.leaderboard;
+        }
+      } catch (_) {
+        // Fallback silencieux si la migration v3 SQL n'est pas encore appliquée
+      }
+      loadDashboard._updateHydrated = true;
+
       populateVersionFilter();
       renderBots();
       renderCodes();
       renderMaintenanceAndFeeds();
+      renderUpdatePublisher(firstHydrate);
+      renderLeaderboard();
       if (profileBotId) {
         const currentBot = cachedBots.find((b) => b.id === profileBotId);
         if (currentBot) openBotProfileModal(currentBot);
@@ -827,6 +970,89 @@
     } catch (err) {
       showToast(err.message || "Erreur réseau.");
     }
+  }
+
+  async function handlePublishUpdate(ev, forceDisable) {
+    if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+    const required = forceDisable ? false : Boolean($("update-required-toggle").checked);
+    const versionName = String($("update-version-name").value || "1.0.5").trim();
+    const versionCode = parseInt($("update-version-code").value, 10) || 105;
+    const apkSize = String($("update-apk-size").value || "").trim();
+    const downloadUrl = String($("update-download-url").value || "").trim();
+    const changelog = String($("update-changelog").value || "").trim();
+
+    if (required && downloadUrl && !isSafeHttpsUrl(downloadUrl)) {
+      showToast("Le lien de téléchargement doit obligatoirement commencer par https://");
+      return;
+    }
+
+    const btn = $("publish-update-btn");
+    btn.disabled = true;
+    try {
+      const data = await callRpc("admin_publish_update", {
+        p_session_token: sessionToken,
+        p_update_required: required,
+        p_version_name: versionName,
+        p_version_code: versionCode,
+        p_apk_size: apkSize,
+        p_changelog: changelog,
+        p_download_url: downloadUrl,
+        p_force_update: true,
+      });
+      if (!data || !data.ok) {
+        handleRpcFailure(data, "Publication de la mise à jour impossible.");
+        return;
+      }
+      if (data.update) cachedUpdate = data.update;
+      renderUpdatePublisher(true);
+      showToast(required ? `MAJ obligatoire v${versionName} publiée !` : "Blocage de mise à jour désactivé.");
+      await loadDashboard();
+    } catch (err) {
+      showToast(err.message || "Erreur réseau.");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleInactivitySweep() {
+    try {
+      const data = await callRpc("admin_run_inactivity_sweep", {
+        p_session_token: sessionToken,
+      });
+      if (!data || !data.ok) {
+        handleRpcFailure(data, "Balayage d'inactivité impossible.");
+        return;
+      }
+      const res = data.result || {};
+      showToast(`Inactivité : ${res.disabled_count || 0} désactivé(s) · ${res.perm_banned_count || 0} ban(s) définitif(s).`);
+      await loadDashboard();
+    } catch (err) {
+      showToast(err.message || "Erreur réseau.");
+    }
+  }
+
+  function handleDeleteByCriteria(criteria, title, message, versionLt) {
+    const releaseCodes = Boolean($("cleanup-release-codes").checked);
+    const extra = releaseCodes ? " Les codes d'activation seront LIBÉRÉS." : " Les codes resteront verrouillés (nouveau code requis).";
+    openConfirmModal(title, message + extra, "Supprimer définitivement", "btn-danger", async () => {
+      try {
+        const data = await callRpc("admin_delete_bots_by_criteria", {
+          p_session_token: sessionToken,
+          p_criteria: criteria,
+          p_version_lt: versionLt || "",
+          p_release_codes: releaseCodes,
+        });
+        if (!data || !data.ok) {
+          handleRpcFailure(data, "Suppression massive impossible.");
+          return;
+        }
+        selectedBotIds.clear();
+        showToast(`${data.deleted_count || 0} bot(s) supprimé(s) (${criteria}).`);
+        await loadDashboard();
+      } catch (err) {
+        showToast(err.message || "Erreur réseau.");
+      }
+    });
   }
 
   async function handleToggleMaintenance() {
@@ -1418,6 +1644,33 @@
     $("open-notify-all-btn").addEventListener("click", () => openNotifyModal({ targetType: "all", ids: [], label: "Tous les bots" }));
     $("maintenance-toggle-btn").addEventListener("click", handleToggleMaintenance);
     $("notify-form").addEventListener("submit", handleNotifySubmit);
+
+    // Mise à jour obligatoire
+    $("update-publish-form").addEventListener("submit", (e) => handlePublishUpdate(e, false));
+    $("disable-update-btn").addEventListener("click", () => handlePublishUpdate(null, true));
+
+    // Contrôle & nettoyage massif par critère
+    $("cleanup-inactivity-sweep-btn").addEventListener("click", handleInactivitySweep);
+    $("cleanup-disabled-btn").addEventListener("click", () =>
+      handleDeleteByCriteria("disabled", "Supprimer tous les comptes désactivés ?", "Tous les bots actuellement désactivés (hors bans définitifs) seront supprimés.")
+    );
+    $("cleanup-banned-btn").addEventListener("click", () =>
+      handleDeleteByCriteria("banned", "Supprimer tous les comptes bannis ?", "Tous les bots bannis temporairement ou définitivement seront supprimés.")
+    );
+    $("cleanup-perm-banned-btn").addEventListener("click", () =>
+      handleDeleteByCriteria("perm_banned", "Supprimer les bans définitifs ?", "Tous les bots bannis définitivement (inactivité ≥ 4 jours) seront supprimés.")
+    );
+    $("cleanup-older-version-btn").addEventListener("click", () => {
+      const ver = String($("cleanup-version-input").value || "").trim();
+      if (!ver) {
+        showToast("Indique une version limite (ex: 1.0.5).");
+        return;
+      }
+      handleDeleteByCriteria("older_version", `Supprimer les bots < ${ver} ?`, `Tous les bots utilisant une version inférieure à ${ver} seront supprimés.`, ver);
+    });
+    $("cleanup-all-btn").addEventListener("click", () =>
+      handleDeleteByCriteria("all", "SUPPRIMER TOUS LES BOTS ?", "Action critique : TOUS les bots enregistrés seront effacés définitivement et devront entrer un nouveau code après mise à jour.")
+    );
 
     // Profil complet du bot (actions rapides dans la modale)
     $("profile-copy-code-btn").addEventListener("click", () => {

@@ -127,6 +127,53 @@
         </article>
       </section>
 
+      <!-- Mise à jour obligatoire in-app -->
+      <section id="update-panel" class="panel" aria-label="Publication de mise à jour obligatoire">
+        <div class="panel-header">
+          <div class="title-with-badge">
+            <h2>Mise à jour obligatoire (In-App)</h2>
+            <span id="update-status-pill" class="status-pill pill-active">Aucune MAJ forcée</span>
+          </div>
+          <span id="update-current-meta" class="count-badge">Actuelle : —</span>
+        </div>
+        <p class="muted">
+          Publie une nouvelle version APK : dès l'activation, tous les bots plus anciens s'arrêtent immédiatement jusqu'à installation depuis l'application. Lien <strong>HTTPS</strong> obligatoire.
+        </p>
+
+        <form id="update-publish-form" autocomplete="off">
+          <div class="update-form-grid">
+            <div>
+              <label for="update-version-name">Nouvelle version (ex: 1.0.6)</label>
+              <input id="update-version-name" type="text" maxlength="32" placeholder="1.0.6" required />
+            </div>
+            <div>
+              <label for="update-version-code">Code de version (entier)</label>
+              <input id="update-version-code" type="number" min="1" step="1" placeholder="106" required />
+            </div>
+            <div>
+              <label for="update-apk-size">Taille APK (ex: 18.4 Mo)</label>
+              <input id="update-apk-size" type="text" maxlength="40" placeholder="18.4 Mo" />
+            </div>
+          </div>
+
+          <label for="update-download-url">Lien de téléchargement APK (HTTPS obligatoire)</label>
+          <input id="update-download-url" type="url" maxlength="600" placeholder="https://exemple.com/pr-turbo-1.0.6.apk" />
+
+          <label for="update-changelog">Nouveautés / Changelog affiché aux utilisateurs</label>
+          <textarea id="update-changelog" rows="3" maxlength="1500" placeholder="• Likes Instagram automatiques&#10;• Nouveau thème Noir &amp; Blanc&#10;• Multi-compte isolé"></textarea>
+
+          <label class="checkbox-row">
+            <input id="update-required-toggle" type="checkbox" class="row-checkbox" />
+            <span>Activer le blocage obligatoire (stoppe le bot jusqu'à mise à jour)</span>
+          </label>
+
+          <div class="btn-group mt-12">
+            <button id="publish-update-btn" type="submit" class="btn btn-primary">Publier / Enregistrer la MAJ</button>
+            <button id="disable-update-btn" type="button" class="btn btn-ghost">Désactiver le blocage</button>
+          </div>
+        </form>
+      </section>
+
       <!-- Générateur de codes -->
       <section class="grid-two">
         <article class="panel">
@@ -201,6 +248,7 @@
             <option value="active_offline">Actif (hors ligne)</option>
             <option value="disabled">Désactivé</option>
             <option value="banned">Banni temporairement</option>
+            <option value="perm_banned">Banni définitivement (4j)</option>
           </select>
           <select id="bot-version-filter" class="filter-control" aria-label="Filtrer par version">
             <option value="all">Toutes versions</option>
@@ -218,6 +266,28 @@
             <option value="pseudo_asc">Pseudo A → Z</option>
             <option value="newest">Inscription récente ↓</option>
           </select>
+        </div>
+
+        <!-- Nettoyage massif & Règle d'inactivité (2j / 4j) -->
+        <div class="cleanup-toolbar" role="region" aria-label="Nettoyage automatique et suppression par critère">
+          <div class="cleanup-head">
+            <span class="cleanup-title">Contrôle &amp; nettoyage massif :</span>
+            <label class="checkbox-inline">
+              <input id="cleanup-release-codes" type="checkbox" class="row-checkbox" />
+              <span>Libérer les codes</span>
+            </label>
+          </div>
+          <div class="btn-group">
+            <button id="cleanup-inactivity-sweep-btn" type="button" class="btn btn-sm btn-cyan-soft">Balayer inactivité (2j/4j)</button>
+            <button id="cleanup-disabled-btn" type="button" class="btn btn-sm btn-amber-soft">Suppr. désactivés</button>
+            <button id="cleanup-banned-btn" type="button" class="btn btn-sm btn-warning">Suppr. bannis</button>
+            <button id="cleanup-perm-banned-btn" type="button" class="btn btn-sm btn-danger">Suppr. bans déf.</button>
+            <div class="cleanup-inline">
+              <input id="cleanup-version-input" type="text" maxlength="20" placeholder="ex: 1.0.5" aria-label="Version limite" />
+              <button id="cleanup-older-version-btn" type="button" class="btn btn-sm btn-secondary">Suppr. &lt; ver.</button>
+            </div>
+            <button id="cleanup-all-btn" type="button" class="btn btn-sm btn-danger">Suppr. TOUT</button>
+          </div>
         </div>
 
         <!-- Barre d'actions groupées -->
@@ -254,6 +324,33 @@
               </tr>
             </thead>
             <tbody id="bots-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Classement des gains réels (Leaderboard) -->
+      <section class="panel" aria-label="Classement des gains réels">
+        <div class="panel-header">
+          <div class="title-with-badge">
+            <h2>Classement des gains (Leaderboard)</h2>
+            <span id="leaderboard-count-badge" class="count-badge">Top 0</span>
+          </div>
+          <span class="muted small-inline">Basé sur les gains réels DEPUIS LE DÉBUT (PR Social)</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rang</th>
+                <th>Utilisateur</th>
+                <th>Total (Depuis le début)</th>
+                <th>Aujourd'hui</th>
+                <th>Tâches / Payées / Vérif.</th>
+                <th>Statut</th>
+                <th>Version</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-tbody"></tbody>
           </table>
         </div>
       </section>

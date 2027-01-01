@@ -157,7 +157,7 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
   }
 
   private fun refreshSlotStateFromHubAndCookies() {
-    val existing = if (SlotIsolationManager.isMultiProfileSupported()) {
+    val existing = if (!SlotIsolationManager.shouldUseDedicatedProcess(slotIndex) && !SlotIsolationManager.isRunningInsideDedicatedSlotProcess(slotIndex)) {
       MultiSlotCoordinator.state.value.slots.firstOrNull { it.slotIndex == slotIndex }
     } else {
       null
@@ -179,6 +179,8 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
 
   private fun reportBackToMain() {
     val ready = prConnectedState && igConnectedState
+    val identity = SlotIsolationManager.identityForSlot(slotIndex)
+    val fp = SlotIsolationManager.computeSlotFingerprintHash(slotIndex)
     val b = Bundle().apply {
       putInt(SlotStateProvider.KEY_SLOT_INDEX, slotIndex)
       putBoolean("prConnected", prConnectedState)
@@ -187,11 +189,15 @@ open class BaseSlotConnectActivity(private val defaultSlotIndex: Int = 1) : Comp
       putBoolean("igCookiePresent", igCookiePresentState)
       putString("prAccountHint", prHintState)
       putString("igAccountHint", igHintState)
+      putString("browserIdentityLabel", identity.displayName)
+      putString("browserBrandTag", identity.shortTag)
+      putBoolean("isolationVerified", SlotIsolationManager.isRunningInsideDedicatedSlotProcess(slotIndex) || SlotIsolationManager.isMultiProfileStrictlyDistinct(slotIndex))
+      putString("cookieFingerprintHash", fp)
       putString("status", if (ready) SlotRunStatus.READY.name else SlotRunStatus.NOT_CONFIGURED.name)
-      putString("phaseLabel", "Session isolée")
-      putString("telemetry", if (ready) "Prêt pour lancement background" else "Connecte PR.SOCIAL et Instagram")
+      putString("phaseLabel", "${identity.shortTag} isolé • #$fp")
+      putString("telemetry", if (ready) "Prêt (${identity.displayName} isolé)" else "Connecte PR.SOCIAL et Instagram")
     }
-    if (SlotIsolationManager.isMultiProfileSupported()) {
+    if (!SlotIsolationManager.isRunningInsideDedicatedSlotProcess(slotIndex) && SlotIsolationManager.isMultiProfileStrictlyDistinct(slotIndex)) {
       MultiSlotCoordinator.applyInProcessSlotUpdate(slotIndex, b)
       duplicateWarningState = MultiSlotCoordinator.state.value.slots
         .firstOrNull { it.slotIndex == slotIndex }
@@ -261,7 +267,8 @@ private fun SlotConnectScreen(
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Retour", tint = Color.White)
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text("Navigateur $slotIndex • Connexion", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            val brand = SlotIsolationManager.identityForSlot(slotIndex).shortTag
+            Text("N$slotIndex ($brand) • Connexion", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
               Icon(Icons.Rounded.Lock, contentDescription = null, tint = green, modifier = Modifier.size(12.dp))
               Text(
@@ -359,13 +366,17 @@ private fun SlotConnectScreen(
               settings.databaseEnabled = true
               settings.setSupportMultipleWindows(true)
               settings.javaScriptCanOpenWindowsAutomatically = true
-              settings.userAgentString = BrowserTaskEngine.cleanChromeUserAgent(settings.userAgentString.orEmpty())
+              settings.userAgentString = SlotIsolationManager.buildDistinctUserAgent(slotIndex, settings.userAgentString.orEmpty())
               settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
               webChromeClient = createSlotPopupChromeClient(ctx, slotIndex, this)
               webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                  view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
+                }
                 override fun onPageFinished(view: WebView?, url: String?) {
                   SlotIsolationManager.flushSlotCookies(slotIndex)
+                  view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
                   val safeUrl = url.orEmpty()
                   if (safeUrl.contains("pr.social", ignoreCase = true)) {
                     view?.evaluateJavascript(SlotIsolationManager.buildStrictPrLoginCheckScript()) { res ->
@@ -377,7 +388,7 @@ private fun SlotConnectScreen(
                   }
                 }
               }
-              loadUrl(TaskSite.PR_SOCIAL.tasksUrl)
+              loadUrl(TaskSite.PR_SOCIAL.tasksUrl, SlotIsolationManager.extraHeadersForSlot(slotIndex))
               prWeb = this
             }
           },
@@ -401,13 +412,17 @@ private fun SlotConnectScreen(
               settings.databaseEnabled = true
               settings.setSupportMultipleWindows(true)
               settings.javaScriptCanOpenWindowsAutomatically = true
-              settings.userAgentString = BrowserTaskEngine.cleanChromeUserAgent(settings.userAgentString.orEmpty())
+              settings.userAgentString = SlotIsolationManager.buildDistinctUserAgent(slotIndex, settings.userAgentString.orEmpty())
               settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
               webChromeClient = createSlotPopupChromeClient(ctx, slotIndex, this)
               webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                  view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
+                }
                 override fun onPageFinished(view: WebView?, url: String?) {
                   SlotIsolationManager.flushSlotCookies(slotIndex)
+                  view?.evaluateJavascript(SlotIsolationManager.buildBrowserIdentityHardeningScript(slotIndex), null)
                   val safeUrl = url.orEmpty()
                   val hasSession = SlotIsolationManager.hasInstagramSessionCookie(slotIndex)
                   val (basicLogged, _) = SlotIsolationManager.parseStrictIgLoginResult(null, safeUrl, hasSession)
@@ -421,7 +436,7 @@ private fun SlotConnectScreen(
                   }
                 }
               }
-              loadUrl(InstagramWebEngine.INSTAGRAM_HOME_URL)
+              loadUrl(InstagramWebEngine.INSTAGRAM_HOME_URL, SlotIsolationManager.extraHeadersForSlot(slotIndex))
               igWeb = this
             }
           },

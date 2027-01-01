@@ -1,0 +1,332 @@
+name: Build & Publish PR-Turbo Pre-Release
+
+on:
+  workflow_call:
+    inputs:
+      version_tag:
+        description: "Tag de pré-release (ex: pr-turbo-v1.0.5-pre.1). Laisser vide pour auto-incrémenter."
+        required: false
+        default: ''
+        type: string
+      beta_suffix:
+        description: "Suffixe de build affiché dans l'app (ex: pre, beta, rc1)."
+        required: false
+        default: 'pre'
+        type: string
+      run_tests:
+        description: "Exécuter les tests unitaires et Robolectric avant la compilation."
+        required: false
+        default: true
+        type: boolean
+      include_web_portals:
+        description: "Inclure admin-panel, public-portal et supabase_schema.sql dans la pré-release."
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - 'pr-turbo-*-pre*'
+      - 'pr-turbo-*-beta*'
+      - 'pr-turbo-*-rc*'
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Tag de pré-release (ex: pr-turbo-v1.0.5-pre.1). Laisser vide pour auto-incrémenter."
+        required: false
+        default: ''
+        type: string
+      beta_suffix:
+        description: "Suffixe de build affiché dans l'app (ex: pre, beta, rc1)."
+        required: false
+        default: 'pre'
+        type: string
+      run_tests:
+        description: "Exécuter les tests unitaires et Robolectric avant la compilation."
+        required: false
+        default: true
+        type: boolean
+      include_web_portals:
+        description: "Inclure admin-panel, public-portal et supabase_schema.sql dans la pré-release."
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prturbo-prerelease
+  cancel-in-progress: false
+
+jobs:
+  build_and_publish_prerelease:
+    name: "PR-Turbo — Tests, Build & GitHub Pre-Release"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Verify PR-Turbo sources and optional Firebase config
+        env:
+          SECRET_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SECRET_GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ ! -f "app/src/main/java/com/example/automation/BrowserTaskEngine.kt" ]; then
+            echo "::error::Sources PR-Turbo introuvables dans cette branche (BrowserTaskEngine.kt manquant)."
+            exit 1
+          fi
+
+          if [ ! -f "app/google-services.json" ] && [ -n "${SECRET_GOOGLE_SERVICES_JSON}" ]; then
+            echo "Restauration optionnelle de app/google-services.json depuis GOOGLE_SERVICES_JSON."
+            printf '%s\n' "${SECRET_GOOGLE_SERVICES_JSON}" > app/google-services.json
+          elif [ ! -f "app/google-services.json" ] && [ -n "${SECRET_GOOGLE_SERVICES_B64}" ]; then
+            echo "Restauration optionnelle de app/google-services.json depuis GOOGLE_SERVICES_JSON_B64."
+            echo "${SECRET_GOOGLE_SERVICES_B64}" | base64 --decode > app/google-services.json
+          fi
+
+      - name: Resolve pre-release tag, version and metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.version_tag }}
+          INPUT_BETA_SUFFIX: ${{ inputs.beta_suffix }}
+          INPUT_INCLUDE_PORTALS: ${{ inputs.include_web_portals }}
+        run: |
+          git fetch --tags --force || true
+          RELEASE_TAG=$(python3 - << 'PY'
+          import json, os, re, subprocess
+
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "").strip()
+          manual = os.environ.get("INPUT_TAG", "").strip()
+
+          if ref_type == "tag" and ref_name:
+              print(ref_name)
+              raise SystemExit(0)
+
+          if manual:
+              print(manual)
+              raise SystemExit(0)
+
+          # Read base versionName from app/build.gradle.kts (fallback 1.0.5)
+          base_ver = "1.0.5"
+          try:
+              with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
+                  m = re.search(r'appVersionName\s*=[\s\S]{0,200}?\?:\s*"([0-9]+\.[0-9]+\.[0-9]+)"', f.read())
+                  if m:
+                      base_ver = m.group(1)
+          except Exception:
+              pass
+
+          prefix = f"pr-turbo-v{base_ver}-pre."
+          candidates = []
+          try:
+              raw = subprocess.check_output(
+                  ["gh", "release", "list", "--limit", "200", "--json", "tagName"],
+                  text=True,
+              )
+              for rel in json.loads(raw):
+                  candidates.append((rel.get("tagName") or "").strip())
+          except Exception:
+              pass
+
+          try:
+              tags_out = subprocess.check_output(["git", "tag", "--list", f"{prefix}*"], text=True)
+              candidates.extend(line.strip() for line in tags_out.splitlines())
+          except Exception:
+              pass
+
+          max_n = 0
+          for tag in candidates:
+              if tag.startswith(prefix):
+                  tail = tag[len(prefix):]
+                  if tail.isdigit():
+                      max_n = max(max_n, int(tail))
+
+          print(f"{prefix}{max_n + 1}")
+          PY
+          )
+
+          SAFE_VERSION=$(RELEASE_TAG="${RELEASE_TAG}" python3 -c 'import os, re; t = os.environ["RELEASE_TAG"]; m = re.search(r"(\d+\.\d+\.\d+)", t); print(m.group(1) if m else "1.0.5")')
+          VERSION_CODE=$(python3 -c 'import os; rn = int(os.environ.get("GITHUB_RUN_NUMBER", "1") or "1"); print(max(105, rn))')
+          BETA_SUFFIX="${INPUT_BETA_SUFFIX:-pre}"
+          INCLUDE_PORTALS="${INPUT_INCLUDE_PORTALS:-true}"
+          APK_NAME="PR-Turbo-${RELEASE_TAG}.apk"
+          RELEASE_TITLE="PR-Turbo ${RELEASE_TAG#pr-turbo-} (Pré-release)"
+
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "SAFE_VERSION=${SAFE_VERSION}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "BETA_SUFFIX=${BETA_SUFFIX}" >> "$GITHUB_ENV"
+          echo "INCLUDE_PORTALS=${INCLUDE_PORTALS}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=${RELEASE_TITLE}" >> "$GITHUB_ENV"
+          echo "Pré-release résolue : tag=${RELEASE_TAG}, version=${SAFE_VERSION}-${BETA_SUFFIX} (code ${VERSION_CODE}), apk=${APK_NAME}"
+
+      - name: Run unit & Robolectric tests
+        if: ${{ github.event_name == 'push' || inputs.run_tests }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+
+      - name: Build Signed Release APK (Pre-Release)
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          SECRET_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          AI_SUPPORT_API_KEY: ${{ secrets.AI_SUPPORT_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          rm -f my-upload-key.jks
+          if [ -n "${SECRET_KEYSTORE_B64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
+            echo "Utilisation du keystore de signature configuré dans les secrets GitHub."
+            echo "${SECRET_KEYSTORE_B64}" | base64 --decode > my-upload-key.jks
+            export STORE_PASSWORD="${SECRET_STORE_PASSWORD}"
+            export KEY_PASSWORD="${SECRET_KEY_PASSWORD}"
+          else
+            echo "::warning::Secrets keystore absents — génération d'un keystore éphémère aléatoire pour cette pré-release."
+            EPHEMERAL_PASS="$(openssl rand -hex 24)"
+            keytool -genkey -v -keystore my-upload-key.jks \
+              -storepass "${EPHEMERAL_PASS}" -alias upload -keypass "${EPHEMERAL_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=PR-Turbo PreRelease,O=PR-Turbo,C=FR"
+            export STORE_PASSWORD="${EPHEMERAL_PASS}"
+            export KEY_PASSWORD="${EPHEMERAL_PASS}"
+          fi
+
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ]; then
+            echo "::warning::SUPABASE_URL ou SUPABASE_ANON_KEY non configurés dans GitHub Secrets : l'APK nécessitera une configuration Supabase."
+          fi
+
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PAPP_VERSION_NAME="${SAFE_VERSION}" \
+            -PAPP_VERSION_CODE="${VERSION_CODE}" \
+            -PBETA_SUFFIX="${BETA_SUFFIX}" \
+            -PBETA_DISCLAIMER_ENABLED=true \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+
+          rm -f my-upload-key.jks
+
+      - name: Package APK, checksums and web portal bundles
+        run: |
+          mkdir -p dist-prerelease
+          test -f app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "dist-prerelease/${APK_NAME}"
+          (cd dist-prerelease && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+
+          APK_SIZE_MB=$(python3 -c 'import os; s = os.path.getsize(os.path.join("dist-prerelease", os.environ["APK_NAME"])); print(f"{s / (1024 * 1024):.2f} Mo")')
+          APK_SHA256=$(cut -d' ' -f1 "dist-prerelease/${APK_NAME}.sha256")
+          APK_CERT_SHA256=$(keytool -printcert -jarfile "dist-prerelease/${APK_NAME}" 2>/dev/null | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' || true)
+
+          echo "APK_SIZE_MB=${APK_SIZE_MB}" >> "$GITHUB_ENV"
+          echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
+          echo "APK_CERT_SHA256=${APK_CERT_SHA256}" >> "$GITHUB_ENV"
+
+          if [ "${INCLUDE_PORTALS}" = "true" ]; then
+            if [ -d "admin-panel" ]; then
+              ADMIN_ZIP="PR-Turbo-admin-panel-${RELEASE_TAG}.zip"
+              zip -r "dist-prerelease/${ADMIN_ZIP}" admin-panel \
+                -x "admin-panel/config.js" "admin-panel/*.env*" "admin-panel/*.jks" "admin-panel/*.keystore"
+              (cd dist-prerelease && sha256sum "${ADMIN_ZIP}" > "${ADMIN_ZIP}.sha256")
+              echo "ADMIN_ZIP=${ADMIN_ZIP}" >> "$GITHUB_ENV"
+            fi
+
+            if [ -d "public-portal" ]; then
+              PORTAL_ZIP="PR-Turbo-public-portal-${RELEASE_TAG}.zip"
+              zip -r "dist-prerelease/${PORTAL_ZIP}" public-portal \
+                -x "public-portal/config.js" "public-portal/*.env*" "public-portal/*.jks" "public-portal/*.keystore"
+              (cd dist-prerelease && sha256sum "${PORTAL_ZIP}" > "${PORTAL_ZIP}.sha256")
+              echo "PORTAL_ZIP=${PORTAL_ZIP}" >> "$GITHUB_ENV"
+            fi
+
+            if [ -f "admin-panel/supabase_schema.sql" ]; then
+              SQL_ASSET="PR-Turbo-supabase-schema-${RELEASE_TAG}.sql"
+              cp "admin-panel/supabase_schema.sql" "dist-prerelease/${SQL_ASSET}"
+              echo "SQL_ASSET=${SQL_ASSET}" >> "$GITHUB_ENV"
+            fi
+          fi
+
+          ls -lh dist-prerelease
+
+      - name: Upload Pre-Release Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PR-Turbo-prerelease-${{ env.RELEASE_TAG }}
+          retention-days: 30
+          path: dist-prerelease/*
+
+      - name: Publish GitHub Pre-Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          COMMIT_SHORT=$(git rev-parse --short HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          NOTES_FILE="/tmp/prturbo_prerelease_notes.md"
+          REPO_NOTES=".github/RELEASE_NOTES_${RELEASE_TAG}.md"
+
+          {
+            echo "## ${RELEASE_TITLE}"
+            echo ""
+            echo "> **Version pré-release** — destinée aux tests et au déploiement anticipé avant la release stable."
+            echo ""
+            echo "### Fichiers inclus"
+            echo "- **APK Android** : \`${APK_NAME}\` (${APK_SIZE_MB})"
+            echo "- **SHA-256 APK** : \`${APK_SHA256}\`"
+            echo "- **SHA-256 Certificat** : \`${APK_CERT_SHA256:-non détecté}\`"
+            echo "- **Version / Code** : \`${SAFE_VERSION}-${BETA_SUFFIX}\` (\`${VERSION_CODE}\`)"
+            if [ -n "${ADMIN_ZIP:-}" ]; then
+              echo "- **Panel Admin** : \`${ADMIN_ZIP}\` (copier \`config.example.js\` vers \`config.js\`)"
+            fi
+            if [ -n "${PORTAL_ZIP:-}" ]; then
+              echo "- **Portail Public** : \`${PORTAL_ZIP}\` (codes disponibles & classement — copier \`config.example.js\` vers \`config.js\`)"
+            fi
+            if [ -n "${SQL_ASSET:-}" ]; then
+              echo "- **Schéma SQL Supabase** : \`${SQL_ASSET}\`"
+            fi
+            echo "- **Commit** : \`${COMMIT_SHORT}\` — ${COMMIT_MSG}"
+            echo ""
+            if [ -f "${REPO_NOTES}" ]; then
+              cat "${REPO_NOTES}"
+            else
+              echo "### Derniers changements"
+              git log -n 10 --pretty=format:"- %s (\`%h\`)" --no-merges || echo "- ${COMMIT_MSG} (\`${COMMIT_SHORT}\`)"
+            fi
+          } > "${NOTES_FILE}"
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" dist-prerelease/* --clobber
+            gh release edit "${RELEASE_TAG}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file "${NOTES_FILE}" \
+              --prerelease \
+              --latest=false
+          else
+            gh release create "${RELEASE_TAG}" dist-prerelease/* \
+              --target "${GITHUB_SHA}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file "${NOTES_FILE}" \
+              --prerelease \
+              --latest=false
+          fi

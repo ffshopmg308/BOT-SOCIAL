@@ -397,8 +397,9 @@ private fun BrowserSlotCard(
             SlotStatusBadge(slot)
           }
           val balText = if (slot.liveBalanceUsd >= 0.0) String.format(" • $%.3f", slot.liveBalanceUsd) else ""
+          val fpText = if (slot.cookieFingerprintHash.isNotBlank()) " • #${slot.cookieFingerprintHash}" else ""
           Text(
-            "${slot.isolationModeLabel} • Cycle #${slot.cycleNumber} • ${slot.followsDone} ab. / ${slot.likesDone} lk$balText",
+            "${slot.isolationModeLabel}$fpText • Cycle #${slot.cycleNumber} • ${slot.followsDone} ab. / ${slot.likesDone} lk$balText",
             color = palette.textSecondary,
             fontSize = 11.sp,
             maxLines = 1,

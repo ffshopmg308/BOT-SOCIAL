@@ -75,7 +75,7 @@ object BrowserTaskEngine {
   )
 
   private val LIKE_KEYWORDS = listOf(
-    "j'aime", "jaime", "like", "aimer", "coeur", "cœur", "heart",
+    "j'aime", "jaime", "like", "aimer", "aimé", "coeur", "cœur", "heart", "publication instagram",
   )
 
   private val IG_TEXT_KEYWORDS = listOf(
@@ -619,26 +619,50 @@ object BrowserTaskEngine {
             return;
           }
 
-          // 0b2. Dynamic PR Social cooldown / break detection (10, 20, 40, 45, 50 min, 1h 20min, hh:mm:ss, etc.)
+          // 0b2. Dynamic PR Social cooldown / break detection (handles separated "Une pause pour protéger vos comptes" + "Limite horaire atteinte: 50." + "20 min" pill)
           if (lowerUrl.indexOf('pr.social') >= 0) {
-            var cdMins = 0;
-            var cdHmMatch = lowerSample.match(/(?:pause|attente|revenez|reprenez|prochaine session|cooldown|disponible dans|limite atteinte)\D{0,28}(\d{1,2})\s*h(?:eures?)?\s*(\d{1,2})?\s*(?:min|m\b)?/i);
-            var cdClockMatch = lowerSample.match(/(?:pause|attente|revenez|reprenez|prochaine session|cooldown|disponible dans|limite atteinte)\D{0,28}(\d{1,2}):(\d{2})(?::(\d{2}))?/i);
-            var cdMatch = lowerSample.match(/(?:pause|attente|revenez|reprenez|prochaine session|cooldown|disponible dans|limite atteinte)\D{0,28}(\d{1,3})\s*(?:min(?:utes?)?|m\b)/i);
-            if (cdHmMatch) {
-              var hVal = parseInt(cdHmMatch[1], 10) || 0;
-              var mVal = cdHmMatch[2] ? (parseInt(cdHmMatch[2], 10) || 0) : 0;
-              cdMins = (hVal * 60) + mVal;
-            } else if (cdClockMatch) {
-              var c1 = parseInt(cdClockMatch[1], 10) || 0;
-              var c2 = parseInt(cdClockMatch[2], 10) || 0;
-              cdMins = cdClockMatch[3] ? ((c1 * 60) + c2) : c1;
-            } else if (cdMatch) {
-              cdMins = parseInt(cdMatch[1], 10) || 0;
-            }
-            if (cdMins >= 2 && cdMins <= 300) {
-              emit('pr_cooldown_detected', { minutes: cdMins, label: 'Pause PR Social (' + cdMins + ' min)' });
-              return;
+            var hasCdCtx = (
+              lowerSample.indexOf('pause pour protéger') >= 0 ||
+              lowerSample.indexOf('pause pour proteger') >= 0 ||
+              lowerSample.indexOf('protéger vos comptes') >= 0 ||
+              lowerSample.indexOf('proteger vos comptes') >= 0 ||
+              lowerSample.indexOf('limite horaire atteinte') >= 0 ||
+              lowerSample.indexOf('aucune tâche en ce moment') >= 0 ||
+              lowerSample.indexOf('aucune tache en ce moment') >= 0 ||
+              lowerSample.indexOf('fin du minuteur') >= 0 ||
+              lowerSample.indexOf('take a break') >= 0 ||
+              lowerSample.indexOf('hourly limit reached') >= 0 ||
+              lowerSample.indexOf('reviens dans') >= 0 ||
+              lowerSample.indexOf('revenez dans') >= 0 ||
+              lowerSample.indexOf('come back in') >= 0 ||
+              lowerSample.indexOf('cooldown') >= 0
+            );
+            if (hasCdCtx) {
+              var cdText = lowerSample
+                .replace(/limite\s+horaire\s+atteinte\s*[:\-]?\s*\d+\.?/gi, ' ')
+                .replace(/hourly\s+limit\s+reached\s*[:\-]?\s*\d+\.?/gi, ' ')
+                .replace(/il\s+y\s+a\s+\d+\s*(?:min|h|sec|s)\b/gi, ' ')
+                .replace(/\b\d+\s*(?:min|h)\s+ago\b/gi, ' ');
+              var cdMins = 0;
+              var cdHmMatch = cdText.match(/\b(\d{1,2})\s*(?:h|hr|hrs|heure|heures)\s*(?:(\d{1,2})\s*(?:m|min|mn|minute|minutes))?\b/i);
+              var cdMinMatch = cdText.match(/\b(\d{1,3})\s*(?:min|mins|mn|minute|minutes)\b/i);
+              var cdHmsMatch = cdText.match(/\b(\d{1,2}):(\d{2}):(\d{2})\b/);
+              var cdMsMatch = cdText.match(/\b(\d{1,2}):(\d{2})\b/);
+              if (cdHmMatch) {
+                var hVal = parseInt(cdHmMatch[1], 10) || 0;
+                var mVal = cdHmMatch[2] ? (parseInt(cdHmMatch[2], 10) || 0) : 0;
+                cdMins = (hVal * 60) + mVal;
+              } else if (cdMinMatch) {
+                cdMins = parseInt(cdMinMatch[1], 10) || 0;
+              } else if (cdHmsMatch) {
+                cdMins = ((parseInt(cdHmsMatch[1], 10) || 0) * 60) + (parseInt(cdHmsMatch[2], 10) || 0) + (((parseInt(cdHmsMatch[3], 10) || 0) > 0) ? 1 : 0);
+              } else if (cdMsMatch) {
+                cdMins = (parseInt(cdMsMatch[1], 10) || 0) + (((parseInt(cdMsMatch[2], 10) || 0) > 0) ? 1 : 0);
+              }
+              if (cdMins >= 1 && cdMins <= 720) {
+                emit('pr_cooldown_detected', { minutes: cdMins, label: 'Pause PR Social (' + cdMins + ' min)' });
+                return;
+              }
             }
           }
 

@@ -102,9 +102,59 @@ fun TaskPilotDashboard(
     moreSub = MoreSubScreen.HUB
   }
 
+  val healthIndicator = computeBotHealthLight(
+    state = state,
+    licenseState = licenseState,
+    multiAnyRunning = multiState.isAnySlotRunning,
+  )
+
   Scaffold(
     containerColor = palette.bg,
     contentWindowInsets = WindowInsets.safeDrawing,
+    topBar = {
+      if (!state.isInPipMode) {
+        Surface(
+          color = palette.surface,
+          border = androidx.compose.foundation.BorderStroke(0.5.dp, palette.border),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          androidx.compose.foundation.layout.Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+          ) {
+            StatusIndicatorLightBar(indicator = healthIndicator)
+            androidx.compose.foundation.layout.Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            ) {
+              if (multiState.runningSlotsCount > 0) {
+                Surface(
+                  shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                  color = palette.primarySoft,
+                ) {
+                  Text(
+                    text = "Multi ${multiState.runningSlotsCount}",
+                    color = palette.primary,
+                    fontSize = 10.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                  )
+                }
+              }
+              Text(
+                text = "v${com.example.BuildConfig.VERSION_NAME}",
+                color = palette.textMuted,
+                fontSize = 10.5.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+    },
     bottomBar = {
       if (!state.isInPipMode) {
         PrTurboBottomBar(

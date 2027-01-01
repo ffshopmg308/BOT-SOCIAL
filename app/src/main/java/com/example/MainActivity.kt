@@ -29,9 +29,11 @@ import com.example.automation.AutomationConfig
 import com.example.automation.AutomationCoordinator
 import com.example.automation.SoloWebViewHost
 import com.example.licensing.LicenseManager
+import com.example.multiaccount.MultiSlotCoordinator
 import com.example.support.SupportViewModel
 import com.example.ui.LicenseGateScreen
 import com.example.ui.MainViewModel
+import com.example.ui.MandatoryUpdateScreen
 import com.example.ui.PrBotSplashOverlay
 import com.example.ui.TaskPilotDashboard
 import com.example.ui.theme.PrTurboThemes
@@ -84,21 +86,34 @@ class MainActivity : ComponentActivity() {
         licenseState.isActivated,
         licenseState.isConfigured,
         licenseState.isBanned,
+        licenseState.isPermanentlyBanned,
+        licenseState.isAccountDeleted,
+        licenseState.isUpdateRequired,
         licenseState.maintenanceActive,
       ) {
-        val shouldStop = licenseState.isConfigured && (
-          !licenseState.isEnabled ||
-            !licenseState.isActivated ||
-            licenseState.isBanned ||
-            licenseState.maintenanceActive
+        val shouldStop = licenseState.isUpdateRequired || (
+          licenseState.isConfigured && (
+            !licenseState.isEnabled ||
+              !licenseState.isActivated ||
+              licenseState.isBanned ||
+              licenseState.isPermanentlyBanned ||
+              licenseState.isAccountDeleted ||
+              licenseState.maintenanceActive
+            )
           )
-        if (shouldStop && state.isRunning) {
+        if (shouldStop) {
           val reason = when {
+            licenseState.isUpdateRequired -> "Mise à jour obligatoire v${licenseState.updateInfo.latestVersionName} requise"
+            licenseState.isPermanentlyBanned -> "Compte banni définitivement — nouveau code requis"
+            licenseState.isAccountDeleted -> "Compte supprimé — nouveau code requis"
             licenseState.isBanned -> "Bot temporairement suspendu par l'administrateur"
             licenseState.maintenanceActive -> "Maintenance serveur en cours"
             else -> "Bot désactivé à distance par l'administrateur"
           }
-          AutomationCoordinator.stopAutomation(reason)
+          if (state.isRunning) {
+            AutomationCoordinator.stopAutomation(reason)
+          }
+          MultiSlotCoordinator.stopAllSlots()
         }
       }
 
@@ -107,9 +122,28 @@ class MainActivity : ComponentActivity() {
         Box(modifier = Modifier.fillMaxSize().background(activeTheme.bg)) {
           when {
             !licenseState.isInitialized -> {
-              Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0B1120)), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF0EA5E9))
+              Box(modifier = Modifier.fillMaxSize().background(activeTheme.bg), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = activeTheme.primary)
               }
+            }
+            licenseState.isUpdateRequired -> {
+              MandatoryUpdateScreen(
+                updateInfo = licenseState.updateInfo,
+                onRecheckStatus = {
+                  scope.launch {
+                    LicenseManager.checkUpdateOnly()
+                    if (licenseState.isActivated) {
+                      LicenseManager.verifyOnline(
+                        follows = state.followsDone,
+                        likes = state.likesDone,
+                        totalTasks = state.totalCompletedTasks,
+                        earningsUsd = state.reportedEarningsUsd,
+                        initialCheck = false,
+                      )
+                    }
+                  }
+                },
+              )
             }
             !licenseState.requiresGate -> {
               TaskPilotDashboard(
@@ -124,6 +158,7 @@ class MainActivity : ComponentActivity() {
                 licenseState = licenseState,
                 onRetryOnline = {
                   scope.launch {
+                    LicenseManager.checkUpdateOnly()
                     LicenseManager.verifyOnline(
                       follows = state.followsDone,
                       likes = state.likesDone,

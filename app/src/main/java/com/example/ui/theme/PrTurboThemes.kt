@@ -133,6 +133,44 @@ object PrTurboThemes {
   val DEFAULT_ID = "cyan_daylight"
 
   val ALL: List<PrTurboThemeSpec> = listOf(
+    // --- NOIR ET BLANC (ÉLÉGANCE MONOCHROME) ---
+    darkTheme(
+      id = "monochrome_dark",
+      name = "Noir et Blanc (Sombre)",
+      category = "Noir & Blanc",
+      bg = 0xFF000000,
+      bg2 = 0xFF0A0A0A,
+      surface = 0xFF111111,
+      surfaceHigh = 0xFF1C1C1C,
+      border = 0xFF2E2E2E,
+      primary = 0xFFFFFFFF,
+      primaryLight = 0xFFD4D4D4,
+      secondary = 0xFF22C55E,
+      amber = 0xFFEAB308,
+      danger = 0xFFEF4444,
+      textPrimary = 0xFFFFFFFF,
+      textSecondary = 0xFFD4D4D4,
+      textMuted = 0xFF8C8C8C,
+    ),
+    lightTheme(
+      id = "monochrome_light",
+      name = "Noir et Blanc (Clair)",
+      category = "Noir & Blanc",
+      bg = 0xFFFFFFFF,
+      bg2 = 0xFFF4F4F5,
+      surface = 0xFFFAFAFA,
+      surfaceHigh = 0xFFEEEEEE,
+      border = 0xFFD4D4D8,
+      primary = 0xFF0A0A0A,
+      primaryLight = 0xFF3F3F46,
+      secondary = 0xFF16A34A,
+      amber = 0xFFCA8A04,
+      danger = 0xFFDC2626,
+      textPrimary = 0xFF09090B,
+      textSecondary = 0xFF27272A,
+      textMuted = 0xFF71717A,
+    ),
+
     // --- CLASSIQUES & CLAIRS PR-TURBO ---
     lightTheme("cyan_daylight", "PR-Turbo Clair", "Clair", 0xFFF4F6FA, 0xFFE9EEF6, 0xFFFFFFFF, 0xFFEDF1F7, 0xFFDCE3EE, 0xFF0891B2, 0xFF22D3EE),
     lightTheme("pure_daylight", "Jour Pur", "Clair", 0xFFF8FAFC, 0xFFEFF6FF, 0xFFFFFFFF, 0xFFF1F5F9, 0xFFCBD5E1, 0xFF0284C7, 0xFF38BDF8),
