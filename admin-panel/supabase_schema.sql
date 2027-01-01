@@ -70,7 +70,49 @@ ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS display_style text NOT NULL DEF
 ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS disabled_by_maintenance boolean NOT NULL DEFAULT false;
 ALTER TABLE public.bots ADD COLUMN IF NOT EXISTS token_rotated_at timestamptz NOT NULL DEFAULT now();
 
--- Configuration globale (Maintenance)
+-- Configuration globale (Maintenance & Mises à jour)
+-- Compatible avec une base existante : si une ancienne table app_settings n'a pas
+-- de colonne entière "id" (ou de clé unique dessus), elle est archivée sans perte de données.
+DO $$
+DECLARE
+  v_table_exists boolean;
+  v_has_valid_id boolean := false;
+  v_archive_name text;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'app_settings'
+  ) INTO v_table_exists;
+
+  IF v_table_exists THEN
+    SELECT EXISTS (
+      SELECT 1
+      FROM information_schema.columns c
+      JOIN information_schema.key_column_usage kcu
+        ON kcu.table_schema = c.table_schema
+       AND kcu.table_name = c.table_name
+       AND kcu.column_name = c.column_name
+      JOIN information_schema.table_constraints tc
+        ON tc.constraint_schema = kcu.constraint_schema
+       AND tc.constraint_name = kcu.constraint_name
+       AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')
+      WHERE c.table_schema = 'public'
+        AND c.table_name = 'app_settings'
+        AND c.column_name = 'id'
+        AND c.data_type IN ('integer', 'smallint', 'bigint')
+    ) INTO v_has_valid_id;
+
+    IF NOT v_has_valid_id THEN
+      v_archive_name := 'app_settings_legacy_' || to_char(now(), 'YYYYMMDD_HH24MISS');
+      EXECUTE format('ALTER TABLE public.app_settings RENAME TO %I', v_archive_name);
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', v_archive_name);
+      EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', v_archive_name);
+      RAISE NOTICE 'Ancienne table app_settings archivée sous public.%', v_archive_name;
+    END IF;
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS public.app_settings (
   id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   maintenance_active boolean NOT NULL DEFAULT false,
@@ -79,9 +121,17 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO public.app_settings (id, maintenance_active, maintenance_message)
-VALUES (1, false, '')
-ON CONFLICT (id) DO NOTHING;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS maintenance_active boolean NOT NULL DEFAULT false;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS maintenance_message text NOT NULL DEFAULT '';
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS maintenance_started_at timestamptz;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  INSERT INTO public.app_settings (id, maintenance_active, maintenance_message)
+  SELECT 1, false, ''
+  WHERE NOT EXISTS (SELECT 1 FROM public.app_settings WHERE id = 1);
+END $$;
 
 -- Notifications envoyées par l'administrateur
 CREATE TABLE IF NOT EXISTS public.admin_notifications (
